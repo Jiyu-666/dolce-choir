@@ -1,0 +1,8 @@
+/**
+ * 微信小程序 vendor 入口：MusicXML → ScoreDoc。
+ * 只 re-export 纯 TS 模块（无 DOM），由 scripts/build-wechat-vendor.mjs 编译为
+ * miniprogram/vendor/score.js（CommonJS）。
+ */
+export { loadScoreDoc, scoreDocFromXml } from "../../model/fromxml";
+export { serializeXml } from "../../score/xmltree";
+export type { ScoreDoc, Song, Part, Measure, Chord, Note } from "../../model/doc";

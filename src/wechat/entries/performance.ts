@@ -1,0 +1,25 @@
+/**
+ * 微信小程序 vendor 入口：演奏计划、声部映射、拍秒换算、MIDI。
+ * 全部为纯 TS 数据变换；structuredClone / TextEncoder 由
+ * miniprogram/vendor/shims/polyfill.js 在运行前注入。
+ */
+export { compilePerformance, selectPerformance } from "../../choir/performance";
+export {
+  ROLES,
+  enumerateLanes,
+  chordSignature,
+  projectChoir,
+} from "../../choir/mapping";
+export { TempoClock } from "../../score/tempo";
+export { buildTimeline, playTempo } from "../../score/timeline";
+export { playSourceOfDoc } from "../../model/playdoc";
+export type { PerformanceOptions, PerformancePlan } from "../../choir/performance";
+export type {
+  ChoirRole,
+  ChoirMapping,
+  ChoirProjection,
+  Lane,
+  MappingIssue,
+  RoleBinding,
+} from "../../choir/mapping";
+export type { TempoPoint } from "../../score/tempo";
