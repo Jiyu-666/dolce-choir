@@ -1,6 +1,8 @@
 const app = getApp();
 const { SONGS } = require('../../data/songs.js');
 const { buildPlan, midiToJianpu, firstPitchOf } = require('../../utils/plan.js');
+const { buildImportedPlan } = require('../../utils/songplan.js');
+const { getSong } = require('../../utils/songstore.js');
 const { WindowedPitchAnalyzer } = require('../../utils/pitch.js');
 const { liveComparison, PracticeComparison } = require('../../utils/comparison.js');
 const { createAudioEngine } = require('../../utils/audio.js');
@@ -10,17 +12,37 @@ const { createPcmRecorder, ensureRecordPermission, hasRecorder, REQUEST_SAMPLE_R
 const CUE_BEATS = 1;
 const CUE_GAP_SECONDS = 0.3;
 
-function buildScoreRows(plan, beatsPerMeasure) {
+const ACCIDENTAL_TEXT = { sharp: '#', flat: 'b', natural: '♮', 'double-sharp': '##', 'double-flat': 'bb' };
+
+/** 音符 → 简谱显示要素。导入曲用网页端解析时按调号算好的 degree；内置曲回落到 C 大调换算。 */
+function noteDisplay(note) {
+    if (note.degree && note.degree.number) {
+        return {
+            digit: String(note.degree.number),
+            accidental: ACCIDENTAL_TEXT[note.degree.accidental] || '',
+            dotsAbove: Math.max(0, note.degree.octaveShift),
+            dotsBelow: Math.max(0, -note.degree.octaveShift),
+            dashes: note.shape ? note.shape.sustains : 0,
+            beams: note.shape ? note.shape.beams : 0,
+            augDot: !!(note.shape && note.shape.dots > 0),
+        };
+    }
+    const jianpu = midiToJianpu(note.pitch);
+    return {
+        digit: jianpu.digit,
+        accidental: jianpu.diatonic ? '' : '#',
+        dotsAbove: Math.max(0, jianpu.octave),
+        dotsBelow: Math.max(0, -jianpu.octave),
+        dashes: note.beats > 1 ? Math.round(note.beats) - 1 : 0,
+        beams: 0,
+        augDot: false,
+    };
+}
+
+function buildScoreRows(plan) {
     const measures = [];
     for (const note of plan.notes) {
-        const jianpu = midiToJianpu(note.pitch);
-        const item = {
-            key: note.key,
-            digit: jianpu.digit,
-            dotsAbove: Math.max(0, jianpu.octave),
-            dotsBelow: Math.max(0, -jianpu.octave),
-            dashes: note.beats > 1 ? note.beats - 1 : 0,
-        };
+        const item = { key: note.key, ...noteDisplay(note) };
         let row = measures[measures.length - 1];
         if (!row || row.measure !== note.measure) {
             row = { measure: note.measure, notes: [] };
@@ -56,14 +78,40 @@ Page({
     onLoad(options) {
         // 页面渲染所需数据必须最先落地：任何能力探测失败都不能导致整页白屏
         const branding = app.globalData.branding || {};
-        const song = SONGS.find((s) => s.id === (options && options.songId)) || SONGS[0];
         const role = (options && options.role) || 'S';
         const roleText = ((branding.select || {}).parts || []).find((p) => p.id === role);
         const micSupported = hasRecorder();
-        this.song = song;
+        const songId = options && options.songId;
+
+        // 导入曲（imp- 前缀）走 vendor 的 compilePerformance；内置示例曲走 data/songs.js
+        let songTitle;
+        if (songId && songId.indexOf('imp-') === 0) {
+            const model = getSong(songId);
+            if (!model || !model.mapping) {
+                // 未确认声部的导入曲：先去映射页，不能静默练错声部
+                wx.redirectTo({ url: '/pages/mapping/mapping?id=' + songId });
+                return;
+            }
+            this.imported = true;
+            this.model = model;
+            this.songId = songId;
+            this.plan = buildImportedPlan(model, role, 1);
+            this.beatsPerMeasure = this.plan.beatsPerMeasure;
+            this.measureCount = this.plan.measureCount;
+            this.firstPitch = this.plan.firstPitch;
+            songTitle = model.title;
+        } else {
+            const song = SONGS.find((s) => s.id === songId) || SONGS[0];
+            this.imported = false;
+            this.song = song;
+            this.songId = song.id;
+            this.plan = buildPlan(song, role);
+            this.beatsPerMeasure = song.beatsPerMeasure;
+            this.measureCount = song.measureCount;
+            this.firstPitch = firstPitchOf(song, role);
+            songTitle = song.title;
+        }
         this.role = role;
-        this.plan = buildPlan(song, role);
-        this.beatsPerMeasure = song.beatsPerMeasure;
         this.engine = createAudioEngine();
         this.analyzer = new WindowedPitchAnalyzer(REQUEST_SAMPLE_RATE);
         this.recorder = null; // 懒创建：仅在用户点击「开始练唱」后初始化
@@ -82,11 +130,11 @@ Page({
 
         this.setData({
             branding,
-            songTitle: song.title,
+            songTitle,
             roleName: (roleText && roleText.name) || role,
-            scoreRows: buildScoreRows(this.plan, song.beatsPerMeasure),
-            measureCount: song.measureCount,
-            countinBeats: Array.from({ length: song.beatsPerMeasure }, (v, k) => k + 1),
+            scoreRows: buildScoreRows(this.plan),
+            measureCount: this.measureCount,
+            countinBeats: Array.from({ length: this.beatsPerMeasure }, (v, k) => k + 1),
             audioAvailable: this.engine.available,
             micSupported,
             demoMode: !micSupported,
@@ -94,7 +142,7 @@ Page({
             phaseText: '',
         });
         try {
-            wx.setNavigationBarTitle({ title: song.title + ' · ' + ((roleText && roleText.name) || role) });
+            wx.setNavigationBarTitle({ title: songTitle + ' · ' + ((roleText && roleText.name) || role) });
         } catch (err) {
             /* 部分宿主不支持动态标题，沿用 app.json 默认标题 */
         }
@@ -146,7 +194,7 @@ Page({
 
     handleCue() {
         if (!this.engine.available || this.data.phase === 'leadin' || this.data.phase === 'practicing') return;
-        this.engine.playTone(firstPitchOf(this.song, this.role), 1.2);
+        this.engine.playTone(this.firstPitch, 1.2);
     },
 
     async handleStart() {
@@ -189,7 +237,7 @@ Page({
         this.attempt += 1;
         this.analyzer = new WindowedPitchAnalyzer(REQUEST_SAMPLE_RATE);
         this.comparison = demo ? null : new PracticeComparison(
-            this.plan, this.song.id, this.attempt, REQUEST_SAMPLE_RATE,
+            this.plan, this.songId, this.attempt, REQUEST_SAMPLE_RATE,
             { seconds: 0, calibrated: false },
         );
         const beatSeconds = 60 / this.plan.tempos[0].bpm;
@@ -199,7 +247,7 @@ Page({
         this.planStartClock = t0 + cueSeconds + CUE_GAP_SECONDS + countInSeconds;
         // 调度起音与预备拍（音频时钟调度，不用消息到达时间推测拍位）
         if (this.engine.available) {
-            this.engine.playTone(firstPitchOf(this.song, this.role), cueSeconds, t0);
+            this.engine.playTone(this.firstPitch, cueSeconds, t0);
             for (let k = 0; k < this.beatsPerMeasure; k++) {
                 this.engine.playClick(t0 + cueSeconds + CUE_GAP_SECONDS + k * beatSeconds, k === 0);
             }
@@ -329,7 +377,7 @@ Page({
             result,
             songTitle: this.data.songTitle,
             roleName: this.data.roleName,
-            songId: this.song.id,
+            songId: this.songId,
             role: this.role,
             attempt: this.attempt,
         };

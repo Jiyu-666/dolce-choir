@@ -1,0 +1,27 @@
+<view class="container" wx:if="{{branding}}">
+    <view class="header">
+        <text class="song-title">{{songTitle}}</text>
+    </view>
+    <text class="hint">{{branding.mapping.hint}}</text>
+
+    <view class="notice warn" wx:if="{{errorText}}">{{errorText}}</view>
+
+    <view class="rows card">
+        <view class="row" wx:for="{{rows}}" wx:key="role" data-role="{{item.role}}" bindtap="handleRowTap">
+            <view class="row-role">{{item.roleName}}</view>
+            <view class="row-lane {{item.lane ? '' : 'row-empty'}}">
+                {{item.lane ? item.laneLabel : branding.mapping.laneEmpty}}
+            </view>
+            <view class="row-arrow">›</view>
+        </view>
+    </view>
+
+    <label class="unison" wx:if="{{hasUnison}}">
+        <checkbox checked="{{unisonAllowed}}" bindchange="handleUnisonChange" />
+        <text>{{branding.mapping.unisonLabel}}</text>
+    </label>
+
+    <button class="btn-primary confirm-btn" bindtap="handleConfirm" disabled="{{!canConfirm}}">
+        {{branding.mapping.confirmButton}}
+    </button>
+</view>

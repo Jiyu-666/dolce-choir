@@ -1,0 +1,14 @@
+<view class="container" wx:if="{{branding}}">
+    <view class="card hero">
+        <text class="hero-title">{{branding.importPage.title}}</text>
+        <text class="hero-hint">{{branding.importPage.hint}}</text>
+    </view>
+
+    <view class="notice" wx:if="{{unsupported}}">{{branding.importPage.unsupported}}</view>
+    <view class="notice warn" wx:if="{{errorText}}">{{errorText}}</view>
+    <view class="notice ok" wx:if="{{stageText && !errorText}}">{{stageText}}</view>
+
+    <button class="btn-primary choose-btn" bindtap="handleChoose" disabled="{{busy || unsupported}}">
+        {{busy ? stageText : branding.importPage.chooseButton}}
+    </button>
+</view>

@@ -1,10 +1,12 @@
 const app = getApp();
 const { SONGS } = require('../../data/songs.js');
+const { listSongs } = require('../../utils/songstore.js');
 
 Page({
     data: {
         branding: null,
         songs: [],
+        importedSongs: [],
         parts: [],
         selectedSongId: '',
         selectedPartId: '',
@@ -22,6 +24,21 @@ Page({
         });
     },
 
+    onShow() {
+        // 导入/确认声部后返回时刷新导入曲列表
+        let imported = [];
+        try { imported = listSongs(); } catch (err) { imported = []; }
+        this.setData({
+            importedSongs: imported.map((m) => ({
+                id: m.id,
+                title: m.title,
+                subtitle: (m.meta.measureCount || '?') + ' 小节 · ' + m.meta.bpmDefault + ' BPM'
+                    + (m.meta.bpmAssumed ? '（假定）' : ''),
+                pending: !m.mapping,
+            })),
+        });
+    },
+
     handleSongTap(event) {
         this.setData({ selectedSongId: event.currentTarget.dataset.id });
     },
@@ -30,9 +47,19 @@ Page({
         this.setData({ selectedPartId: event.currentTarget.dataset.id });
     },
 
+    handleImport() {
+        wx.navigateTo({ url: '/pages/import/import' });
+    },
+
     handleStart() {
-        const { selectedSongId, selectedPartId } = this.data;
+        const { selectedSongId, selectedPartId, importedSongs } = this.data;
         if (!selectedSongId || !selectedPartId) return;
+        const imported = importedSongs.find((s) => s.id === selectedSongId);
+        if (imported && imported.pending) {
+            // 未确认声部：先去映射页
+            wx.navigateTo({ url: '/pages/mapping/mapping?id=' + selectedSongId });
+            return;
+        }
         wx.navigateTo({
             url: '/pages/practice/practice?songId=' + selectedSongId + '&role=' + selectedPartId,
         });

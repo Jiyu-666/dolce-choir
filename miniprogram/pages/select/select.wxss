@@ -45,6 +45,18 @@
     font-weight: 700;
 }
 
+.option-pending {
+    font-size: 22rpx;
+    color: #b9770e;
+    background: #fef5e7;
+    border-radius: 16rpx;
+    padding: 4rpx 16rpx;
+}
+
+.import-btn {
+    margin-top: 24rpx;
+}
+
 .part-grid {
     display: flex;
     flex-wrap: wrap;

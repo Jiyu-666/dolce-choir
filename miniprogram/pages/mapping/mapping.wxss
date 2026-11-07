@@ -1,0 +1,82 @@
+.header {
+    margin: 8rpx 0 12rpx;
+}
+
+.song-title {
+    font-size: 38rpx;
+    font-weight: 700;
+    color: #7b241c;
+}
+
+.hint {
+    font-size: 24rpx;
+    color: #8a7d74;
+    margin-bottom: 20rpx;
+}
+
+.notice {
+    font-size: 24rpx;
+    line-height: 1.6;
+    border-radius: 16rpx;
+    padding: 16rpx 20rpx;
+    margin-bottom: 20rpx;
+}
+
+.notice.warn {
+    color: #922b21;
+    background: #fdedec;
+    border: 2rpx solid #f5b7b1;
+}
+
+.rows {
+    display: flex;
+    flex-direction: column;
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    padding: 24rpx 8rpx;
+    border-bottom: 2rpx solid #f3e9e2;
+}
+
+.row:last-child {
+    border-bottom: none;
+}
+
+.row-role {
+    width: 150rpx;
+    font-size: 28rpx;
+    font-weight: 600;
+    color: #2b2420;
+}
+
+.row-lane {
+    flex: 1;
+    font-size: 24rpx;
+    color: #5d4a3f;
+    line-height: 1.5;
+}
+
+.row-empty {
+    color: #c0392b;
+}
+
+.row-arrow {
+    font-size: 36rpx;
+    color: #b3a295;
+    margin-left: 12rpx;
+}
+
+.unison {
+    display: flex;
+    align-items: center;
+    gap: 12rpx;
+    font-size: 24rpx;
+    color: #5d4a3f;
+    margin-top: 24rpx;
+}
+
+.confirm-btn {
+    margin-top: 40rpx;
+}

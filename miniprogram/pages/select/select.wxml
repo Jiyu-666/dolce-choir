@@ -16,6 +16,26 @@
         <text class="option-check" wx:if="{{selectedSongId === item.id}}">✓</text>
     </view>
 
+    <block wx:if="{{importedSongs.length}}">
+        <view class="section-label">{{branding.select.importedSection}}</view>
+        <view
+            wx:for="{{importedSongs}}"
+            wx:key="id"
+            class="card option {{selectedSongId === item.id ? 'option-active' : ''}}"
+            data-id="{{item.id}}"
+            bindtap="handleSongTap"
+        >
+            <view class="option-main">
+                <text class="option-title">{{item.title}}</text>
+                <text class="option-sub">{{item.subtitle}}</text>
+            </view>
+            <text class="option-pending" wx:if="{{item.pending}}">{{branding.select.pendingMapping}}</text>
+            <text class="option-check" wx:elif="{{selectedSongId === item.id}}">✓</text>
+        </view>
+    </block>
+
+    <button class="btn-secondary import-btn" bindtap="handleImport">{{branding.select.importEntry}}</button>
+
     <view class="section-label">{{branding.select.partSection}}</view>
     <view class="part-grid">
         <view

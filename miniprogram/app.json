@@ -4,7 +4,9 @@
     "pages/select/select",
     "pages/practice/practice",
     "pages/result/result",
-    "pages/about/about"
+    "pages/about/about",
+    "pages/import/import",
+    "pages/mapping/mapping"
   ],
   "window": {
     "navigationBarTitleText": "石榴籽练唱器",

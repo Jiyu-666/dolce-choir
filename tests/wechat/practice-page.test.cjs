@@ -122,6 +122,58 @@ test('宿主提供录音接口时进入预备态并调度起音', async () => {
   assert.equal(redirects[0], '/pages/result/result');
 });
 
+test('导入曲走 vendor 计划：起音、预备拍、结束均不依赖内置 this.song', async () => {
+  const fs = require('node:fs');
+  const { songFromMusicXml, confirmMapping } = require(path.join(MINIPROGRAM, 'utils', 'songmodel.js'));
+  const xml = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'choir', 'fixtures', 'satb.musicxml'), 'utf8',
+  );
+  const model0 = songFromMusicXml(xml, {});
+  const bindings = ['S', 'A', 'T', 'B'].map((role) => {
+    const lane = model0.lanes.find((l) => l.partId === role)
+      || model0.lanes[['S', 'A', 'T', 'B'].indexOf(role)];
+    return Object.assign({}, lane, { role, name: role, confirmed: true });
+  });
+  const model = confirmMapping(model0, bindings);
+
+  const redirects = [];
+  const { page } = loadPracticePage({
+    getStorageSync: (key) => (key === 'song:' + model.id ? { fileBacked: false, model } : null),
+    setNavigationBarTitle: () => {},
+    redirectTo: ({ url }) => redirects.push(url),
+    openSetting: () => {},
+  });
+
+  assert.doesNotThrow(() => page.onLoad({ songId: model.id, role: 'S' }));
+  assert.equal(page.imported, true);
+  assert.equal(page.songId, model.id);
+  assert.equal(page.data.songTitle, model.title);
+  assert.ok(page.data.scoreRows.length > 0, '导入曲必须生成简谱行');
+  assert.equal(typeof page.firstPitch, 'number');
+
+  // 注入可用的假音频引擎，直接捕获起音与预备拍，覆盖原先 this.song 崩溃点
+  const tones = [];
+  const clicks = [];
+  page.engine = {
+    available: true,
+    now: () => 0,
+    playTone: (midi) => tones.push(midi),
+    playClick: () => clicks.push(1),
+    close: () => {},
+  };
+  assert.doesNotThrow(() => page.handleCue());
+  assert.deepEqual(tones, [page.firstPitch]);
+
+  await page.handleStart(); // 无录音接口 → 演示态，仍走起音/预备拍调度
+  assert.equal(page.data.phase, 'leadin');
+  assert.equal(tones[1], page.firstPitch, '预备起音必须取导入曲首音');
+  assert.equal(clicks.length, page.beatsPerMeasure, '预备拍数 = 每小节拍数');
+
+  assert.doesNotThrow(() => page.handleStop());
+  assert.equal(redirects.length, 0, '演示态不得产出成绩');
+  assert.equal(page.data.phase, 'ready');
+});
+
 test('录音器 onError 回调降级为权限提示', () => {
   const handlers = {};
   const manager = {
