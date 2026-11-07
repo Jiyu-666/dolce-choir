@@ -9,13 +9,14 @@
 | 音分/音准统计逻辑 | src/choir/comparison.ts 移植 | 同上游 MIT | 同上 |
 | MPM 基频检测算法 | 按 pitchy 4.1.0（Ian Cleary，0BSD）算法重写，MPM 论文 McLeod & Wyvill | 0BSD | 关于页列名与链接；重写代码保留来源注记 |
 | 示例曲《四声部练习曲》 | 本仓库自制（public/choir/demo.musicxml 同内容） | CC0 | 关于页说明 |
-| 起音钢琴音色 | 首版为 WebAudio 合成的钢琴式包络音（未分发采样） | 自制 | 无需署名；若后续改分发 FluidR3 采样，须补 Frank Wen CC BY 3.0 署名 |
+| 裁剪版 FluidR3 GM 三角钢琴采样 | `public/redist/soundfont/acoustic_grand_piano-mp3.js` 原样再分发、未改编码；由 `scripts/trim-soundfont.mjs` 裁成 23 键（E2–C6，步长 2 半音，742 KiB）→ `miniprogram/piano/samples.js` | **CC BY 3.0**，Frank Wen（FluidR3_GM.sf2），midi-js-soundfonts（Benjamin Gleitzman）转制 | `miniprogram/piano/LICENSE.txt` 收录署名原文并随包分发；关于页列名、许可与来源链接；采样文件头注明来源与 sha256 |
+| 起音 / 预备拍合成音 | WebAudio 振荡器合成的短音，未分发采样 | 自制 | 无需署名；采样不可用时「试听旋律」明确标注使用合成音，不冒充钢琴音色 |
 
 后续里程碑涉及、尚未纳入发布包的待核实项（沿用 docs/choir/DEPENDENCIES.md 结论）：
 
 | 内容 | 状态 |
 |---|---|
-| FluidR3 GM 钢琴采样（CC BY 3.0，Frank Wen / MIDI.js） | 导出钢琴 MP3 时纳入，须署名；待 M04 |
+| ~~FluidR3 GM 钢琴采样~~ | **已纳入本版**（见上表），CC BY 3.0 署名已履行；后续 MP3 导出复用同一份采样，不新增义务 |
 | lamejs 1.2.1（LGPL-3.0） | 编入小程序包产生 LGPL 分发义务（提供可重链接模块/源码获取方式）；待 M04 定案 |
 | 裁剪版 Bravura 字体（SIL OFL，保留名称待核实） | 五线谱排版时纳入；待 M03/M01 排版验证 |
 | musicpp 移植部分注记 | 源码注记待逐处核实；待 M03 |
