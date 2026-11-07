@@ -174,6 +174,42 @@ test('导入曲走 vendor 计划：起音、预备拍、结束均不依赖内置
   assert.equal(page.data.phase, 'ready');
 });
 
+test('BPM 联动重建计划、两个开关独立、开始后设置冻结', async () => {
+  const { page } = loadPracticePage({
+    setNavigationBarTitle: () => {},
+    redirectTo: () => {},
+    openSetting: () => {},
+  });
+  page.onLoad({ songId: 'demo', role: 'S' });
+  const baseDuration = page.plan.durationSeconds;
+  const baseClicks = page.clicks.length;
+
+  // 速度翻倍 → 秒线减半，谱面与节拍点仍存在
+  page.handleBpmInput({ detail: { value: 180 } });
+  assert.equal(page.data.bpm, 180);
+  assert.ok(Math.abs(page.plan.durationSeconds - baseDuration / 2) < 1e-6);
+  assert.ok(page.data.scoreRows.length > 0);
+  assert.equal(page.clicks.length, baseClicks, '节拍点数由拍数决定，不随速度改变');
+  // 示例曲首段 90 BPM ×2 = 180 BPM，第二拍应落在 1/3 秒
+  assert.ok(Math.abs(page.clicks[1].seconds - 1 / 3) < 1e-6, '拍点秒线必须随速度缩放');
+
+  page.toggleMetronome();
+  assert.equal(page.data.metronomeOn, true);
+  assert.equal(page.data.pianoOn, false, '节拍器与钢琴跟唱相互独立');
+  page.togglePiano();
+  assert.equal(page.data.pianoOn, false, '采样不可用时不得静默开启');
+  assert.ok(page.data.notice.length > 0);
+
+  await page.handleStart();
+  assert.equal(page.data.settingsLocked, true);
+  const lockedBpm = page.data.bpm;
+  page.handleBpmInput({ detail: { value: 90 } });
+  assert.equal(page.data.bpm, lockedBpm, '本次尝试期间计划必须冻结');
+
+  page.handleStop();
+  assert.equal(page.data.settingsLocked, false);
+});
+
 test('录音器 onError 回调降级为权限提示', () => {
   const handlers = {};
   const manager = {

@@ -55,9 +55,13 @@ function midiToJianpu(midi) {
  * @returns plan = {role, speed, octave, notes, rests, measures, tempos, durationSeconds}
  * notes: {key, pitch(midi), startBeat, beats, startSeconds, endSeconds, measure}
  */
-function buildPlan(song, role) {
+function buildPlan(song, role, speed) {
   const entries = song.parts[role];
   if (!entries) throw new Error('Unknown role: ' + role);
+  // 速度倍率：与网页端 compilePerformance 一致，等效于把所有 tempo 事件 BPM 同倍缩放
+  const rate = speed === undefined ? 1 : speed;
+  if (!(rate > 0)) throw new Error('Bad speed: ' + rate);
+  const tempos = song.tempos.map((t) => ({ t: t.t, bpm: t.bpm * rate }));
   const notes = [];
   let beat = 0;
   entries.forEach((entry, index) => {
@@ -77,27 +81,37 @@ function buildPlan(song, role) {
   });
   const totalBeats = beat;
   for (const note of notes) {
-    note.startSeconds = beatsToSeconds(note.startBeat, song.tempos);
-    note.endSeconds = beatsToSeconds(note.startBeat + note.beats, song.tempos);
+    note.startSeconds = beatsToSeconds(note.startBeat, tempos);
+    note.endSeconds = beatsToSeconds(note.startBeat + note.beats, tempos);
   }
   const measures = [];
   for (let m = 0; m < song.measureCount; m++) {
+    const startBeat = m * song.beatsPerMeasure;
     measures.push({
       measure: m + 1,
       occurrence: 0,
-      startSeconds: beatsToSeconds(m * song.beatsPerMeasure, song.tempos),
-      endSeconds: beatsToSeconds((m + 1) * song.beatsPerMeasure, song.tempos),
+      startBeat,
+      endBeat: startBeat + song.beatsPerMeasure,
+      beats: song.beatsPerMeasure,
+      beatType: song.beatType || 4,
+      startSeconds: beatsToSeconds(startBeat, tempos),
+      endSeconds: beatsToSeconds(startBeat + song.beatsPerMeasure, tempos),
     });
   }
   return {
     role,
-    speed: 1,
+    speed: rate,
     octave: 0,
     notes,
     rests: [], // 示例曲无休止；接口保留与网页版一致
     measures,
-    tempos: song.tempos.map((t) => ({ t: t.t, bpm: t.bpm })),
-    durationSeconds: beatsToSeconds(totalBeats, song.tempos),
+    tempos,
+    durationBeats: totalBeats,
+    durationSeconds: beatsToSeconds(totalBeats, tempos),
+    beatsPerMeasure: song.beatsPerMeasure,
+    beatType: song.beatType || 4,
+    bpmDefault: song.tempos[0].bpm,
+    firstPitch: notes.length ? notes[0].pitch : null,
   };
 }
 

@@ -109,6 +109,9 @@ function buildImportedPlan(model, role, speed) {
   });
 
   const firstMeasure = plan.measures[0];
+  // 统一约定：tempos[].bpm 为「有效 BPM」（已含速度倍率），与内置曲 buildPlan 一致。
+  // vendor compilePerformance 的 tempos 是名义 BPM、秒线由 TempoClock(speed) 缩放，
+  // 故此处补齐倍率；clicks 已是缩放后的秒线，直接使用。
   return {
     role,
     speed: plan.speed,
@@ -117,7 +120,8 @@ function buildImportedPlan(model, role, speed) {
     beatsPerMeasure: firstMeasure ? firstMeasure.time.beats : model.meta.beats,
     beatType: firstMeasure ? firstMeasure.time.beatType : model.meta.beatType,
     measureCount: model.meta.measureCount,
-    tempos: plan.tempos,
+    tempos: plan.tempos.map((t) => ({ t: t.t, bpm: t.bpm * plan.speed })),
+    clicks: plan.clicks,
     durationSeconds: plan.durationSeconds,
     durationBeats: plan.durationBeats,
     rests: plan.rests,
@@ -130,6 +134,7 @@ function buildImportedPlan(model, role, speed) {
       startSeconds: m.startSeconds,
       endSeconds: m.endSeconds,
       beats: m.time.beats,
+      beatType: m.time.beatType,
     })),
     notes,
   };

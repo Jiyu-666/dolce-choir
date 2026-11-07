@@ -1,9 +1,12 @@
 /**
- * 音频引擎：起音（cue）与节拍器的合成播放，以及统一时钟。
+ * 音频引擎：起音（cue）、节拍器、钢琴采样播放，以及统一时钟。
  * 优先使用 wx.createWebAudioContext（基础库 2.19.0+）；
  * 不可用时退化为 Date.now() 时钟 + 无声视觉预备（起音按钮提示不可用）。
- * 首版起音为合成的钢琴式衰减包络音（未分发采样，无署名义务）；
- * 后续 M04 导出钢琴 MP3 时再接入 FluidR3 采样并补署名。
+ *
+ * 起音/预备拍为合成短音；「钢琴旋律跟唱 / 试听」使用随包分发的裁剪版
+ * FluidR3 采样（CC BY 3.0，署名见 piano/LICENSE.txt），经 decodeAudioData
+ * 解码为 AudioBuffer 后用 AudioBufferSourceNode 精确调度。
+ * 采样不可用时不假装成功：由上层给出明确的能力提示（utils/piano.js）。
  */
 
 function frequencyOfMidi(midi) { return 440 * Math.pow(2, (midi - 69) / 12); }
@@ -65,7 +68,7 @@ function createAudioEngine() {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'square';
-    osc.frequency.value = accent ? 1568 : 1046;
+    osc.frequency.value = accent ? 1320 : 880; // 与网页端 transport.ts::click 一致
     gain.gain.setValueAtTime(0.0001, at);
     gain.gain.exponentialRampToValueAtTime(accent ? 0.4 : 0.25, at + 0.005);
     gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.06);
@@ -76,6 +79,59 @@ function createAudioEngine() {
     return true;
   }
 
+  /**
+   * 把纯 base64 的 MP3 采样解码为 AudioBuffer。
+   * 兼容 decodeAudioData 的「回调式」与「Promise 式」两种宿主实现。
+   */
+  function decodeMp3Base64(base64) {
+    return new Promise((resolve, reject) => {
+      if (!ctx) { reject(new Error('WebAudio 不可用')); return; }
+      let buffer;
+      try {
+        buffer = wx.base64ToArrayBuffer(base64);
+      } catch (err) {
+        reject(new Error('MP3 base64 解码失败: ' + (err && err.message)));
+        return;
+      }
+      try {
+        const ret = ctx.decodeAudioData(buffer, resolve, reject);
+        if (ret && typeof ret.then === 'function') ret.then(resolve, reject);
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  /**
+   * 精确调度一个采样片段。
+   * spec: { at, offset, duration, rate, points:[{at,value,ramp}] }
+   * 返回 AudioBufferSourceNode（可供取消）；ctx 不可用时返回 null。
+   */
+  function scheduleBuffer(buffer, spec) {
+    if (!ctx || !buffer) return null;
+    const src = ctx.createBufferSource();
+    const amp = ctx.createGain();
+    src.buffer = buffer;
+    if (spec.rate && src.playbackRate) src.playbackRate.value = spec.rate;
+    src.connect(amp);
+    amp.connect(ctx.destination);
+    const points = spec.points && spec.points.length
+      ? spec.points
+      : [{ at: 0, value: 1, ramp: 'set' }];
+    for (const p of points) {
+      const t = spec.at + p.at;
+      if (p.ramp === 'linear') amp.gain.linearRampToValueAtTime(p.value, t);
+      else amp.gain.setValueAtTime(p.value, t);
+    }
+    src.start(spec.at, spec.offset || 0, spec.duration);
+    return src;
+  }
+
+  function stopSource(node) {
+    if (!node || typeof node.stop !== 'function') return;
+    try { node.stop(); } catch (err) { /* 已结束 */ }
+  }
+
   function close() {
     if (ctx && ctx.close) {
       try { ctx.close(); } catch (err) { /* 已关闭 */ }
@@ -84,11 +140,22 @@ function createAudioEngine() {
     available = false;
   }
 
+  /** 支持解码 MP3 采样需要 decodeAudioData + base64ToArrayBuffer 两个接口。 */
+  function canDecodeSamples() {
+    return !!(ctx && typeof ctx.decodeAudioData === 'function'
+      && typeof wx !== 'undefined' && typeof wx.base64ToArrayBuffer === 'function');
+  }
+
   return {
     get available() { return available; },
+    get canDecodeSamples() { return canDecodeSamples(); },
+    get context() { return ctx; },
     now,
     playTone,
     playClick,
+    decodeMp3Base64,
+    scheduleBuffer,
+    stopSource,
     close,
   };
 }
