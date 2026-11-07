@@ -46,26 +46,26 @@ Page({
     },
 
     onLoad(options) {
+        // 渲染数据必须最先落地：applyRows/refreshState 都会读 branding，
+        // 晚一步落地会在导入谱真实链路里整页白屏（M-A5 端到端联调实测缺陷）。
         const branding = app.globalData.branding || {};
+        this.setData({ branding });
         const model = getSong(options && options.id);
         if (!model) {
-            this.setData({ branding, errorText: '曲目不存在或已被删除' });
+            this.setData({ errorText: '曲目不存在或已被删除' });
             return;
         }
         this.model = model;
         this.doc = loadScoreDoc(model.xml);
         this.lanes = model.lanes && model.lanes.length ? model.lanes : [];
         const { suggestions } = suggestBindings(this.doc);
+        this.setData({ songTitle: model.title });
         this.applyRows(suggestions);
-        this.setData({
-            branding,
-            songTitle: model.title,
-        });
         try { wx.setNavigationBarTitle({ title: model.title }); } catch (err) { /* 忽略 */ }
     },
 
     applyRows(suggestions) {
-        const parts = ((this.data.branding.select || {}).parts) || [];
+        const parts = (((this.data.branding || {}).select || {}).parts) || [];
         const rows = suggestions.map((s) => {
             const partText = parts.find((p) => p.id === s.role);
             return {
@@ -94,7 +94,7 @@ Page({
                 if (sameLane(rows[i].lane, rows[j].lane)) hasUnison = true;
             }
         }
-        const text = (this.data.branding.mapping || {});
+        const text = ((this.data.branding || {}).mapping || {});
         let errorText = '';
         if (!allSet) errorText = text.missingLane || '';
         else if (hasUnison && !this.data.unisonAllowed) errorText = text.unisonBlocked || '';
@@ -139,7 +139,7 @@ Page({
 
     handleConfirm() {
         if (!this.data.canConfirm) return;
-        const text = this.data.branding.mapping || {};
+        const text = (this.data.branding || {}).mapping || {};
         const sharedKeys = new Set();
         for (let i = 0; i < this.data.rows.length; i++) {
             for (let j = i + 1; j < this.data.rows.length; j++) {

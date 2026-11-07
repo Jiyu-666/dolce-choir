@@ -73,8 +73,10 @@ Page({
     },
 
     onLoad(options) {
-        // 页面渲染所需数据必须最先落地：任何能力探测失败都不能导致整页白屏
+        // 页面渲染所需数据必须最先落地：任何能力探测、数据缺失或提前跳转
+        // 都不能导致整页白屏（首版与 M-A5 联调各发现一次同类缺陷）。
         const branding = app.globalData.branding || {};
+        this.setData({ branding });
         const role = (options && options.role) || 'S';
         const roleText = ((branding.select || {}).parts || []).find((p) => p.id === role);
         const micSupported = hasRecorder();
@@ -134,6 +136,8 @@ Page({
         if (!micSupported) notices.push(practiceText.micUnsupported || '');
         if (!this.engine.available) notices.push(practiceText.audioUnsupported || '');
         if (!this.piano.supported()) notices.push(practiceText.pianoUnsupported || '');
+        // 识谱导入曲里非旋律声部只有休止：不能让用户面对一张空谱面而无解释
+        if (!this.plan.notes.length) notices.push(practiceText.emptyRole || '');
         const notice = notices.filter(Boolean).join(' ');
 
         this.setData({

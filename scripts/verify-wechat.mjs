@@ -1,0 +1,255 @@
+/**
+ * 小程序本地静态自检（不依赖微信开发者工具 / 真机）。
+ *
+ * 覆盖：JS 语法、JSON 解析、app.json 页面文件、WXML 标签配对、WXML 事件绑定
+ * 与页面方法对应、WXML/JS 里的本地资源与 require 路径、页面跳转目标是否注册、
+ * 主包体积、许可文件与品牌文案一致性。
+ *
+ * 明确不覆盖：微信原生编译、WXML/WXSS 编译器语义、canvas/WebAudio/录音等运行时
+ * 能力、字体与分包加载、真机性能。这些仍由 docs/wechat/SPIKE-RESULTS.md 跟踪。
+ *
+ * 用法：node scripts/verify-wechat.mjs
+ * 输出：docs/wechat/LOCAL-CHECK.md（每次复跑覆盖），失败时进程退出码 1。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MP = path.join(ROOT, 'miniprogram');
+const REPORT = path.join(ROOT, 'docs', 'wechat', 'LOCAL-CHECK.md');
+
+const failures = [];
+const warnings = [];
+const counts = new Map();
+const bump = (key, n = 1) => counts.set(key, (counts.get(key) || 0) + n);
+const fail = (check, detail) => failures.push({ check, detail });
+const warn = (check, detail) => warnings.push({ check, detail });
+const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
+
+function walk(dir, filter) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.DS_Store') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walk(full, filter));
+    else if (!filter || filter(full)) out.push(full);
+  }
+  return out;
+}
+
+const jsFiles = walk(MP, (p) => p.endsWith('.js'));
+const jsonFiles = walk(MP, (p) => p.endsWith('.json'));
+const wxmlFiles = walk(MP, (p) => p.endsWith('.wxml'));
+const wxssFiles = walk(MP, (p) => p.endsWith('.wxss'));
+
+// 1. JS 语法
+for (const file of jsFiles) {
+  const r = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
+  if (r.status !== 0) fail('JS 语法', `${rel(file)}: ${(r.stderr || '').trim().split('\n')[0]}`);
+  else bump('JS 语法');
+}
+
+// 2. JSON 解析
+const jsonOf = new Map();
+for (const file of jsonFiles) {
+  try {
+    jsonOf.set(file, JSON.parse(fs.readFileSync(file, 'utf8')));
+    bump('JSON 解析');
+  } catch (err) {
+    fail('JSON 解析', `${rel(file)}: ${err.message}`);
+  }
+}
+
+// 3. app.json 页面注册与页面文件齐备
+const appJsonFile = path.join(MP, 'app.json');
+const appJson = jsonOf.get(appJsonFile) || {};
+const pages = appJson.pages || [];
+if (!pages.length) fail('app.json', 'pages 为空');
+const pageSet = new Set(pages);
+for (const page of pages) {
+  for (const ext of ['.js', '.wxml']) {
+    const p = path.join(MP, page + ext);
+    if (!fs.existsSync(p)) fail('页面文件', `缺少 ${rel(p)}`);
+    else bump('页面文件');
+  }
+  for (const ext of ['.wxss', '.json']) {
+    if (!fs.existsSync(path.join(MP, page + ext))) warn('页面文件', `${page}${ext} 缺失（可选，页面可用全局样式/默认标题）`);
+  }
+}
+for (const special of ['app.js', 'app.wxss', 'sitemap.json', 'project.config.json']) {
+  if (!fs.existsSync(path.join(MP, special))) fail('工程根', `缺少 ${special}`);
+  else bump('工程根');
+}
+const sitemap = appJson.sitemapLocation;
+if (sitemap && !fs.existsSync(path.join(MP, sitemap))) fail('app.json', `sitemapLocation 指向的 ${sitemap} 不存在`);
+
+// 4. WXML 标签配对 / 事件绑定 / 本地资源引用
+const VOID_TAGS = new Set(['image', 'input', 'icon', 'canvas', 'import', 'include', 'wxs', 'br', 'hr', 'slot']);
+function checkWxml(file) {
+  const src = fs.readFileSync(file, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const stack = [];
+  const token = /<(\/?)([a-zA-Z][\w-]*)([^>]*?)(\/?)>/g;
+  let m;
+  while ((m = token.exec(src))) {
+    const [, closing, tag, attrs, selfClose] = m;
+    if (closing) {
+      if (VOID_TAGS.has(tag)) continue;
+      if (!stack.length || stack[stack.length - 1] !== tag) {
+        fail('WXML 标签配对', `${rel(file)}: </${tag}> 与 ${stack.length ? '<' + stack[stack.length - 1] + '>' : '空栈'} 不匹配`);
+        return;
+      }
+      stack.pop();
+    } else if (!selfClose && !VOID_TAGS.has(tag)) {
+      stack.push(tag);
+    }
+  }
+  if (stack.length) { fail('WXML 标签配对', `${rel(file)}: 未闭合 ${stack.join(', ')}`); return; }
+  bump('WXML 标签配对');
+
+  const pageJs = file.replace(/\.wxml$/, '.js');
+  const js = fs.existsSync(pageJs) ? fs.readFileSync(pageJs, 'utf8') : '';
+  const handlers = new Set();
+  const event = /\b(?:bind|catch|capture-bind|capture-catch):?[a-zA-Z]+\s*=\s*"([A-Za-z_$][\w$]*)"/g;
+  while ((m = event.exec(src))) handlers.add(m[1]);
+  for (const h of handlers) {
+    if (!new RegExp(`\\b${h}\\s*\\(`).test(js) && !new RegExp(`\\b${h}\\s*:`).test(js)) {
+      fail('WXML 事件绑定', `${rel(file)}: ${h} 在 ${rel(pageJs)} 中未定义`);
+    } else bump('WXML 事件绑定');
+  }
+
+  const asset = /\b(?:src|url)\s*=\s*"([^"{}]+\.(?:png|jpg|jpeg|svg|wxml|wxss|wxs|js))"/g;
+  while ((m = asset.exec(src))) {
+    const value = m[1];
+    const p = value.startsWith('/') ? path.join(MP, value.slice(1)) : path.resolve(path.dirname(file), value);
+    if (!fs.existsSync(p)) fail('WXML 资源', `${rel(file)}: ${value} 不存在`);
+    else bump('WXML 资源');
+  }
+}
+for (const file of wxmlFiles) checkWxml(file);
+
+// 5. JS require 相对路径
+for (const file of jsFiles) {
+  const src = fs.readFileSync(file, 'utf8');
+  const req = /require\(\s*['"](\.[^'"]+)['"]\s*\)/g;
+  let m;
+  while ((m = req.exec(src))) {
+    const spec = m[1];
+    const p = path.resolve(path.dirname(file), spec);
+    const ok = fs.existsSync(p) || fs.existsSync(p + '.js') || fs.existsSync(path.join(p, 'index.js'));
+    if (!ok) fail('require 路径', `${rel(file)}: ${spec} 不存在`);
+    else bump('require 路径');
+  }
+}
+
+// 6. 页面跳转目标必须已注册
+for (const file of jsFiles) {
+  const src = fs.readFileSync(file, 'utf8');
+  const url = /\burl\s*:\s*['"](\/pages\/[^'"?]*)/g;
+  let m;
+  while ((m = url.exec(src))) {
+    // app.json.pages 用不带前导斜杠的相对路径；跳转 url 带 '/'
+    const target = m[1].replace(/^\//, '').replace(/\/$/, '');
+    if (!pageSet.has(target)) fail('跳转目标', `${rel(file)}: ${target} 未在 app.json.pages 注册`);
+    else bump('跳转目标');
+  }
+}
+for (const file of wxmlFiles) {
+  const src = fs.readFileSync(file, 'utf8');
+  const url = /<navigator[^>]*\burl\s*=\s*"(\/pages\/[^"?]*)"/g;
+  let m;
+  while ((m = url.exec(src))) {
+    const target = m[1].replace(/^\//, '').replace(/\/$/, '');
+    if (!pageSet.has(target)) fail('跳转目标', `${rel(file)}: ${target} 未注册`);
+    else bump('跳转目标');
+  }
+}
+
+// 7. 页面 json 的组件与标题
+for (const file of jsonFiles) {
+  const data = jsonOf.get(file);
+  if (!data) continue;
+  const comps = data.usingComponents || {};
+  for (const [name, spec] of Object.entries(comps)) {
+    const p = spec.startsWith('/') ? path.join(MP, spec.slice(1)) : path.resolve(path.dirname(file), spec);
+    if (!fs.existsSync(p + '.js') && !fs.existsSync(p + '.wxml') && !fs.existsSync(p)) {
+      fail('自定义组件', `${rel(file)}: ${name} → ${spec} 不存在`);
+    } else bump('自定义组件');
+  }
+}
+
+// 8. 主包体积
+let bytes = 0;
+for (const file of walk(MP)) bytes += fs.statSync(file).size;
+const mb = bytes / 1024 / 1024;
+if (mb > 2) fail('主包体积', `${mb.toFixed(2)} MB 超过 2 MB 上限`);
+
+// 9. 许可与品牌一致性
+const license = path.join(MP, 'piano', 'LICENSE.txt');
+if (!fs.existsSync(license)) fail('许可', `缺少 ${rel(license)}`);
+else bump('许可');
+const brandingSrc = fs.readFileSync(path.join(MP, 'config', 'branding.js'), 'utf8');
+const appNameMatch = /appName\s*:\s*'([^']+)'/.exec(brandingSrc);
+if (!appNameMatch) fail('品牌文案', 'branding.js 未找到 appName');
+else if (appNameMatch[1] !== appJson.window?.navigationBarTitleText) {
+  fail('品牌文案', `branding.appName=${appNameMatch[1]} 与 app.json 标题=${appJson.window?.navigationBarTitleText} 不一致`);
+} else bump('品牌文案');
+
+const projectConfig = jsonOf.get(path.join(MP, 'project.config.json')) || {};
+if (projectConfig.appid === 'touristappid' || !projectConfig.appid) {
+  warn('工程配置', 'project.config.json 仍是 touristappid；WorkBuddy 预览可用，但微信开发者工具打开与真机预览需要真实 AppID');
+}
+
+// 微信开发者工具 CLI 只按官方默认位置判断存在性，不启动任何进程（Skill 约定）
+const IDE_CLI = [
+  '/Applications/wechatwebdevtools.app/Contents/MacOS/cli',
+  path.join(process.env.HOME || '', 'Applications', 'wechatwebdevtools.app', 'Contents', 'MacOS', 'cli'),
+];
+const ideFound = IDE_CLI.some((p) => fs.existsSync(p));
+if (!ideFound) {
+  warn('IDE', '未检测到微信开发者工具 CLI（/Applications 与 ~/Applications 默认位置）；未执行原生编译、模拟器与真机调试');
+}
+
+// 10. 报告
+const checks = ['JS 语法', 'JSON 解析', '页面文件', '工程根', 'WXML 标签配对', 'WXML 事件绑定',
+  'WXML 资源', 'require 路径', '跳转目标', '自定义组件', '许可', '品牌文案'];
+const lines = [
+  '# 小程序本地静态自检报告',
+  '',
+  '> 由 `node scripts/verify-wechat.mjs` 生成，每次复跑覆盖本文件。',
+  `> 生成时间：${new Date().toISOString()}`,
+  '> **范围声明**：这是源码与配置的静态检查，**不等于**微信开发者工具原生编译、模拟器运行、真机运行或性能验证；后者见 `SPIKE-RESULTS.md` 与 `RUNNING.md` 的真机清单，当前仍未执行。',
+  '',
+  '## 结果总览',
+  '',
+  `| 项 | 结果 |`,
+  `| --- | --- |`,
+  `| 检查通过项 | ${checks.reduce((n, k) => n + (counts.get(k) || 0), 0)} |`,
+  `| 失败 | ${failures.length} |`,
+  `| 警告（外部条件 / 可选文件） | ${warnings.length} |`,
+  `| 主包体积（含目录内文档，随文档增补微变） | ${mb.toFixed(2)} MB / 2 MB |`,
+  `| JS / JSON / WXML / WXSS 文件数 | ${jsFiles.length} / ${jsonFiles.length} / ${wxmlFiles.length} / ${wxssFiles.length} |`,
+  `| app.json 注册页面数 | ${pages.length} |`,
+  '',
+  '| 检查项 | 通过数 | 失败数 |',
+  '| --- | --- | --- |',
+];
+for (const k of checks) {
+  lines.push(`| ${k} | ${counts.get(k) || 0} | ${failures.filter((f) => f.check === k).length} |`);
+}
+lines.push('', '## 失败明细', '');
+if (failures.length) {
+  for (const f of failures) lines.push(`- **${f.check}**：${f.detail}`);
+} else lines.push('无。', '');
+lines.push('## 警告（未覆盖 / 外部条件）', '');
+for (const w of warnings) lines.push(`- **${w.check}**：${w.detail}`);
+lines.push('- **运行时能力**：录音 PCM 帧、WebAudio MP3 解码、`canvas type="2d"` 同层渲染与滚动、`wx.loadFontFace`、`WXWebAssembly` 外部 `.wasm`、分包与下载域名、真机音频延迟，静态检查均无法判定，状态见 `SPIKE-RESULTS.md`。');
+lines.push(`- **原生编译**：${ideFound ? '已检测到微信开发者工具 CLI，但本脚本不会启动 IDE；编译/模拟器/真机调试需另行执行。' : '未检测到微信开发者工具 CLI，未执行 WXML/WXSS 编译、模拟器与真机调试。'}`);
+lines.push('', '## 复跑', '', '```bash', 'node scripts/verify-wechat.mjs', 'node --test "tests/wechat/*.test.cjs"', 'npm test', '```', '');
+fs.writeFileSync(REPORT, lines.join('\n') + '\n', 'utf8');
+
+console.log(`静态自检：通过 ${checks.reduce((n, k) => n + (counts.get(k) || 0), 0)} 项，失败 ${failures.length} 项，警告 ${warnings.length} 项，主包 ${mb.toFixed(2)} MB`);
+for (const f of failures) console.log(`  FAIL ${f.check}: ${f.detail}`);
+console.log(`报告：${rel(REPORT)}`);
+process.exit(failures.length ? 1 : 0);

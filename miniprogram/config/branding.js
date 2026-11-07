@@ -109,6 +109,7 @@ module.exports = {
     previewFallback: '当前环境不支持采样解码，试听使用合成音（非钢琴音色）',
     pianoUnsupported: '当前环境不支持 MP3 采样解码，钢琴跟唱不可用；节拍器与看谱照常可用。',
     pianoFailed: '钢琴采样加载失败，本次已关闭跟唱。',
+    emptyRole: '这个声部在本谱里没有可唱的音符（全为休止），请回选曲页换一个声部。',
     settingsLockedHint: '练习进行中，速度、节拍器与钢琴设置已冻结',
     scoreEntry: '四声部总谱',
   },

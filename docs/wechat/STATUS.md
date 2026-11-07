@@ -41,9 +41,10 @@
 | M-A7 节拍器/BPM/钢琴旋律 | 8ade9d2c | `utils/metronome.js`、`piano-schedule.js`、`piano.js`、`audio.js`、`plan.js`、`songplan.js`、练唱页、`scripts/trim-soundfont.mjs`、采样与署名 | `node --test` 56/56；采样 23 键 742 KiB；主包 1.1MB；JS/JSON 全量校验 | 已实现待验证 | `decodeAudioData(MP3)`、`playbackRate`、真机掉拍、退后台重建均未实测，清单见 RUNNING.md | `e8327fc4`、`ec53c5aa`、`c9275581` |
 | M-A4 图片识谱（实验性）+ M-A1 spike 模板 | c9275581 | `utils/omr.js`、`pages/omr/`、`pages/spike/`、`SPIKE-RESULTS.md`、选曲入口 | `node --test` 65/65（含合成位图识别、低置信标注、MusicXML 四声部、校对页生命周期）；JS/JSON 全量校验 | 已实现待验证 / 部分受阻 | 仅清晰正放单行印刷体简谱；spike 页未在任何设备执行；完整 OMR 与端上 ONNX 仍受阻 | 第 3 段提交 |
 | M-A6 四声部混排自适应排版（第 4 段） | 106cf8f3 | `utils/scorelayout.js`、`scoredata.js`、`scorerender.js`、`notedisplay.js`、`pages/scoreview/`、选曲页/练唱页入口、`app.json`、`branding.js` | `node --test` 91/91（新增 26 项：版面 12、渲染 5、谱面页 5、入口 4）；`npm test` 83/83；JS/JSON 全量校验 | 已实现待验证 | 真机 canvas 2d 同层渲染、滚动重绘、字体加载未实测；谱号/调号/Bravura 字形与版式编辑、谱面导出未做 | `0726a529` 及交接文档提交 |
-| 交接文档 | 全部 | `miniprogram/PROJECT-STATUS.md`、`docs/wechat/{LICENSES,RUNNING,FEATURE-MAP,SPIKE-RESULTS}.md` | 逐段更新并现场复核 git/测试 | 完成 | 本文件任务表已由本表取代 | `fc511cda` 及后续 |
+| M-A5 端到端联调 + 本地静态自检（第 5 段） | `84173224` | `tests/wechat/flow-integration.test.cjs`、`scripts/verify-wechat.mjs`、`docs/wechat/LOCAL-CHECK.md`；修复 `pages/mapping/mapping.js`、`pages/practice/practice.js`、`config/branding.js`；同步 SPIKE-RESULTS / RUNNING / FEATURE-MAP / STATUS / 交接文档 | 模拟 wx 宿主跑通「导入 / 识谱 → 映射 → 选曲 → 练唱 → 混排总谱」8 项联调；`node scripts/verify-wechat.mjs` 186 项静态检查 0 失败；`node --test` 99/99；`npm test` 83/83（`--testTimeout=30000`） | 已实现并完成 Node 侧端到端验证 | 仍非微信原生编译 / 真机运行；本机未检测到开发者工具 CLI | 第 5 段提交 |
+| 交接文档 | 全部 | `miniprogram/PROJECT-STATUS.md`、`docs/wechat/{LICENSES,RUNNING,FEATURE-MAP,SPIKE-RESULTS,LOCAL-CHECK}.md` | 逐段更新并现场复核 git/测试 | 完成 | 本文件任务表已由本表取代 | `fc511cda` 及后续 |
 
-当前测试基线：`node --test "tests/wechat/*.test.cjs"` **91/91 通过**；`npm test`（网页原 vitest 套件）83/83 通过（本轮未改网页源码）。所有音频、canvas、字体、WASM 相关能力仍标「待实测」，开发者工具与真机结果分开记录。
+当前测试基线：`node --test "tests/wechat/*.test.cjs"` **99/99 通过**（17 个测试文件，第 5 段新增 8 项端到端联调）；`node scripts/verify-wechat.mjs` **186 项静态检查 0 失败**（报告 `LOCAL-CHECK.md`）；`npm test`（网页原 vitest 套件）**83/83 通过**。说明：首次全量 `npm test` 曾出现 `tempo.test.ts` 一项 5s 默认超时，单独重跑 9/9 通过、以 `--testTimeout=30000` 跑完整套件 83/83 通过，判定为并发编译耗时导致的偶发超时，本轮未改网页源码。所有音频、canvas、字体、WASM 相关能力仍标「待实测」，开发者工具与真机结果分开记录。
 
 ## 修复记录：预览白屏
 

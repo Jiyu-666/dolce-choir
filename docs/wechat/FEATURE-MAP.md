@@ -39,7 +39,7 @@
 | 网页功能 | 微信入口 | 可复用模块 | 平台适配 | 验收证据 / 用例 | 当前状态 |
 |---|---|---|---|---|---|
 | MusicXML 导入 | 选曲页「导入谱子」→ `pages/import/` | vendor `score.js`（`fromxml.ts` / `xmltree.ts`） | `wx.chooseMessageFile` 明文 XML；纯 TS 无 DOM，esbuild 编译为 CJS | `tests/wechat/songmodel.test.cjs`、`vendor.test.cjs`，satb.musicxml 夹具 | **已实现**，待开发者工具/真机验证 |
-| 四声部声部映射确认 | `pages/mapping/` | vendor `performance.js`（`enumerateLanes` / `projectChoir`）+ `utils/mapping-suggest.js` | 三种结构自动建议、逐行可改、齐唱二次确认 | `tests/wechat/mapping-suggest.test.cjs` | **已实现**，待联调 |
+| 四声部声部映射确认 | `pages/mapping/` | vendor `performance.js`（`enumerateLanes` / `projectChoir`）+ `utils/mapping-suggest.js` | 三种结构自动建议、逐行可改、齐唱二次确认；`onLoad` 先落地渲染数据 | `tests/wechat/mapping-suggest.test.cjs`、`flow-integration.test.cjs`（8 项端到端联调，含齐唱二次确认与识谱全休止声部） | **已实现并完成端到端联调**（第 5 段修复了映射页 `branding` 未落地导致的整页白屏） |
 | 演奏计划 PerformancePlan | 练唱页 | vendor `performance.js`（`compilePerformance` / `TempoClock` / `timeline`） | 不另写简化算法；导入曲全部走 vendor，内置示例曲仍用 `utils/plan.js` | `vendor.test.cjs` 对版 web 端数值；12 秒变速用例 | **已实现**（已修正首版「简化内嵌计划」问题） |
 | 节拍器与 BPM | 练唱页「持续节拍器」+ 速度控件 | `src/choir/transport.ts` 语义 → `utils/metronome.js` | 40ms/200ms 前瞻、音频时钟权威、复拍子 count-in、开始即冻结计划 | `metronome.test.cjs`、`practice-page.test.cjs` | **已实现**，真机音频待实测 |
 | 钢琴旋律跟唱 / 试听 | 练唱页「钢琴跟唱」+「试听这条旋律」 | `src/choir/piano.ts` → `utils/piano-schedule.js` / `piano.js` | FluidR3 裁剪 23 键进主包、`decodeAudioData` + `AudioBufferSourceNode` | `piano-schedule.test.cjs` | **已实现**，MP3 解码真机待实测 |
@@ -48,4 +48,6 @@
 | PDF 识谱 / 五线谱 / 复杂 OMR | — | 网页端 OMR 约 90 个 TS 模块 + PaddleOCR ONNX | 模型+wasm 约 40MB 无法进包；`WXWebAssembly` 外部路径可行性未实测 | — | **受阻**，二期 |
 | 谱面导出 / MP3·MIDI / 工程互开 / 分享发布撤销 / 账号绑定 | — | — | — | — | **未纳入本轮**，维持首版删减结论 |
 
-**仍影响用户的地方**：维护者现在可以在小程序内**查看**四声部混排总谱（含导入曲与识谱曲），但**版式调整、谱面与音轨导出、日常发布与撤销**仍需回网页。团员可练内置示例曲、MusicXML 导入曲与本轮识谱导入曲。任何未实测的能力均不得记为「完成交付」。
+**仍影响用户的地方**：维护者现在可以在小程序内**查看**四声部混排总谱（含导入曲与识谱曲），但**版式调整、谱面与音轨导出、日常发布与撤销**仍需回网页。团员可练内置示例曲、MusicXML 导入曲与本轮识谱导入曲。
+
+**第 5 段补充证据**：本地静态自检 186/186（`docs/wechat/LOCAL-CHECK.md`）与模拟 wx 宿主的端到端联调 8/8（`tests/wechat/flow-integration.test.cjs`）已由 Agent 自行执行，并据此修复了映射页整页白屏与练唱页跳转空白帧。表中各行的 `NN/NN` 是**该工作段交付当时**的测试基线；当前统一基线为 `node --test "tests/wechat/*.test.cjs"` **99/99** + 静态自检 **186/186**。这些是 Node 侧静态 / 单测证据，**不替代**微信原生编译、模拟器与真机验收；设备侧结果仍为空，任何未实测的能力均不得记为「完成交付」。
