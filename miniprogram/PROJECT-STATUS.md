@@ -4,12 +4,28 @@
 > 只记录事实与可复核证据；未实测的能力一律标注「待实测 / 受阻」，不写成已完成。
 > 更细的里程碑与验收记录见仓库级文档 `../docs/wechat/`（注意：其中 `STATUS.md` 已滞后，见第 7 节）。
 >
-> **更新时间：2026-11-07 23:42 (GMT+8)**（第 2 段交付后更新）
+> **更新时间：2026-11-07 23:50 (GMT+8)**（第 3 段交付后更新）
 > 更新依据：`git status` / `git log` / 目录清单 / `node --test tests/wechat/*.test.cjs` / `npm test` 现场复跑。
 
 ---
 
 ## 0. 分段交付记录（按时间倒序，接手者先看这里）
+
+### 第 3 段 · 2026-11-07 23:50 · 上传谱子识别（端上实验性）+ M-A1 平台探测模板
+
+- **本段完成内容**：用户要求的第三项「识别上传谱子」已有一条**真实可运行、不上传图片、不依赖模型**的闭环。
+  - `utils/omr.js`（纯逻辑、node 可测）：RGBA → 灰度 → Otsu 二值化 → 横向投影切谱行 → 纵向投影切数字格 → 面积平均归一化 → 自写 0–7 位图模板形状分类（含八度点、减时线几何判据、置信度与低置信标记）。模板经「同一渲染链路」生成标准签名，避免手写留白与真实切格错位。
+  - `pages/omr/`：选图/拍照 → canvas 2d `getImageData` 解码 → 本机识别 → **原图对照 + 逐格校对**（点数字循环 0–7、上/下八度点、减时线、删格）→ 生成四声部 MusicXML（旋律放所选声部，其余三声部整小节休止，**不补造旋律**）→ 存为工程 → 跳声部映射页 → 可练唱。任何阶段失败保留原图并写明失败环节。
+  - `pages/spike/`：M-A1 平台能力探测页，逐项分别记录「接口存在 / 调用成功 / 功能达标」；WebAudio 解码静音 WAV、canvas 像素读取为**真实调用**，其余（录音帧、WXWebAssembly 外部路径、字体、分包、下载）如实标「待实测」；结果可一键复制回填 `docs/wechat/SPIKE-RESULTS.md`。
+  - 选曲页新增「拍照 / 选图识谱」入口；`docs/wechat/FEATURE-MAP.md` 新增第四节（以此为准）、`STATUS.md` 新增第二轮任务记录表、`SPIKE-RESULTS.md` 模板建立。
+- **当前整体状态**：`node --test "tests/wechat/*.test.cjs"` **65/65 通过**（新增 9 项：Otsu、模板分类、放大位图识别、位移鲁棒、空白图如实告警、MusicXML 四声部/XML 转义、识谱页 3 项生命周期）；全部 JS `node --check`、全部 JSON 严格解析通过。**图片识谱仍全部为 Node 纯逻辑验证，canvas 2d 真机解码与拍照效果未实测**。
+- **关键变更 / 需你知悉的决策**：
+  - 原计划「端上 ONNX（PaddleOCR 模型 + wasm 下载）」在本轮**未采用**。原因：探查确认网页 OMR 的数字值唯一来源是 PaddleOCR ONNX（40MB 无法进包），且 `WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 外部文件文档未写、本环境无法实测；`nullOcr` 会产出全休止符假谱，绝不可用。因此改为自写零模型分类器，**适用范围明确收窄**为「正放、清晰、单行、印刷体简谱」，复杂谱面仍需网页端完整 OMR（二期）。
+  - 这是一条与实施计划不同的实现路径，**若你希望坚持 ONNX 方案，需要先在微信开发者工具跑 spike 页并把结果回填，再决定切换**；本轮没有假造模型加载成功。
+  - 识谱结果**必须人工校对**才能生成谱面；低置信格标红，不做自动定稿。
+- **遗留待办**：#9 M-A5 映射页联调、#11 M-A6 四声部混排谱面、#13 仓库级 STATUS/FEATURE-MAP 已部分回补但仍需真机验收记录；实体设备、端到端演练、PDF 识谱、五线谱、导出、发布撤销全部未做。
+- **已知问题 / 风险**：① 模板分类器对非训练字体、抗锯齿、倾斜/透视、手写体准确率未验证，**不可当作通用 OMR**；② canvas 2d 节点/`createImage`/`getImageData` 在预览宿主不可用，识谱页会明确报错并保留原图，不会白屏；③ `WXWebAssembly` 生死项、音乐字体、分包、下载域名全部「待实测」，结果模板已建但**未在任何设备执行**；④ 第 7 节其余音频/外部条件阻塞未变。
+- **下一步计划**：第 4 段 —— M-A6 四声部混排自适应排版（`utils/scorelayout.js` 纯函数间距算法 + canvas renderer + 字号可调重排 + 相邻组不重叠单测）；随后 M-A5 联调与 M-A9 真机/文档收尾。**建议同时由你在开发者工具跑一次 spike 页**，结果决定 ONNX 路线是否重启。
 
 ### 第 2 段 · 2026-11-07 23:42 · M-A7 节拍器 / BPM / 钢琴旋律跟唱
 
@@ -134,11 +150,12 @@ miniprogram/
 | M-A2 vendor 管线 | esbuild 把网页端纯 TS 编译为 CJS；`score.js` + `performance.js` + polyfill；对版测试数值与 `tests/choir/performance.test.ts` 一致 | `6621f3ba`、`6f8a81ab`；`tests/wechat/vendor.test.cjs` |
 | M-A3 MusicXML 导入 | 导入页、内部歌曲模型、导入曲视图模型（复用 `compilePerformance`，不另写简化算法）、持久化、声部映射建议与映射页、练唱页接入；含导入曲崩溃点修复与生命周期回归 | `6a2ea6f9`、`8ade9d2c`；43/43 |
 | M-A7 节拍器 / BPM / 钢琴旋律 | 40ms/200ms 前瞻调度、复拍子预备、速度倍率同源重建、FluidR3 裁剪采样精确调度、两独立开关与试听、CC BY 3.0 署名 | 第 2 段提交；56/56 |
+| M-A4 图片识谱（实验性）+ M-A1 探测模板 | 端上零模型模板分类器、原图对照与逐格校对、四声部 MusicXML 生成、平台能力探测页与结果模板 | 第 3 段提交；65/65 |
 | 交接文档 | `miniprogram/PROJECT-STATUS.md`（本文件，逐段更新） | `fc511cda` + 每段更新 |
 | 文档 | `docs/wechat/` 下 PLAN / FEATURE-MAP / LICENSES / STATUS / RUNNING | `3a1de442`、`2b5c39c5`；LICENSES / RUNNING 在第 2 段更新 |
 
-**测试基线（本次现场复跑，2026-11-07 23:42）**：
-- `node --test "tests/wechat/*.test.cjs"` → **56 / 56 通过，0 失败**（10 个测试文件）
+**测试基线（本次现场复跑，2026-11-07 23:50）**：
+- `node --test "tests/wechat/*.test.cjs"` → **65 / 65 通过，0 失败**（12 个测试文件）
 - `npm test`（网页原 vitest 套件）→ **17 文件 / 83 测试全通过**，无回归
 - `miniprogram/` 全部 JS `node --check` 通过；全部 JSON 严格解析通过
 
@@ -146,15 +163,13 @@ miniprogram/
 
 ## 4. 正在进行的任务
 
-**M-A1 平台 spike + M-A4 图片识谱（任务 #12）** —— 第 3 段，尚未开始编码。这是用户本轮明确要求的第三项，也是唯一仍标「阻塞」的能力。
+**M-A6 四声部混排自适应排版（任务 #11）** —— 第 4 段，尚未开始编码。要求（用户决策 4）：每组 = 五线谱行 + 简谱行，四组堆叠；**自适应纵向间距**，低组简谱不得压到高组五线谱（考虑加线、八度点、符干上凸、减时线）；字号可调且改动后全量重排；长谱只画可视区 ±1 屏。
 
-已探明的硬事实（见第 7 节第 3 条）：网页端 OMR 的几何管线是纯 TS 可移植，但**数字 1–7 的值唯一来源是 PaddleOCR ONNX**，`nullOcr` 只会产出全休止符的假谱。因此本段必须先做 spike 实测，再二选一：
-- (a) 自写纯 TS 数字分类器，复用 `src/omr/digitcores.ts` 已切好的数字格框，注入 `recognizeJianpu(bin, ocr)`；
-- (b) 端上 ONNX：实测 `WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 内已下载文件（14.2 MB wasm 无法进包，文档未写此项可行性）。
+可复用：网页端 `src/mixed/layout.ts` / `layoutpass.ts` 几何与 `engrave/` 间距常量（不另造比例）；Bravura woff2 308 KB 在 `public/redist/`。需重写的是 canvas 2d renderer 与字体加载（DOM/SVG 测量不可用）。
 
-谱面图片**只在本机推理，不上传**；仅模型/wasm 允许下行下载。实测失败立即回禀用户，不得做假实现或擅自改隐私边界。
+**当前工作区**：第 3 段完成后按主题提交并重建索引，`git status --short` 应为空。主包约 **1.1 MB**。
 
-**当前工作区**：第 2 段完成后按主题提交并重建索引，`git status --short` 应为空。主包约 **1.1 MB**（含 742 KiB 采样）。
+**需要你介入的事项**：请在微信开发者工具打开 `pages/spike/` 跑一次能力探测并把结果回填 `docs/wechat/SPIKE-RESULTS.md`。特别是 `WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 内 .wasm —— 它决定端上 ONNX 完整识谱能否重启；本轮因无法实测，改用零模型实验性分类器，未假造结果。
 
 ---
 
@@ -165,16 +180,17 @@ miniprogram/
 | 8 | M-A3 MusicXML 导入与歌曲模型 | **已完成**（`6a2ea6f9`、`8ade9d2c`） | 代码链路完整、43/43 单测；开发者工具编译与真机仍待验证 |
 | 9 | M-A5 声部映射页自动建议 + 确认 | 代码已写、待联调 | 三种结构规则（4 parts / 2 parts×2 voices / 1 part×2 staves×4 voices）、非连续 voice、齐唱二次确认 |
 | 10 | M-A7 节拍器 / BPM / 钢琴跟唱 | **已完成（第 2 段）** | 56/56 单测；开发者工具/真机音频实测仍待补 |
-| 11 | M-A6 四声部混排自适应排版 | 待开始 | 五线谱+简谱四组堆叠、相邻组不重叠、字号可调重排 |
-| 12 | **M-A4 图片识谱端上适配 + M-A1 spike 页** | **进行中（第 3 段）/ 高风险** | 见第 7 节阻塞项；需先平台实测再定实现路径 |
-| 13 | M-A9 文档许可与分主题提交 | 部分完成 | LICENSES / RUNNING 已在第 2 段更新；STATUS / FEATURE-MAP 仍待回补 |
-| — | M-A8 测试 | 贯穿 | 新纯逻辑必须补 `tests/wechat/*.test.cjs`，当前 56/56 全绿 |
+| 11 | **M-A6 四声部混排自适应排版** | **进行中（第 4 段）** | 五线谱+简谱四组堆叠、相邻组不重叠、字号可调重排 |
+| 12 | M-A4 图片识谱（实验性）+ M-A1 spike 模板 | **已完成（第 3 段，范围受限）** | 零模型分类器仅支持清晰正放单行印刷体简谱；spike 页已交付但**未在任何设备执行**；完整 OMR / 端上 ONNX 仍受阻 |
+| 13 | M-A9 文档许可与分主题提交 | 大部分完成 | LICENSES / RUNNING / FEATURE-MAP / STATUS / SPIKE-RESULTS 均已更新；真机与端到端验收记录待回填 |
+| — | M-A8 测试 | 贯穿 | 新纯逻辑必须补 `tests/wechat/*.test.cjs`，当前 65/65 全绿 |
 
 ---
 
 ## 6. 关键决策与约定（用户已确认，勿自行推翻）
 
 1. **识谱范围**：本期做 MusicXML 导入 **且** 图片识谱（端上 OMR）；PDF 识谱与 `.mxl` 标记受阻/二期。**谱面图片只在本机推理，绝不上传**；仅模型/wasm 允许下行下载。
+   - 第 3 段实现选择变更：因 ONNX 模型无法进包且 `WXWebAssembly` 外部路径可行性无法在本环境实测，图片识谱改为**自写端上零模型模板分类器**（`utils/omr.js`），适用范围收窄为「正放、清晰、单行、印刷体简谱」，结果必须人工校对。完整 OMR 核心与端上 ONNX 保留为二期；**是否坚持原 ONNX 路线需用户在 spike 实测后拍板**。
 2. **节拍器形态**：练唱页内开关 + 旁边 BPM 设置；导入谱自动取谱面速度为初值；**调 BPM 即调练习速度，节拍器与练唱永远同源**。钢琴跟唱与持续节拍器**独立开关、默认均关闭**。
 3. **钢琴采样**：FluidR3（CC BY 3.0，**必须署名**）按四声部实际音域裁剪、超音域回落最近采样 + `playbackRate`；不得用合成音冒充采样交付。
    - 第 2 段实现选择变更：实际裁成 **23 键 / 742 KiB 放主包**（原计划「约 30 键进分包」）。原因是主包 JS 无法可靠 `require` 分包 JS，而主包合计仅 1.1 MB 已在 2 MB 内、且离线可用。产品边界不变，理由写入 `RUNNING.md`。若后续采样扩容接近上限再迁分包并补平台实测。
@@ -191,10 +207,10 @@ miniprogram/
 1. ~~`practice.js` 4 处残留 `this.song` 导致导入曲崩溃~~ **已修复（第 1 段，`8ade9d2c`）**：统一改用 `this.firstPitch` / `this.songId`，`firstPitchOf` 仅保留给内置示例曲；已加导入曲生命周期回归用例覆盖起音、预备拍、结束全链路。
 2. ~~git 索引脏状态~~ **已修复（第 1 段）**：工作区已干净。但本机沙箱**仍禁止删除 `.git/index`**，后续提交仍必须走以下流程，否则会重现 `D`/`??` 假象：
    `export GIT_INDEX_FILE=<repo>/.git/index.<主题> && git read-tree HEAD && git add <paths> && git commit ...`，然后运行 `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/rebuild_index.py` 并确认 `git status --short` 为空。**不要执行 `git reset --hard` / `git checkout -- .`**。辅助脚本 `commit_snapshot.py` 同目录。`git fsck` 中的 dangling 对象来自早期 plumbing，无害。
-3. **图片识谱存在硬阻塞，且比原计划更严重**：本轮探查确认，仓库 OMR 的几何管线（RGBA→Binary、连通域、数字格切分、小节线、八度点、减时线、`RecognizedScore→ScoreDoc→MusicXML`）是纯 TS、可 esbuild；但**数字 1–7 的值唯一来源是 `OcrBackend.recognizeDigits`，全仓唯一真实实现是 PaddleOCR ONNX**（rec 20MB + det 4.5MB + 字典）。`nullOcr` 会产出全休止符的**假谱**，绝不可用。结论：**不存在「搬现成代码即可无模型识谱」的路径**。可行路线二选一：(a) 自写纯 TS 数字分类器（复用 `digitcores.ts` 已切好的数字格框 + 自建 0–7 模板特征）注入 `recognizeJianpu(bin, ocr)`；(b) 走 ONNX 端上推理，但需先实测 `WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 内已下载文件（文档未写，14.2MB wasm 无法进包）——**这是端上 OMR 的生死项**。若两者都不成立，必须回禀用户，不得做假实现。
+3. **完整 OMR 仍受阻，但已有一条受控的真实替代路径**：仓库 OMR 几何管线是纯 TS、可 esbuild，但**数字 1–7 的值唯一来源是 PaddleOCR ONNX**（rec 20MB + det 4.5MB + 字典），`nullOcr` 产出全休止符假谱，绝不可用。第 3 段已交付自写零模型模板分类器（`utils/omr.js`）+ 校对页，覆盖清晰正放单行印刷体简谱；**它不是通用 OMR**，不处理五线谱/倾斜拍照/多声部/歌词。完整 OMR 核心（约 90 个 TS 模块）与端上 ONNX 仍为二期，取决于 `WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 内 .wasm（14.2MB wasm 无法进包，文档仅写包内路径）——**这是端上 ONNX 的生死项，未实测**。若需原路线，先跑 `pages/spike/` 回填 `SPIKE-RESULTS.md` 再由用户拍板，不得做假实现。
 4. **预览宿主能力缺失**：WorkBuddy 预览环境没有 `wx.getRecorderManager`（也没有完整 WebAudio），只能走「跟谱演示（不评分）」。实时音准反馈、节拍器实声、钢琴采样播放**必须在微信开发者工具或真机验证**，当前全部标「待实测」。第 2 段新增的 M-A7 真机清单见 `RUNNING.md`。
 5. **M-A7 音频未实测（第 2 段新增风险）**：`decodeAudioData` 能否解码随包 MP3、`AudioBufferSourceNode.playbackRate` 范围、40ms/200ms 前瞻在真机是否掉拍、退后台后引擎重建，均无实测结论；超长音符会被采样长度截断（与网页端实时播放同行为，不循环）。采样解码失败时界面如实报错，不静默改用合成音冒充采样（试听降级除外，且会显式标注）。
-6. **仓库级 `docs/wechat/STATUS.md` 已滞后**：仍写 19/19、24/24，未记录 56/56 与 M-A2/M-A3/M-A7。本文件是当前最新事实源；M-A9 需回补。
+6. **仓库级 `docs/wechat/STATUS.md`**：已在第 3 段新增「第二轮迭代任务记录」表取代旧记录（旧表保留为历史）。本文件仍是最新事实源；真机与端到端验收结果仍待回填。
 7. **外部条件缺失，均标受阻**：无生产 Supabase 项目、AppID、备案域名、正式提审与发布权限；模型/字体静态分发地址未提供；真机（iPhone + 安卓）设备记录、稳定人声反馈延迟 ≤250ms、端到端演练均**未执行**。
 8. 许可：FluidR3 的 CC BY 3.0 署名已在第 2 段履行（`miniprogram/piano/LICENSE.txt` + 关于页 + `LICENSES.md`）；`lamejs` 编入微信包涉及 LGPL 分发义务，因 MP3 导出未纳入本轮，尚未触发。
 
@@ -204,9 +220,9 @@ miniprogram/
 
 1. ~~**P0**：修净 `practice.js` 残留并提交 M-A3~~ **已完成（第 1 段）**。
 2. ~~**P0**：M-A7 节拍器 + BPM 联动 + 钢琴旋律跟唱 / 试听~~ **已完成（第 2 段）**，真机音频实测仍需回填。
-3. **P0（进行中，用户明确要求的第三项）**：M-A1 spike 页先实测 `WXWebAssembly` / canvas `getImageData` / `loadFontFace` / `decodeAudioData(MP3)` / `chooseMessageFile`，把结果写入 `docs/wechat/SPIKE-RESULTS.md`；据此决定 M-A4 走 (a) 自写数字分类器 还是 (b) ONNX 下载，**实测失败立即回禀用户**，不擅自改隐私边界。
-4. **P1**：M-A6 混排谱面（相邻组不重叠的单测），M-A5 联调。
-5. **P2**：M-A9 文档/许可/状态回补、端到端与真机验收记录。
+3. ~~**P0**：图片识谱与 spike 模板~~ **已完成（第 3 段，范围受限）**；spike 页已交付但需你在开发者工具/真机执行并回填结果，据此决定是否重启 ONNX 路线。
+4. **P1（进行中，第 4 段）**：M-A6 混排谱面 —— `utils/scorelayout.js` 纯函数间距算法 + canvas renderer + 字号可调重排，附极端加线/八度点下相邻组不重叠的单测；随后 M-A5 映射页联调。
+5. **P2**：M-A9 真机与端到端验收记录回填、剩余文档状态同步；导出 / 分享发布 / 账号绑定仍不在本轮范围。
 
 ---
 

@@ -30,6 +30,22 @@
 | PDF/PNG 谱面导出 | 维护者导出 | 否 |
 | 旧 .dolce 读取 | 维护者导入兼容 | 否 |
 
-## 三、首版删减说明（待用户决定是否在后续里程碑补回）
+## 三、首版删减说明（保留历史记录）
 
-以下用户功能在小程序首版不提供，维护者仍需网页完成：识谱（图片/PDF）、制谱与声部映射、版式调整、谱面导出、四份 MP3/MIDI 导出、练习发布与撤销、工程保存重开。影响：维护者日常发布仍依赖网页 + Supabase；团员在小程序内只能使用内置示例曲。恢复路径：按 PLAN.md 里程碑 M02–M06 推进。
+以下用户功能在小程序首版不提供，维护者仍需网页完成：识谱（图片/PDF）、制谱与声部映射、版式调整、谱面导出、四份 MP3/MIDI 导出、练习发布与撤销、工程保存重开。影响：维护者日常发布仍依赖网页 + Supabase；团员在小程序内只能使用内置示例曲。恢复路径：按 PLAN.md 里程碑 M02–M06 推进。**该段描述的是首版，第二轮迭代后的实际状态见第四节。**
+
+## 四、2026-11-07 第二轮迭代后的实际状态（以此节为准）
+
+| 网页功能 | 微信入口 | 可复用模块 | 平台适配 | 验收证据 / 用例 | 当前状态 |
+|---|---|---|---|---|---|
+| MusicXML 导入 | 选曲页「导入谱子」→ `pages/import/` | vendor `score.js`（`fromxml.ts` / `xmltree.ts`） | `wx.chooseMessageFile` 明文 XML；纯 TS 无 DOM，esbuild 编译为 CJS | `tests/wechat/songmodel.test.cjs`、`vendor.test.cjs`，satb.musicxml 夹具 | **已实现**，待开发者工具/真机验证 |
+| 四声部声部映射确认 | `pages/mapping/` | vendor `performance.js`（`enumerateLanes` / `projectChoir`）+ `utils/mapping-suggest.js` | 三种结构自动建议、逐行可改、齐唱二次确认 | `tests/wechat/mapping-suggest.test.cjs` | **已实现**，待联调 |
+| 演奏计划 PerformancePlan | 练唱页 | vendor `performance.js`（`compilePerformance` / `TempoClock` / `timeline`） | 不另写简化算法；导入曲全部走 vendor，内置示例曲仍用 `utils/plan.js` | `vendor.test.cjs` 对版 web 端数值；12 秒变速用例 | **已实现**（已修正首版「简化内嵌计划」问题） |
+| 节拍器与 BPM | 练唱页「持续节拍器」+ 速度控件 | `src/choir/transport.ts` 语义 → `utils/metronome.js` | 40ms/200ms 前瞻、音频时钟权威、复拍子 count-in、开始即冻结计划 | `metronome.test.cjs`、`practice-page.test.cjs` | **已实现**，真机音频待实测 |
+| 钢琴旋律跟唱 / 试听 | 练唱页「钢琴跟唱」+「试听这条旋律」 | `src/choir/piano.ts` → `utils/piano-schedule.js` / `piano.js` | FluidR3 裁剪 23 键进主包、`decodeAudioData` + `AudioBufferSourceNode` | `piano-schedule.test.cjs` | **已实现**，MP3 解码真机待实测 |
+| 图片识谱与校对 | 选曲页「拍照 / 选图识谱」→ `pages/omr/` | `utils/omr.js`（**本轮新写**的端上零模型模板分类器） | canvas 2d `getImageData` → 二值化/投影切格/形状分类 → 校对页 → 四声部 MusicXML | `omr.test.cjs`、`omr-page.test.cjs`；65/65 单测 | **已实现（实验性，范围受限）**：仅正放清晰单行印刷体简谱；图片只在本机处理 |
+| 平台能力探测 | `pages/spike/` + `docs/wechat/SPIKE-RESULTS.md` | — | 接口存在 / 调用成功 / 功能达标三者分别判定 | 模板已建，**未在任何设备执行** | **受阻**（缺开发者工具与实体设备） |
+| PDF 识谱 / 五线谱 / 复杂 OMR | — | 网页端 OMR 约 90 个 TS 模块 + PaddleOCR ONNX | 模型+wasm 约 40MB 无法进包；`WXWebAssembly` 外部路径可行性未实测 | — | **受阻**，二期 |
+| 谱面导出 / MP3·MIDI / 工程互开 / 分享发布撤销 / 账号绑定 | — | — | — | — | **未纳入本轮**，维持首版删减结论 |
+
+**仍影响用户的地方**：维护者仍无法在小程序内完成版式调整、四声部混排总谱、谱面与音轨导出、日常发布与撤销；这些仍需回网页。团员可练内置示例曲、MusicXML 导入曲与本轮识谱导入曲。任何未实测的能力均不得记为「完成交付」。
