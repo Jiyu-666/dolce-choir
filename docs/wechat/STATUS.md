@@ -30,6 +30,16 @@
 | 起点核实与分支建立 | origin/feat/choir-v1 ae708cd0 | 无（只读） | git log/diff/cat-file | 通过 | — | — |
 | docs/wechat 计划/对照/许可/状态/运行说明 | ae708cd0 | docs/wechat/ | 人工核对 | 完成 | — | 3a1de442 |
 | 小程序首版（石榴籽练唱器） | 同上 | miniprogram/（脚手架+5 页面+config+utils+data） | node --test tests/wechat/：19/19 通过（含与 pitchy 4.1.0 同信号对照、12 秒全长、手工音高表、±50 音分/八度/覆盖率用例）；npm test（网页原套件）：83/83 通过无回归；miniprogram 全部 JSON 严格解析通过 | 已实现待验证 | 开发者工具编译与真机录音/WebAudio/延迟未实测（M01a 清单见 RUNNING.md）；强二次谐波八度误判用例保留待查 | 3a1de442 |
+| 修复：预览环境白屏（wx.getRecorderManager 不存在） | 3a1de442 | miniprogram/utils/recorder.js、pages/practice/*、config/branding.js、tests/wechat/practice-page.test.cjs | node --test tests/wechat/：24/24 通过（新增 5 项页面生命周期用例：缺录音接口时 onLoad 不抛错、branding 落地、简谱生成、录音器懒创建、降级为跟谱演示、onError 降级为权限提示、有接口时按 PCM 16000Hz/单声道/frameSize=2KB 启动）；JS 全量 node --check 通过 | 已修复待预览复验 | 预览环境无录音与音频接口，只能验证页面渲染与时间线，不能验证音准反馈 | 本次提交 |
+
+## 修复记录：预览白屏
+
+- 现象：从选曲页进入「练唱」后页面空白，宿主提示 `wx.getRecorderManager is not a function`。
+- 根因：`onLoad` 内联创建录音器，`wx.getRecorderManager` 在预览宿主不存在，异常在 `setData` 之前抛出，`branding` 未落地，WXML 顶层 `wx:if="{{branding}}"` 整块不渲染。
+- 修复：录音器改为首次点击「开始练唱」时懒创建；`recorder.js` 增加 `hasRecorder()` 能力探测并对缺失接口抛带 `code` 的错误；`onLoad` 先落地渲染数据，能力缺失只降级为页面提示。
+- 降级路径：无录音能力时按钮变为「跟谱演示（不评分）」，只走起音→预备拍→谱面跟随→进度时间线，不采集、不评分、不跳总结页，并如实提示「本次未录音，因此没有音准成绩」。
+- 顺带修复：`onHide` 关闭音频上下文后未重建，返回页面导致起音永久失效；改为 `onShow` 重建引擎，`onHide` 回到就绪态。
+- 证据：`node --test "tests/wechat/*.test.cjs"` 24/24；新增用例在假 `wx`（无 getRecorderManager）下复现原缺陷路径。
 
 ## 首版说明
 

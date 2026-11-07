@@ -19,6 +19,18 @@
     padding: 4rpx 20rpx;
 }
 
+/* 能力提示（录音/音频接口不可用时的降级说明） */
+.notice {
+    font-size: 24rpx;
+    line-height: 1.6;
+    color: #8a5a2b;
+    background: #fdf3e3;
+    border: 2rpx solid #f0d9b5;
+    border-radius: 16rpx;
+    padding: 16rpx 20rpx;
+    margin-bottom: 20rpx;
+}
+
 /* 简谱区 */
 .score {
     max-height: 44vh;

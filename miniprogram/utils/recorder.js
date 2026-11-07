@@ -6,17 +6,34 @@
  *
  * 隐私：音频仅经 onBlock 流入本机实时分析，不落盘、不上传；
  * stop() 后不再处理任何帧。
+ *
+ * 能力探测：预览环境/低版本基础库可能没有 wx.getRecorderManager。
+ * 该情况下 createPcmRecorder 抛 RECORDER_UNAVAILABLE，由页面降级为「看谱＋起音」，
+ * 不允许因缺少录音能力导致整个页面白屏。
  */
 
 const { createPcmBlocker } = require('./pcm.js');
 
 const REQUEST_SAMPLE_RATE = 16000;
 
+/** 当前宿主是否提供录音接口（真机/开发者工具为 true，部分预览环境为 false）。 */
+function hasRecorder() {
+  return typeof wx !== 'undefined'
+    && typeof wx.getRecorderManager === 'function'
+    && typeof wx.authorize === 'function';
+}
+
 /**
  * createPcmRecorder({ onBlock, onError, onInterruption })
  * 返回 { start, stop, running, sampleRate }
+ * 缺少录音接口时抛出 Error('RECORDER_UNAVAILABLE')。
  */
 function createPcmRecorder(handlers) {
+  if (!hasRecorder()) {
+    const err = new Error('RECORDER_UNAVAILABLE');
+    err.code = 'RECORDER_UNAVAILABLE';
+    throw err;
+  }
   const manager = wx.getRecorderManager();
   const blocker = createPcmBlocker((block, firstFrame) => {
     if (state.running) handlers.onBlock(block, firstFrame);
@@ -65,12 +82,27 @@ function createPcmRecorder(handlers) {
 /** 用户点击「开始练唱」后才申请麦克风权限。 */
 function ensureRecordPermission() {
   return new Promise((resolve, reject) => {
+    if (!hasRecorder()) {
+      const err = new Error('RECORDER_UNAVAILABLE');
+      err.code = 'RECORDER_UNAVAILABLE';
+      reject(err);
+      return;
+    }
     wx.authorize({
       scope: 'scope.record',
       success: () => resolve(),
-      fail: () => reject(new Error('RECORD_PERMISSION_DENIED')),
+      fail: () => {
+        const err = new Error('RECORD_PERMISSION_DENIED');
+        err.code = 'RECORD_PERMISSION_DENIED';
+        reject(err);
+      },
     });
   });
 }
 
-module.exports = { createPcmRecorder, ensureRecordPermission, REQUEST_SAMPLE_RATE };
+module.exports = {
+  createPcmRecorder,
+  ensureRecordPermission,
+  hasRecorder,
+  REQUEST_SAMPLE_RATE,
+};

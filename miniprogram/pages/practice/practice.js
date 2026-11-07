@@ -4,7 +4,7 @@ const { buildPlan, midiToJianpu, firstPitchOf } = require('../../utils/plan.js')
 const { WindowedPitchAnalyzer } = require('../../utils/pitch.js');
 const { liveComparison, PracticeComparison } = require('../../utils/comparison.js');
 const { createAudioEngine } = require('../../utils/audio.js');
-const { createPcmRecorder, ensureRecordPermission, REQUEST_SAMPLE_RATE } = require('../../utils/recorder.js');
+const { createPcmRecorder, ensureRecordPermission, hasRecorder, REQUEST_SAMPLE_RATE } = require('../../utils/recorder.js');
 
 /** 起音时长（拍）与预备拍长度（一小节），语义同网页版 transport：起音→停 300ms→一小节预备拍→开始评分 */
 const CUE_BEATS = 1;
@@ -37,7 +37,7 @@ Page({
         songTitle: '',
         roleName: '',
         scoreRows: [],
-        phase: 'ready', // ready | leadin | practicing | finished | denied
+        phase: 'ready', // ready | leadin | practicing | finished | denied | unsupported
         phaseText: '',
         currentNoteKey: '',
         statusText: '',
@@ -47,52 +47,99 @@ Page({
         leadinBeat: 0,
         countinBeats: [1, 2, 3, 4],
         audioAvailable: true,
+        micSupported: true,
+        demoMode: false,
+        notice: '',
         measureCount: 0,
     },
 
     onLoad(options) {
-        const branding = app.globalData.branding;
-        const song = SONGS.find((s) => s.id === options.songId) || SONGS[0];
-        const role = options.role || 'S';
+        // 页面渲染所需数据必须最先落地：任何能力探测失败都不能导致整页白屏
+        const branding = app.globalData.branding || {};
+        const song = SONGS.find((s) => s.id === (options && options.songId)) || SONGS[0];
+        const role = (options && options.role) || 'S';
+        const roleText = ((branding.select || {}).parts || []).find((p) => p.id === role);
+        const micSupported = hasRecorder();
         this.song = song;
         this.role = role;
         this.plan = buildPlan(song, role);
         this.beatsPerMeasure = song.beatsPerMeasure;
         this.engine = createAudioEngine();
         this.analyzer = new WindowedPitchAnalyzer(REQUEST_SAMPLE_RATE);
-        this.recorder = createPcmRecorder({
-            onBlock: (block, firstFrame) => this.handleBlock(block, firstFrame),
-            onError: () => this.handleMicFailure(),
-            onInterruption: () => this.handleInterruption(),
-        });
+        this.recorder = null; // 懒创建：仅在用户点击「开始练唱」后初始化
         this.attempt = 0;
         this.comparison = null;
         this.recordAnchor = null;
         this.planStartClock = null;
         this.timer = null;
-        const roleText = (branding.select.parts.find((p) => p.id === role) || {}).name || role;
+
+        const practiceText = branding.practice || {};
+        let notice = '';
+        if (!micSupported) notice = practiceText.micUnsupported || '';
+        else if (!this.engine.available) notice = practiceText.audioUnsupported || '';
+
         this.setData({
             branding,
             songTitle: song.title,
-            roleName: roleText,
+            roleName: (roleText && roleText.name) || role,
             scoreRows: buildScoreRows(this.plan, song.beatsPerMeasure),
             measureCount: song.measureCount,
             countinBeats: Array.from({ length: song.beatsPerMeasure }, (v, k) => k + 1),
             audioAvailable: this.engine.available,
+            micSupported,
+            demoMode: !micSupported,
+            notice,
             phaseText: '',
         });
-        wx.setNavigationBarTitle({ title: song.title + ' · ' + roleText });
+        try {
+            wx.setNavigationBarTitle({ title: song.title + ' · ' + ((roleText && roleText.name) || role) });
+        } catch (err) {
+            /* 部分宿主不支持动态标题，沿用 app.json 默认标题 */
+        }
     },
 
-    onUnload() { this.releaseResources(); },
-    onHide() { this.releaseResources(); },
+    /** 首次开始练唱时才向系统申请录音器实例（并失败可见，而非静默白屏）。 */
+    ensureRecorder() {
+        if (this.recorder) return this.recorder;
+        this.recorder = createPcmRecorder({
+            onBlock: (block, firstFrame) => this.handleBlock(block, firstFrame),
+            onError: () => this.handleMicFailure(),
+            onInterruption: () => this.handleInterruption(),
+        });
+        return this.recorder;
+    },
 
-    releaseResources() {
+    onUnload() { this.releaseResources(false); },
+    onHide() { this.releaseResources(true); },
+
+    onShow() {
+        // 退后台或跳到设置页会关闭音频上下文；回到页面时重建，避免起音永久失效
+        if (!this.engine || !this.engine.available) {
+            this.engine = createAudioEngine();
+            if (this.engine.available !== this.data.audioAvailable) {
+                this.setData({ audioAvailable: this.engine.available });
+            }
+        }
+    },
+
+    releaseResources(isHide) {
         if (this.timer) { clearInterval(this.timer); this.timer = null; }
         if (this.recorder) this.recorder.stop();
         if (this.engine) this.engine.close();
         // 成绩仅保留当前会话：离开练唱页即丢弃分析证据
         this.comparison = null;
+        this.demo = false;
+        if (isHide) {
+            // 页面仍存在但失去焦点：回到就绪态，避免残留「练习中」假象
+            this.setData({
+                phase: 'ready',
+                phaseText: '',
+                statusText: '',
+                statusKind: 'neutral',
+                progress: 0,
+                currentNoteKey: '',
+            });
+        }
     },
 
     handleCue() {
@@ -102,20 +149,44 @@ Page({
 
     async handleStart() {
         if (this.data.phase === 'leadin' || this.data.phase === 'practicing') return;
+        const text = this.data.branding.practice || {};
+        if (this.data.demoMode || !this.data.micSupported) {
+            // 无录音能力：只走时间线与谱面跟随，不采集、不评分、不产出成绩
+            this.beginAttempt({ demo: true });
+            return;
+        }
         try {
             await ensureRecordPermission();
+            this.ensureRecorder();
         } catch (err) {
-            this.setData({ phase: 'denied', phaseText: this.data.branding.practice.micDenied });
-            wx.openSetting(); // 引导到设置页开启录音权限
+            if (err && err.code === 'RECORDER_UNAVAILABLE') {
+                // 宿主没有录音接口（预览环境/低版本基础库）：降级为跟谱演示
+                this.setData({
+                    demoMode: true,
+                    micSupported: false,
+                    notice: text.micUnsupported || '',
+                });
+                this.beginAttempt({ demo: true });
+                return;
+            }
+            this.setData({ phase: 'denied', phaseText: text.micDenied || '' });
+            // 引导到设置页开启录音权限（部分宿主无该接口，忽略失败）
+            try {
+                if (typeof wx.openSetting === 'function') wx.openSetting();
+            } catch (openErr) {
+                /* 不支持设置页时仅提示 */
+            }
             return;
         }
         this.beginAttempt();
     },
 
-    beginAttempt() {
+    beginAttempt(options) {
+        const demo = !!(options && options.demo);
+        this.demo = demo;
         this.attempt += 1;
         this.analyzer = new WindowedPitchAnalyzer(REQUEST_SAMPLE_RATE);
-        this.comparison = new PracticeComparison(
+        this.comparison = demo ? null : new PracticeComparison(
             this.plan, this.song.id, this.attempt, REQUEST_SAMPLE_RATE,
             { seconds: 0, calibrated: false },
         );
@@ -131,7 +202,7 @@ Page({
                 this.engine.playClick(t0 + cueSeconds + CUE_GAP_SECONDS + k * beatSeconds, k === 0);
             }
         }
-        this.recorder.start();
+        if (this.recorder) this.recorder.start();
         this.recordAnchor = this.engine.now();
         this.setData({ phase: 'leadin', statusText: '', statusKind: 'neutral', progress: 0 });
         this.timer = setInterval(() => this.tick(), 100);
@@ -145,7 +216,14 @@ Page({
             this.setData({ leadinBeat: Math.min(this.beatsPerMeasure, Math.max(1, lead)), phase: 'leadin' });
             return;
         }
-        if (this.data.phase !== 'practicing') this.setData({ phase: 'practicing' });
+        if (this.data.phase !== 'practicing') {
+            const text = this.data.branding.practice || {};
+            this.setData({
+                phase: 'practicing',
+                statusText: this.demo ? (text.demoRunning || '') : '',
+                statusKind: 'neutral',
+            });
+        }
         if (seconds >= this.plan.durationSeconds) {
             this.finishAttempt();
             return;
@@ -222,9 +300,29 @@ Page({
 
     finishAttempt() {
         if (this.timer) { clearInterval(this.timer); this.timer = null; }
-        this.recorder.stop();
+        if (this.recorder) this.recorder.stop();
+        if (this.demo) {
+            // 跟谱演示不产生任何评分数据，直接回到就绪态并如实说明
+            this.demo = false;
+            const text = this.data.branding.practice || {};
+            this.setData({
+                phase: 'ready',
+                phaseText: '',
+                statusText: '',
+                statusKind: 'neutral',
+                progress: 0,
+                currentNoteKey: '',
+                notice: text.demoFinished || '',
+            });
+            return;
+        }
         const result = this.comparison ? this.comparison.result() : null;
         this.comparison = null;
+        if (!result) {
+            // 没有有效分析数据（如刚点开始就结束）：回到就绪态，不产出空总结
+            this.setData({ phase: 'ready', phaseText: '', statusText: '', statusKind: 'neutral' });
+            return;
+        }
         app.globalData.lastPractice = {
             result,
             songTitle: this.data.songTitle,

@@ -1,0 +1,146 @@
+/**
+ * 练唱页生命周期回归：宿主缺少 wx.getRecorderManager / wx.createWebAudioContext 时
+ * 页面必须仍然渲染（branding 落地、简谱可见），并把能力缺失如实降级为提示，
+ * 而不是在 onLoad 抛异常导致整页白屏。
+ *
+ * 该用例来自实际缺陷：预览环境无 getRecorderManager，onLoad 内联创建录音器抛错，
+ * setData 未执行 → 页面空白。
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('node:path');
+
+const MINIPROGRAM = path.join(__dirname, '..', '..', 'miniprogram');
+const PRACTICE_PAGE = path.join(MINIPROGRAM, 'pages', 'practice', 'practice.js');
+const branding = require(path.join(MINIPROGRAM, 'config', 'branding.js'));
+
+/** 构造一个最小宿主：只提供页面渲染必需的接口，故意不提供录音与音频接口。 */
+function loadPracticePage(wxStub) {
+  let captured = null;
+  const calls = [];
+
+  global.wx = new Proxy(wxStub, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      return undefined;
+    },
+  });
+  global.getApp = () => ({
+    globalData: { branding, lastPractice: null },
+  });
+  global.Page = (config) => { captured = config; };
+
+  delete require.cache[require.resolve(PRACTICE_PAGE)];
+  require(PRACTICE_PAGE);
+
+  // 模拟小程序页面实例：setData 合并到 data
+  const page = Object.create(captured);
+  page.data = JSON.parse(JSON.stringify(captured.data));
+  page.setData = function setData(patch) {
+    Object.assign(this.data, patch);
+    calls.push(patch);
+  };
+  return { page, calls };
+}
+
+test('缺少录音接口时 onLoad 不抛异常，且页面数据完整', () => {
+  const { page } = loadPracticePage({});
+  assert.doesNotThrow(() => page.onLoad({ songId: 'demo', role: 'S' }));
+
+  assert.ok(page.data.branding, 'branding 必须落地，否则整页 wx:if 渲染为空');
+  assert.equal(page.data.songTitle.length > 0, true);
+  assert.ok(page.data.scoreRows.length > 0, '简谱行必须生成');
+  assert.equal(page.data.roleName, '女高音 S');
+  assert.equal(page.data.micSupported, false);
+  assert.ok(page.data.notice.length > 0, '能力缺失必须给出可见提示');
+});
+
+test('缺少录音接口时页面不创建录音器，也不阻塞看谱', () => {
+  const { page } = loadPracticePage({});
+  page.onLoad({ songId: 'demo', role: 'B' });
+  assert.equal(page.recorder, null, '录音器必须懒创建');
+  assert.equal(page.role, 'B');
+  // 低音声部首音低于 C4，应带下点
+  const first = page.data.scoreRows[0].notes[0];
+  assert.equal(first.dotsBelow >= 1, true);
+});
+
+test('无录音接口时点击开始进入跟谱演示：走时间线但不采集、不评分', async () => {
+  const redirects = [];
+  const { page } = loadPracticePage({ redirectTo: ({ url }) => redirects.push(url) });
+  page.onLoad({ songId: 'demo', role: 'S' });
+  await page.handleStart();
+
+  assert.equal(page.data.phase, 'leadin');
+  assert.equal(page.data.demoMode, true);
+  assert.equal(page.recorder, null, '演示模式不得尝试创建录音器');
+  assert.equal(page.comparison, null, '演示模式不得生成评分对象');
+
+  page.handleStop();
+  assert.equal(redirects.length, 0, '演示结束不得跳转到总结页（无成绩可信）');
+  assert.equal(page.data.phase, 'ready');
+  assert.ok(page.data.notice.length > 0);
+});
+
+test('宿主提供录音接口时进入预备态并调度起音', async () => {
+  const started = [];
+  const stops = [];
+  const redirects = [];
+  const handlers = {};
+  const manager = {
+    onFrameRecorded(fn) { handlers.frame = fn; },
+    onError(fn) { handlers.error = fn; },
+    onInterruptionBegin(fn) { handlers.interrupt = fn; },
+    onStop(fn) { handlers.stop = fn; },
+    start(options) { started.push(options); },
+    stop() { stops.push(1); },
+  };
+  const wxStub = {
+    getRecorderManager: () => manager,
+    authorize: ({ success }) => success && success(),
+    setNavigationBarTitle: () => {},
+    openSetting: () => {},
+    redirectTo: ({ url }) => redirects.push(url),
+  };
+  const { page } = loadPracticePage(wxStub);
+  page.onLoad({ songId: 'demo', role: 'S' });
+  assert.equal(page.data.micSupported, true);
+
+  await page.handleStart();
+  assert.equal(page.data.phase, 'leadin');
+  assert.equal(started.length, 1);
+  // 请求参数必须是未压缩 PCM 单声道，且 frameSize 对应 1024 样本
+  assert.equal(started[0].format, 'PCM');
+  assert.equal(started[0].sampleRate, 16000);
+  assert.equal(started[0].numberOfChannels, 1);
+  assert.equal(started[0].frameSize, 2);
+
+  // 结束练习：无分析数据时覆盖率 0，进入总结页且不产生音准结论
+  page.handleStop();
+  assert.equal(stops.length, 1);
+  assert.equal(redirects.length, 1);
+  assert.equal(redirects[0], '/pages/result/result');
+});
+
+test('录音器 onError 回调降级为权限提示', () => {
+  const handlers = {};
+  const manager = {
+    onFrameRecorded(fn) { handlers.frame = fn; },
+    onError(fn) { handlers.error = fn; },
+    onInterruptionBegin(fn) { handlers.interrupt = fn; },
+    onStop(fn) { handlers.stop = fn; },
+    start() {},
+    stop() {},
+  };
+  const { page } = loadPracticePage({
+    getRecorderManager: () => manager,
+    authorize: ({ success }) => success && success(),
+    setNavigationBarTitle: () => {},
+    openSetting: () => {},
+  });
+  page.onLoad({ songId: 'demo', role: 'S' });
+  page.ensureRecorder();
+  handlers.error({ errMsg: 'operateRecorder:fail auth denied' });
+  assert.equal(page.data.phase, 'denied');
+  assert.ok(page.data.phaseText.length > 0);
+});
