@@ -101,3 +101,7 @@
 .start-btn {
     margin-top: 40rpx;
 }
+
+.score-btn {
+    margin-top: 20rpx;
+}

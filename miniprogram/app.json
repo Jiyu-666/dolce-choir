@@ -8,7 +8,8 @@
     "pages/import/import",
     "pages/mapping/mapping",
     "pages/omr/omr",
-    "pages/spike/spike"
+    "pages/spike/spike",
+    "pages/scoreview/scoreview"
   ],
   "window": {
     "navigationBarTitleText": "石榴籽练唱器",

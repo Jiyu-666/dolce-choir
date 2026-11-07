@@ -210,6 +210,16 @@ test('BPM 联动重建计划、两个开关独立、开始后设置冻结', asyn
   assert.equal(page.data.settingsLocked, false);
 });
 
+test('练唱页「四声部总谱」入口带上当前曲目与声部', () => {
+  const urls = [];
+  const { page } = loadPracticePage({ navigateTo: ({ url }) => urls.push(url) });
+  page.onLoad({ songId: 'demo', role: 'T' });
+  page.handleScore();
+  assert.equal(urls.length, 1);
+  assert.ok(urls[0].indexOf('/pages/scoreview/scoreview?songId=demo') === 0);
+  assert.ok(urls[0].indexOf('role=T') > 0, '应高亮当前声部');
+});
+
 test('录音器 onError 回调降级为权限提示', () => {
   const handlers = {};
   const manager = {

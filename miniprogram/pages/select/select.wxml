@@ -38,6 +38,7 @@
         <button class="btn-secondary import-btn" bindtap="handleImport">{{branding.select.importEntry}}</button>
         <button class="btn-secondary import-btn" bindtap="handleOmr">{{branding.select.omrEntry}}</button>
     </view>
+    <button class="btn-secondary score-btn" bindtap="handleScore" disabled="{{!selectedSongId}}">{{branding.select.scoreEntry}}</button>
 
     <view class="section-label">{{branding.select.partSection}}</view>
     <view class="part-grid">

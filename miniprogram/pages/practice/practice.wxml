@@ -3,6 +3,7 @@
         <text class="song-title">{{songTitle}}</text>
         <text class="role-tag">{{roleName}}</text>
     </view>
+    <button class="btn-secondary score-link" bindtap="handleScore">{{branding.practice.scoreEntry}}</button>
 
     <!-- 能力提示：宿主缺少录音/音频接口时如实说明，页面其余部分照常可用 -->
     <view class="notice" wx:if="{{notice}}">{{notice}}</view>

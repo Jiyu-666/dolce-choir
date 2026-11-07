@@ -1,0 +1,56 @@
+<view class="container" wx:if="{{branding}}">
+    <view class="header">
+        <text class="score-title">{{title || branding.scorePage.title}}</text>
+        <text class="score-badge">SATB</text>
+    </view>
+
+    <view class="toolbar card">
+        <text class="toolbar-label">{{branding.scorePage.fontSizeLabel}}</text>
+        <button class="font-btn" data-delta="-4" bindtap="handleFontStep" disabled="{{fontSize <= fontMin}}">−</button>
+        <text class="font-value">{{fontSize}}</text>
+        <button class="font-btn" data-delta="4" bindtap="handleFontStep" disabled="{{fontSize >= fontMax}}">＋</button>
+        <text class="toolbar-info">{{systemCount}}{{branding.scorePage.systemInfo}}{{columnCount}}{{branding.scorePage.columnUnit}}</text>
+    </view>
+
+    <view class="notice" wx:if="{{notice}}">{{notice}}</view>
+    <view class="legend">{{branding.scorePage.legend}}</view>
+
+    <!-- 真机路径：scroll-view 只提供滚动位置，canvas 固定覆盖视口并只画可视区 ±1 屏 -->
+    <view class="canvas-layer" wx:if="{{!fallback}}" style="height: {{viewportHeight}}px;">
+        <scroll-view
+            class="score-scroll"
+            scroll-y="true"
+            bindscroll="handleScroll"
+            style="height: {{viewportHeight}}px;"
+        >
+            <view style="height: {{contentHeight}}px; width: 1px;"></view>
+        </scroll-view>
+        <canvas
+            type="2d"
+            id="score-canvas"
+            class="score-canvas"
+            style="height: {{viewportHeight}}px;"
+        ></canvas>
+    </view>
+
+    <!-- 预览宿主 / 老基础库兜底：文本四声部谱面，内容不缺失 -->
+    <scroll-view class="fallback-scroll" scroll-y="true" wx:else style="height: {{viewportHeight}}px;">
+        <view class="fallback-system" wx:for="{{fallbackSystems}}" wx:key="index" wx:for-item="sys">
+            <view class="fallback-sysno">第 {{sys.index}} 行</view>
+            <view class="fallback-row" wx:for="{{sys.rows}}" wx:key="role" wx:for-item="row">
+                <text class="fallback-role">{{row.role}}</text>
+                <view class="fallback-cells">
+                    <view class="fallback-cell" wx:for="{{row.cells}}" wx:key="index" wx:for-item="cell">
+                        <text class="fallback-dots">{{cell.dotsAbove}}</text>
+                        <text class="fallback-digit">{{cell.text}}</text>
+                        <text class="fallback-extra">{{cell.dashes}}{{cell.underlines}}</text>
+                        <text class="fallback-dots">{{cell.dotsBelow}}</text>
+                    </view>
+                </view>
+            </view>
+        </view>
+        <view class="fallback-empty" wx:if="{{!fallbackSystems.length}}">{{branding.scorePage.empty}}</view>
+    </scroll-view>
+
+    <view class="footnote">{{branding.scorePage.footnote}}</view>
+</view>

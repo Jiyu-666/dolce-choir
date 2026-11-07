@@ -1,0 +1,170 @@
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 8rpx 0 20rpx;
+}
+
+.score-title {
+    font-size: 38rpx;
+    font-weight: 700;
+    color: #7b241c;
+}
+
+.score-badge {
+    font-size: 24rpx;
+    color: #8c3a2b;
+    background: #f3e5de;
+    border-radius: 20rpx;
+    padding: 4rpx 18rpx;
+}
+
+.toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16rpx;
+    padding: 20rpx 28rpx;
+    margin-bottom: 16rpx;
+}
+
+.toolbar-label {
+    font-size: 26rpx;
+    color: #a08d80;
+}
+
+.font-btn {
+    width: 64rpx;
+    min-width: 64rpx;
+    height: 60rpx;
+    line-height: 56rpx;
+    padding: 0;
+    margin: 0;
+    font-size: 36rpx;
+    background: #f3e5de;
+    color: #8c3a2b;
+    border-radius: 16rpx;
+}
+
+.font-value {
+    font-size: 30rpx;
+    font-weight: 600;
+    min-width: 56rpx;
+    text-align: center;
+}
+
+.toolbar-info {
+    font-size: 24rpx;
+    color: #a08d80;
+    margin-left: auto;
+}
+
+.notice {
+    font-size: 26rpx;
+    color: #8a5a20;
+    background: #fef5e7;
+    border-radius: 16rpx;
+    padding: 14rpx 20rpx;
+    margin-bottom: 16rpx;
+}
+
+.legend {
+    font-size: 24rpx;
+    color: #8a7d74;
+    margin-bottom: 12rpx;
+}
+
+.canvas-layer {
+    position: relative;
+    width: 100%;
+    background: #ffffff;
+    border-radius: 24rpx;
+    overflow: hidden;
+}
+
+.score-scroll {
+    width: 100%;
+}
+
+.score-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    pointer-events: none;
+}
+
+.fallback-scroll {
+    width: 100%;
+    background: #ffffff;
+    border-radius: 24rpx;
+    padding: 20rpx 16rpx;
+    box-sizing: border-box;
+}
+
+.fallback-system {
+    margin-bottom: 28rpx;
+    border-bottom: 2rpx solid #f1e7e0;
+    padding-bottom: 20rpx;
+}
+
+.fallback-sysno {
+    font-size: 22rpx;
+    color: #a08d80;
+    margin-bottom: 10rpx;
+}
+
+.fallback-row {
+    display: flex;
+    align-items: center;
+    margin-bottom: 12rpx;
+}
+
+.fallback-role {
+    width: 60rpx;
+    flex-shrink: 0;
+    font-size: 26rpx;
+    font-weight: 700;
+    color: #8c3a2b;
+}
+
+.fallback-cells {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10rpx;
+}
+
+.fallback-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 52rpx;
+}
+
+.fallback-digit {
+    font-size: 34rpx;
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+.fallback-dots,
+.fallback-extra {
+    font-size: 20rpx;
+    color: #8c3a2b;
+    line-height: 1.1;
+    min-height: 22rpx;
+}
+
+.fallback-empty {
+    font-size: 26rpx;
+    color: #a08d80;
+    text-align: center;
+    padding: 40rpx 0;
+}
+
+.footnote {
+    font-size: 22rpx;
+    color: #a08d80;
+    margin-top: 20rpx;
+    line-height: 1.6;
+}

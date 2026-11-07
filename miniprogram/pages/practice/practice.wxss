@@ -304,3 +304,9 @@
 .preview-btn {
     flex: 0 0 100%;
 }
+
+.score-link {
+    font-size: 26rpx;
+    padding: 10rpx 0;
+    margin-bottom: 16rpx;
+}

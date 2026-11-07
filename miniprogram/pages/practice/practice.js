@@ -1,6 +1,7 @@
 const app = getApp();
 const { SONGS } = require('../../data/songs.js');
-const { buildPlan, midiToJianpu } = require('../../utils/plan.js');
+const { buildPlan } = require('../../utils/plan.js');
+const { noteDisplay } = require('../../utils/notedisplay.js');
 const { buildImportedPlan } = require('../../utils/songplan.js');
 const { getSong } = require('../../utils/songstore.js');
 const { WindowedPitchAnalyzer } = require('../../utils/pitch.js');
@@ -24,33 +25,6 @@ const {
 /** 起音时长与间隙，语义同网页版 transport.ts::start：起音 0.6s → 停 300ms → 预备拍。 */
 const CUE_SECONDS = 0.6;
 const CUE_GAP_SECONDS = 0.3;
-
-const ACCIDENTAL_TEXT = { sharp: '#', flat: 'b', natural: '♮', 'double-sharp': '##', 'double-flat': 'bb' };
-
-/** 音符 → 简谱显示要素。导入曲用网页端解析时按调号算好的 degree；内置曲回落到 C 大调换算。 */
-function noteDisplay(note) {
-    if (note.degree && note.degree.number) {
-        return {
-            digit: String(note.degree.number),
-            accidental: ACCIDENTAL_TEXT[note.degree.accidental] || '',
-            dotsAbove: Math.max(0, note.degree.octaveShift),
-            dotsBelow: Math.max(0, -note.degree.octaveShift),
-            dashes: note.shape ? note.shape.sustains : 0,
-            beams: note.shape ? note.shape.beams : 0,
-            augDot: !!(note.shape && note.shape.dots > 0),
-        };
-    }
-    const jianpu = midiToJianpu(note.pitch);
-    return {
-        digit: jianpu.digit,
-        accidental: jianpu.diatonic ? '' : '#',
-        dotsAbove: Math.max(0, jianpu.octave),
-        dotsBelow: Math.max(0, -jianpu.octave),
-        dashes: note.beats > 1 ? Math.round(note.beats) - 1 : 0,
-        beams: 0,
-        augDot: false,
-    };
-}
 
 function buildScoreRows(plan) {
     const measures = [];
@@ -327,6 +301,13 @@ Page({
                 notice: (text.pianoFailed || '') + (err && err.message ? '（' + err.message + '）' : ''),
             });
         }
+    },
+
+    /** 从练唱页打开同一首曲子的四声部混排总谱，并高亮当前声部。 */
+    handleScore() {
+        wx.navigateTo({
+            url: '/pages/scoreview/scoreview?songId=' + this.songId + '&role=' + this.role,
+        });
     },
 
     handleCue() {

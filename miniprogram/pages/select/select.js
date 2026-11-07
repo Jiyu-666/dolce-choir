@@ -55,6 +55,18 @@ Page({
         wx.navigateTo({ url: '/pages/omr/omr' });
     },
 
+    /** 混排总谱需要四声部齐备；导入曲未确认声部时先去映射页。 */
+    handleScore() {
+        const { selectedSongId, importedSongs } = this.data;
+        if (!selectedSongId) return;
+        const imported = importedSongs.find((s) => s.id === selectedSongId);
+        if (imported && imported.pending) {
+            wx.navigateTo({ url: '/pages/mapping/mapping?id=' + selectedSongId });
+            return;
+        }
+        wx.navigateTo({ url: '/pages/scoreview/scoreview?songId=' + selectedSongId });
+    },
+
     handleStart() {
         const { selectedSongId, selectedPartId, importedSongs } = this.data;
         if (!selectedSongId || !selectedPartId) return;
