@@ -4,12 +4,32 @@
 > 只记录事实与可复核证据；未实测的能力一律标注「待实测 / 受阻」，不写成已完成。
 > 更细的里程碑与验收记录见仓库级文档 `../docs/wechat/`（注意：其中 `STATUS.md` 已滞后，见第 7 节）。
 >
-> **更新时间：2026-11-07 23:50 (GMT+8)**（第 3 段交付后更新）
-> 更新依据：`git status` / `git log` / 目录清单 / `node --test tests/wechat/*.test.cjs` / `npm test` 现场复跑。
+> **更新时间：2026-11-07 00:15 (GMT+8)**（第 4 段交付后更新）
+> 更新依据：`git status` / `git log` / 目录清单 / `node --test tests/wechat/*.test.cjs` / `npm test` / 全量 JS `node --check` 与 JSON 解析现场复跑。
 
 ---
 
 ## 0. 分段交付记录（按时间倒序，接手者先看这里）
+
+### 第 4 段 · 2026-11-07 00:15 · M-A6 四声部混排自适应排版
+
+- **输出提交**：`0726a529`（代码、单测、仓库级文档）+ 紧随其后的交接文档提交；基线输入 `106cf8f3`。
+- **本段完成内容**：用户决策 4 的「四声部混排视图」已落地为可运行页面，内置曲 / MusicXML 导入曲 / 识谱导入曲均可查看。
+  - `utils/scorelayout.js`（纯函数、node 可测）：全音阶级换算（以 E4 为第一线）→ 加线数 → 组级留白（上加线 + 符干上凸 + 高八度点 / 下加线 + 低八度点 + 减时线 + 附点）→ 四组 S/A/T/B 纵向堆叠；`alignColumns` 让同拍音符共用横坐标；`layoutScore` 按 `src/mixed/layoutpass.ts` 的 `AUTO_MIN_SLOT/END_PAD/NOTE_PAD`（tenths）折算列宽并拆系统，**每个系统按该系统实际音符重新算一遍间距**；`visibleRange` 按绝对 top/height 给出可视区 ±1 屏。比例口径取自 `layoutpass.ts` / `jianpustyle.ts`，未另造一套。
+  - **校验是真正可失败的**：`checkOverlaps` 独立重算墨迹区间（相邻组净距、组内五线谱/简谱层次），单测里故意把上一组墨迹越过下一组顶部，必须报 `group-overlap`；不是上一版那种恒为空的自证式判断。
+  - `utils/scorerender.js`：canvas 2d 矢量绘制（五线谱 5 线、符头/符干、上下加线、小节线、简谱数字与升降号前缀、八度点、减时线、延音横线、附点、声部标签与高亮）；`renderVisible` 只绘可视区，返回绘制/跳过系统数。纯 ctx 调用、不引用 wx，Node 假 ctx 可完整验证。
+  - `utils/scoredata.js`：四声部数据装配，内置曲走 `plan.js`、导入曲走 vendor `compilePerformance`（经 `songplan.js`），**四声部用同一 speed**；`buildFallbackSystems` 供 canvas 不可用时输出文本谱面。把练唱页的 `noteDisplay` 抽成共用 `utils/notedisplay.js`，避免两处各写一份简谱换算（练唱页已改为 require，回归用例通过）。
+  - `pages/scoreview/`：字号 20–48 步进 4，**每次改动从数据全量重排**（不局部缩放）；`scroll-view` 提供滚动位置，canvas 固定覆盖视口按 `translate(-scrollTop)` 绘制；缺 `canvas 2d` / 节点不可用 / 绘制异常一律切 WXML 文本谱面并写明环节，**不会白屏**；导入曲未确认声部时明确拒绝并显示提示。
+  - 入口：选曲页「看四声部混排谱面」（未确认映射先跳映射页）、练唱页「四声部总谱」（带 `role` 高亮当前声部）；`app.json` 注册页面；全部文案进 `config/branding.js`。
+  - 显示约定（需知悉）：每个声部按自身音域中位音级自动对齐谱表中线，**仅决定画在哪条线，不改音高、不改时间线、不替代谱号**；谱号/调号/临时记号字形与 Bravura/SMuFL 字体**尚未接入**，用矢量几何 + 系统字体代替。
+- **当前整体状态**：`node --test "tests/wechat/*.test.cjs"` **91/91 通过**（本段新增 26 项：版面 12、渲染 5、谱面页 5、练唱/选曲入口 4）；`npm test` 网页原套件 **83/83** 无回归；`miniprogram/` 全部 JS `node --check`、全部 JSON 严格解析通过；主包约 **1.2 MB**（< 2 MB）。**canvas 2d 同层渲染、真机滚动重绘、字体加载全部未实测**，只有 Node 纯逻辑与假 ctx 证据。
+- **关键变更 / 需你知悉的决策**：
+  - **未接入 Bravura**：`wx.loadFontFace` 本地路径 / `measureText` 对 SMuFL 码点的可行性属于 M-A1 未实测项。本段不把未验证能力写成已完成，改用矢量几何绘制，`LICENSES.md` 与关于页同步改为「未随包分发」。`RUNNING.md` 已列接入前的实测清单。
+  - **不复用 `src/mixed/layout.ts` 的完整几何**：该模块依赖 `pagetree/font`、`smufl`、`DOM 测量`与 SVG 绑定，无法直接 esbuild 进小程序；本段只取 `layoutpass.ts` 的间距常量与「相对字号」口径，几何另写在 `scorelayout.js` 并注明来源。这是与原实施计划「vendor/layout-core」不同的实现路径，接手者若要升级为网页端同版几何，需先解决字体度量依赖。
+  - 长谱用「canvas 覆盖视口 + scroll-view 占位高度 + 只画 ±1 屏」而非整页大 canvas，避免超大纹理；若真机发现同层渲染/滚动被 canvas 拦截，需按 `RUNNING.md` 清单改方案。
+- **遗留待办**：#9 M-A5 映射页联调（代码与单测已有，未端到端联调）；M-A1 spike 页仍未在任何设备执行；M-A7 真机音频清单未回填；M-A9 真机与端到端验收记录待补；版式编辑、谱号/调号字形、PDF/PNG 谱面导出、MP3/MIDI 导出、工程互开、分享发布撤销、账号绑定、生产 AppID/备案/提审均未做。
+- **已知问题 / 风险**：① 真机 `canvas type="2d"` 与 `scroll-view` 叠放时的 `pointer-events: none` 是否生效未实测；② 矢量绘制不含谱号/调号，四声部音高关系可读但不等于正式制谱；③ 每个声部自动中线对齐是显示约定，跨调号/移调乐器谱不适用；④ 极端字号 48 在窄屏会拆成更多系统，滚动性能未测；⑤ 第 7 节其余音频、OMR、外部条件阻塞未变。
+- **下一步计划**：第 5 段 —— M-A5 声部映射页端到端联调 + M-A9 文档/许可/提交收尾；并请你在微信开发者工具跑 `pages/spike/`，把结果回填 `docs/wechat/SPIKE-RESULTS.md`，据此决定 Bravura 字体与端上 ONNX 路线是否重启。
 
 ### 第 3 段 · 2026-11-07 23:50 · 上传谱子识别（端上实验性）+ M-A1 平台探测模板
 
@@ -66,7 +86,7 @@
 | 小程序完整路径 | `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/dolce-choir/miniprogram` |
 | 仓库根 | `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/dolce-choir`（公开 Fork `Jiyu-666/dolce-choir`） |
 | 当前分支 | `feat/wechat-miniprogram`（自 `origin/feat/choir-v1` 的 `ae708cd0` 建立） |
-| 当前 HEAD | `6f8a81ab` |
+| 当前 HEAD | 第 4 段两个提交：代码与仓库级文档 `0726a529`，其后为交接文档提交（用 `git log --oneline -2` 查看） |
 | 微信开发者工具导入目录 | 上述 `miniprogram/` 目录（`project.config.json` 在同目录内） |
 | 预览应用卡 | `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/.wbapp_CacRkEGjcTSsMMCqW7OGj2.genie`（**未发布**） |
 
@@ -97,8 +117,11 @@ miniprogram/
 │   ├── index/        首页（曲名、开始练唱、关于入口）
 │   ├── select/       选曲 / 选声部 S·A·T·B（含导入曲列表与导入入口）
 │   ├── import/       MusicXML 导入（chooseMessageFile → 解析 → 跳映射页）
-│   ├── mapping/      声部来源自动建议 + 逐行改 + 确认（本轮新增，未提交）
+│   ├── mapping/      声部来源自动建议 + 逐行改 + 确认
 │   ├── practice/     ★ 核心页：看简谱、起音、预备拍、录音分析、实时音准反馈
+│   ├── scoreview/    ★ 四声部混排总谱（五线谱行 + 简谱行 × 4，canvas 2d / 文本兜底）
+│   ├── omr/          拍照 / 选图识谱 + 逐格校对
+│   ├── spike/        平台能力探测页
 │   ├── result/       练习总结（覆盖率、音准正确率、问题小节、重练）
 │   └── about/        来源说明与开源许可
 ├── utils/                              纯逻辑 / wx 适配层（均需保持 node 可测）
@@ -112,7 +135,15 @@ miniprogram/
 │   ├── songmodel.js       导入曲内部模型（ScoreDoc + revision + mapping + meta）
 │   ├── songplan.js        导入曲 → 练唱视图模型（调用 vendor compilePerformance）
 │   ├── songstore.js       storage / 文件系统双轨持久化
-│   └── mapping-suggest.js S/A/T/B 自动建议规则（纯函数）
+│   ├── mapping-suggest.js S/A/T/B 自动建议规则（纯函数）
+│   ├── notedisplay.js     音符 → 简谱显示要素（练唱页与混排谱面共用）
+│   ├── scoredata.js       四声部谱面数据装配 + 文本兜底视图模型
+│   ├── scorelayout.js     四声部混排版面（加线留白、同拍列、系统拆分、±1 屏裁剪）
+│   ├── scorerender.js     canvas 2d 矢量渲染（纯 ctx 调用，node 假 ctx 可测）
+│   ├── omr.js             端上零模型简谱模板分类器
+│   ├── metronome.js       节拍器前瞻调度 / BPM 倍率
+│   ├── piano-schedule.js  钢琴包络与跨分块调度
+│   └── piano.js           MP3 采样解码与 wx 适配层
 ├── vendor/                             esbuild 产物，**提交入库，开发者工具打开即用**
 │   ├── score.js           MusicXML → ScoreDoc（30.7 KiB）
 │   ├── performance.js     compilePerformance / projectChoir / TempoClock 等（46.3 KiB）
@@ -151,11 +182,12 @@ miniprogram/
 | M-A3 MusicXML 导入 | 导入页、内部歌曲模型、导入曲视图模型（复用 `compilePerformance`，不另写简化算法）、持久化、声部映射建议与映射页、练唱页接入；含导入曲崩溃点修复与生命周期回归 | `6a2ea6f9`、`8ade9d2c`；43/43 |
 | M-A7 节拍器 / BPM / 钢琴旋律 | 40ms/200ms 前瞻调度、复拍子预备、速度倍率同源重建、FluidR3 裁剪采样精确调度、两独立开关与试听、CC BY 3.0 署名 | 第 2 段提交；56/56 |
 | M-A4 图片识谱（实验性）+ M-A1 探测模板 | 端上零模型模板分类器、原图对照与逐格校对、四声部 MusicXML 生成、平台能力探测页与结果模板 | 第 3 段提交；65/65 |
+| **M-A6 四声部混排自适应排版** | `scorelayout.js` / `scoredata.js` / `scorerender.js` / `notedisplay.js`、`pages/scoreview/`、选曲页与练唱页双入口、极端加线不重叠单测、字号全量重排、±1 屏裁剪、canvas 缺失文本兜底 | 第 4 段提交；91/91 |
 | 交接文档 | `miniprogram/PROJECT-STATUS.md`（本文件，逐段更新） | `fc511cda` + 每段更新 |
-| 文档 | `docs/wechat/` 下 PLAN / FEATURE-MAP / LICENSES / STATUS / RUNNING | `3a1de442`、`2b5c39c5`；LICENSES / RUNNING 在第 2 段更新 |
+| 文档 | `docs/wechat/` 下 PLAN / FEATURE-MAP / LICENSES / STATUS / RUNNING / SPIKE-RESULTS | `3a1de442`、`2b5c39c5`；第 2/3/4 段持续更新 |
 
-**测试基线（本次现场复跑，2026-11-07 23:50）**：
-- `node --test "tests/wechat/*.test.cjs"` → **65 / 65 通过，0 失败**（12 个测试文件）
+**测试基线（本次现场复跑，2026-11-07 00:15）**：
+- `node --test "tests/wechat/*.test.cjs"` → **91 / 91 通过，0 失败**（16 个测试文件）
 - `npm test`（网页原 vitest 套件）→ **17 文件 / 83 测试全通过**，无回归
 - `miniprogram/` 全部 JS `node --check` 通过；全部 JSON 严格解析通过
 
@@ -163,11 +195,11 @@ miniprogram/
 
 ## 4. 正在进行的任务
 
-**M-A6 四声部混排自适应排版（任务 #11）** —— 第 4 段，尚未开始编码。要求（用户决策 4）：每组 = 五线谱行 + 简谱行，四组堆叠；**自适应纵向间距**，低组简谱不得压到高组五线谱（考虑加线、八度点、符干上凸、减时线）；字号可调且改动后全量重排；长谱只画可视区 ±1 屏。
+**第 4 段已完成并入库**；第 5 段尚未开始：M-A5 声部映射页端到端联调、M-A9 真机 / 端到端验收记录回填与文档收尾。
 
-可复用：网页端 `src/mixed/layout.ts` / `layoutpass.ts` 几何与 `engrave/` 间距常量（不另造比例）；Bravura woff2 308 KB 在 `public/redist/`。需重写的是 canvas 2d renderer 与字体加载（DOM/SVG 测量不可用）。
+M-A6 交付摘要：每组 = 五线谱行 + 简谱行、四组堆叠、同拍共列；自适应纵向间距经极端加线/八度点/减时线 fixture 校验相邻组不重叠；字号 20–48 改动后全量重排；长谱只画可视区 ±1 屏；canvas 不可用切文本谱面。比例取自 `layoutpass.ts` / `jianpustyle.ts`；**Bravura 字体与谱号/调号字形未接入**（原因见第 0 节第 4 段与 `RUNNING.md`）。
 
-**当前工作区**：第 3 段完成后按主题提交并重建索引，`git status --short` 应为空。主包约 **1.1 MB**。
+**当前工作区**：第 4 段按主题提交并重建索引后应干净。主包约 **1.2 MB**。
 
 **需要你介入的事项**：请在微信开发者工具打开 `pages/spike/` 跑一次能力探测并把结果回填 `docs/wechat/SPIKE-RESULTS.md`。特别是 `WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 内 .wasm —— 它决定端上 ONNX 完整识谱能否重启；本轮因无法实测，改用零模型实验性分类器，未假造结果。
 
@@ -180,10 +212,10 @@ miniprogram/
 | 8 | M-A3 MusicXML 导入与歌曲模型 | **已完成**（`6a2ea6f9`、`8ade9d2c`） | 代码链路完整、43/43 单测；开发者工具编译与真机仍待验证 |
 | 9 | M-A5 声部映射页自动建议 + 确认 | 代码已写、待联调 | 三种结构规则（4 parts / 2 parts×2 voices / 1 part×2 staves×4 voices）、非连续 voice、齐唱二次确认 |
 | 10 | M-A7 节拍器 / BPM / 钢琴跟唱 | **已完成（第 2 段）** | 56/56 单测；开发者工具/真机音频实测仍待补 |
-| 11 | **M-A6 四声部混排自适应排版** | **进行中（第 4 段）** | 五线谱+简谱四组堆叠、相邻组不重叠、字号可调重排 |
+| 11 | M-A6 四声部混排自适应排版 | **已完成（第 4 段）** | 91/91 单测；真机 canvas / 字体、谱号调号字形与版式编辑仍待补 |
 | 12 | M-A4 图片识谱（实验性）+ M-A1 spike 模板 | **已完成（第 3 段，范围受限）** | 零模型分类器仅支持清晰正放单行印刷体简谱；spike 页已交付但**未在任何设备执行**；完整 OMR / 端上 ONNX 仍受阻 |
 | 13 | M-A9 文档许可与分主题提交 | 大部分完成 | LICENSES / RUNNING / FEATURE-MAP / STATUS / SPIKE-RESULTS 均已更新；真机与端到端验收记录待回填 |
-| — | M-A8 测试 | 贯穿 | 新纯逻辑必须补 `tests/wechat/*.test.cjs`，当前 65/65 全绿 |
+| — | M-A8 测试 | 贯穿 | 新纯逻辑必须补 `tests/wechat/*.test.cjs`，当前 91/91 全绿 |
 
 ---
 
@@ -212,7 +244,8 @@ miniprogram/
 5. **M-A7 音频未实测（第 2 段新增风险）**：`decodeAudioData` 能否解码随包 MP3、`AudioBufferSourceNode.playbackRate` 范围、40ms/200ms 前瞻在真机是否掉拍、退后台后引擎重建，均无实测结论；超长音符会被采样长度截断（与网页端实时播放同行为，不循环）。采样解码失败时界面如实报错，不静默改用合成音冒充采样（试听降级除外，且会显式标注）。
 6. **仓库级 `docs/wechat/STATUS.md`**：已在第 3 段新增「第二轮迭代任务记录」表取代旧记录（旧表保留为历史）。本文件仍是最新事实源；真机与端到端验收结果仍待回填。
 7. **外部条件缺失，均标受阻**：无生产 Supabase 项目、AppID、备案域名、正式提审与发布权限；模型/字体静态分发地址未提供；真机（iPhone + 安卓）设备记录、稳定人声反馈延迟 ≤250ms、端到端演练均**未执行**。
-8. 许可：FluidR3 的 CC BY 3.0 署名已在第 2 段履行（`miniprogram/piano/LICENSE.txt` + 关于页 + `LICENSES.md`）；`lamejs` 编入微信包涉及 LGPL 分发义务，因 MP3 导出未纳入本轮，尚未触发。
+8. 许可：FluidR3 的 CC BY 3.0 署名已在第 2 段履行（`miniprogram/piano/LICENSE.txt` + 关于页 + `LICENSES.md`）；`lamejs` 编入微信包涉及 LGPL 分发义务，因 MP3 导出未纳入本轮，尚未触发。**Bravura 未随包分发**（第 4 段改用矢量绘制），`LICENSES.md` 与关于页已如实标注。
+9. **M-A6 混排谱面未实测（第 4 段新增风险）**：`canvas type="2d"` 与 `scroll-view` 同层叠加时 `pointer-events: none` 是否生效、`pixelRatio` 缩放后的线条清晰度、长谱滚动重绘是否闪烁/掉帧，均只有 Node 假 ctx 证据，无设备结论；清单见 `RUNNING.md`。谱号/调号/Bravura 字形缺位意味着**这不是正式制谱输出**，不可当作可导出的总谱。
 
 ---
 
@@ -221,8 +254,9 @@ miniprogram/
 1. ~~**P0**：修净 `practice.js` 残留并提交 M-A3~~ **已完成（第 1 段）**。
 2. ~~**P0**：M-A7 节拍器 + BPM 联动 + 钢琴旋律跟唱 / 试听~~ **已完成（第 2 段）**，真机音频实测仍需回填。
 3. ~~**P0**：图片识谱与 spike 模板~~ **已完成（第 3 段，范围受限）**；spike 页已交付但需你在开发者工具/真机执行并回填结果，据此决定是否重启 ONNX 路线。
-4. **P1（进行中，第 4 段）**：M-A6 混排谱面 —— `utils/scorelayout.js` 纯函数间距算法 + canvas renderer + 字号可调重排，附极端加线/八度点下相邻组不重叠的单测；随后 M-A5 映射页联调。
-5. **P2**：M-A9 真机与端到端验收记录回填、剩余文档状态同步；导出 / 分享发布 / 账号绑定仍不在本轮范围。
+4. ~~**P1**：M-A6 混排谱面~~ **已完成（第 4 段）**，91/91 单测；真机 canvas / 字体实测与谱号调号字形补仍待做（清单见 `RUNNING.md`）。
+5. **P1（第 5 段）**：M-A5 声部映射页端到端联调 + M-A9 真机与端到端验收记录回填、剩余文档状态同步。
+6. **P2**：请你在微信开发者工具跑 `pages/spike/` 回填 `SPIKE-RESULTS.md`，据此决定 Bravura 字体接入与端上 ONNX 完整识谱是否重启；导出 / 分享发布 / 账号绑定仍不在本轮范围。
 
 ---
 
