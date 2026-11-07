@@ -74,9 +74,11 @@ Page({
         this.timer = null;
 
         const practiceText = branding.practice || {};
-        let notice = '';
-        if (!micSupported) notice = practiceText.micUnsupported || '';
-        else if (!this.engine.available) notice = practiceText.audioUnsupported || '';
+        // 录音与音频播放是两个独立能力，缺失哪项就如实说明哪项
+        const notices = [];
+        if (!micSupported) notices.push(practiceText.micUnsupported || '');
+        if (!this.engine.available) notices.push(practiceText.audioUnsupported || '');
+        const notice = notices.filter(Boolean).join(' ');
 
         this.setData({
             branding,
