@@ -4,12 +4,32 @@
 > 只记录事实与可复核证据；未实测的能力一律标注「待实测 / 受阻」，不写成已完成。
 > 更细的里程碑与验收记录见仓库级文档 `../docs/wechat/`（注意：其中 `STATUS.md` 已滞后，见第 7 节）。
 >
-> **更新时间：2026-11-07 00:15 (GMT+8)**（第 4 段交付后更新）
-> 更新依据：`git status` / `git log` / 目录清单 / `node --test tests/wechat/*.test.cjs` / `npm test` / 全量 JS `node --check` 与 JSON 解析现场复跑。
+> **更新时间：2026-11-08 00:35 (GMT+8)**（第 5 段交付后更新）
+> 更新依据：`git status` / `git log` / 目录清单 / `node --test tests/wechat/*.test.cjs` / `node scripts/verify-wechat.mjs` / `npm test`（含 `--testTimeout=30000` 复跑）/ 全量 JS `node --check` 与 JSON 解析现场复跑。
 
 ---
 
 ## 0. 分段交付记录（按时间倒序，接手者先看这里）
+
+### 第 5 段 · 2026-11-08 00:35 · M-A5 端到端联调 + 本地静态自检 + M-A9 文档收尾
+
+- **输出提交**：`a2ed1a84`（代码 / 测试 / 脚本 / 仓库级文档）+ 紧随其后的交接文档提交；基线输入 `84173224`。
+- **本段完成内容**：按用户「调用小程序开发之类的 skill 自己做」的要求，**不再把验证推给用户**，由 Agent 自行走完可自动验证的闭环：加载小程序开发 Skill → 确认已有工程（增量修改、未 scaffold、未引入云服务）→ 按 Skill 口径检测本机开发者工具 CLI → 跑静态自检与端到端联调 → 刷新 WorkBuddy 小程序预览应用卡。
+  - `scripts/verify-wechat.mjs`（新增）：本地静态自检器，覆盖 JS 语法、JSON 解析、`app.json` 页面文件、WXML 标签配对、**WXML 事件绑定与页面方法对应**、WXML/JS 本地资源与 `require` 路径、**页面跳转目标是否已注册**、主包体积、许可文件与品牌文案一致性；自动生成 `docs/wechat/LOCAL-CHECK.md`。**186 项通过、0 失败、2 警告**（touristappid、未检测到 IDE CLI）。
+  - `tests/wechat/flow-integration.test.cjs`（新增，8 项）：模拟一套 wx 宿主（storage / 文件系统 / 导航记录），逐个真实 `onLoad` 页面，串起「MusicXML 导入」与「识谱产物」两条完整链路到映射 → 选曲 → 练唱 → 四声部混排总谱；另覆盖 `.mxl` 拒绝、未确认声部跳转、齐唱二次确认、BPM 倍率同源、重复导入索引、所有业务页无参数打开不白屏。
+  - **联调抓到并修复的真实缺陷（本段最重要的产出）**：
+    1. `pages/mapping/mapping.js` 的 `onLoad` **先**调 `applyRows()`（内部读 `this.data.branding.select`）、**后** `setData({branding})`，`data.branding` 初始为 `null` → 抛 `Cannot read properties of null (reading 'select')` → **所有 MusicXML / 识谱导入曲在声部确认页整页白屏，M-A3 导入链实际不可用**。修复：首行先落地 `branding`，`applyRows` / `refreshState` / `handleConfirm` 的 branding 读取一并加空值兜底。
+    2. `pages/practice/practice.js` 未确认声部的导入曲在 `redirectTo` 之前不落地 `branding`，跳转前留空白帧（与首版白屏同类）。修复：`onLoad` 首行先 `setData({ branding })`。
+    3. 识谱产物里非旋律声部全是休止时，练唱页面对空谱面没有任何解释。修复：`config/branding.js` 新增 `practice.emptyRole`，练唱页在 `plan.notes` 为空时追加可见提示；**不补造旋律**。
+  - 文档：`SPIKE-RESULTS.md` 新增「本地静态与端到端联调」节（与设备实测明确分表）、`LOCAL-CHECK.md` 自动生成、`RUNNING.md` / `STATUS.md` / `FEATURE-MAP.md` 同步；`docs/wechat/STATUS.md` 新增 M-A5 任务行。
+- **当前整体状态**：`node --test "tests/wechat/*.test.cjs"` **99/99**（17 个测试文件，本段 +8）；静态自检 **186/186**；`npm test` 网页原套件 **83/83**（详见下条）；全部 JS / JSON / WXML 校验通过；主包 **约 1.06 MB**；工作区提交后逐文件哈希核对干净。预览应用卡已刷新，**未发布**。
+- **关键变更 / 需你知悉的决策**：
+  - **静态自检与端到端联调不是微信平台实测**。本机按 Skill 默认位置 `/Applications/.../cli` 与 `~/Applications/.../cli` 均**未检测到**微信开发者工具；`project.config.json` 仍是 `touristappid`。因此 WXML/WXSS 原生编译、模拟器、真机调试、录音/音频/canvas/字体/WASM 运行时能力**全部仍未执行**，设备结果表保持「未执行」。没有把 Node 结论冒充平台结论。
+  - 网页端首次全量 `npm test` 出现 `tests/choir/tempo.test.ts` 一项 5s 默认超时；单独重跑该文件 9/9 通过，以 `--testTimeout=30000` 跑完整套件 83/83 通过。判定为并发编译耗时导致的偶发超时，**未修改上游测试或 vitest 配置**（本段完全没动 `src/` / `tests/choir/`）。
+  - 本段只改页面渲染顺序与文案 / 校验脚本 / 测试 / 文档，**未动 vendor、时间线、评分与音频算法**，不引入 npm 依赖或云服务。
+- **遗留待办**：`pages/spike/` 设备实测与 `SPIKE-RESULTS.md` 结果表回填（决定 Bravura 字体与端上 ONNX 是否重启）；M-A7 真机音频清单、M-A6 真机 canvas 清单；iPhone + 安卓真机、稳定人声反馈延迟 ≤250ms、完整端到端演练；版式编辑、谱号/调号字形、PDF/PNG 与 MP3/MIDI 导出、工程互开、分享发布撤销、账号绑定、生产 AppID/备案/提审。
+- **已知问题 / 风险**：① 本段修复的是 Node 模拟宿主下可复现的白屏，真机 WXML 渲染与页面栈跳转仍需设备确认；② 静态自检是启发式检查（标签/正则），不等于微信编译器语义；③ 第 7 节其余音频、OMR、外部条件阻塞未变；④ 预览卡为应用注册与预览，不是发布，分享/试用/上传/提审需从预览面板另行操作。
+- **下一步计划**：在有微信开发者工具与实体设备的环境跑 `pages/spike/`，回填 `SPIKE-RESULTS.md` 设备结果表，据此决定 Bravura / ONNX 路线；再做真机端到端演练与剩余导出/发布类二期功能。接手者无需重跑已完成的工作段。
 
 ### 第 4 段 · 2026-11-07 00:15 · M-A6 四声部混排自适应排版
 
@@ -86,9 +106,9 @@
 | 小程序完整路径 | `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/dolce-choir/miniprogram` |
 | 仓库根 | `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/dolce-choir`（公开 Fork `Jiyu-666/dolce-choir`） |
 | 当前分支 | `feat/wechat-miniprogram`（自 `origin/feat/choir-v1` 的 `ae708cd0` 建立） |
-| 当前 HEAD | 第 4 段两个提交：代码与仓库级文档 `0726a529`，其后为交接文档提交（用 `git log --oneline -2` 查看） |
+| 当前 HEAD | 第 5 段 `a2ed1a84` + 紧随其后的交接文档提交（用 `git log --oneline -4` 查看）；第 4 段为 `0726a529` + `84173224` |
 | 微信开发者工具导入目录 | 上述 `miniprogram/` 目录（`project.config.json` 在同目录内） |
-| 预览应用卡 | `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/.wbapp_CacRkEGjcTSsMMCqW7OGj2.genie`（**未发布**） |
+| 预览应用卡 | `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/.wbapp_CacRkEGjcTSsMMCqW7OGj2.genie`（第 5 段已刷新，**未发布**） |
 
 ### 在项目中的位置
 
@@ -99,8 +119,10 @@ dolce-choir/                     仓库根（网页版 + 小程序 + 文档 + �
 ├── public/redist/               可再分发资产：Bravura 字体、FluidR3 钢琴采样、PaddleOCR 模型
 ├── miniprogram/                 ★ 本小程序工程（原生小程序，无构建步骤、无 npm 依赖）
 ├── scripts/build-wechat-vendor.mjs   网页端纯 TS → 小程序 CJS bundle 的构建脚本
-├── tests/wechat/                小程序纯逻辑单测（node --test，.cjs）
-├── docs/wechat/                 仓库级移植文档（PLAN / FEATURE-MAP / LICENSES / STATUS / RUNNING）
+├── scripts/verify-wechat.mjs        本地静态自检（生成 docs/wechat/LOCAL-CHECK.md）
+├── tests/wechat/                小程序纯逻辑单测、页面生命周期与端到端联调（node --test，.cjs）
+│   └── flow-integration.test.cjs    M-A5 全链路联调（模拟 wx 宿主）
+├── docs/wechat/                 仓库级移植文档（PLAN / FEATURE-MAP / LICENSES / STATUS / RUNNING / SPIKE-RESULTS / LOCAL-CHECK）
 └── docs/choir/, AGENTS.md, CLAUDE.md   上游与合唱扩展的契约、验收、协作约定
 ```
 
@@ -183,25 +205,27 @@ miniprogram/
 | M-A7 节拍器 / BPM / 钢琴旋律 | 40ms/200ms 前瞻调度、复拍子预备、速度倍率同源重建、FluidR3 裁剪采样精确调度、两独立开关与试听、CC BY 3.0 署名 | 第 2 段提交；56/56 |
 | M-A4 图片识谱（实验性）+ M-A1 探测模板 | 端上零模型模板分类器、原图对照与逐格校对、四声部 MusicXML 生成、平台能力探测页与结果模板 | 第 3 段提交；65/65 |
 | **M-A6 四声部混排自适应排版** | `scorelayout.js` / `scoredata.js` / `scorerender.js` / `notedisplay.js`、`pages/scoreview/`、选曲页与练唱页双入口、极端加线不重叠单测、字号全量重排、±1 屏裁剪、canvas 缺失文本兜底 | 第 4 段提交；91/91 |
+| **M-A5 端到端联调 + 静态自检** | `tests/wechat/flow-integration.test.cjs`（8 项全链路）、`scripts/verify-wechat.mjs`（186 项静态检查）、`docs/wechat/LOCAL-CHECK.md`；**修复映射页整页白屏、练唱页跳转空白帧、纯休止声部无提示** | 第 5 段提交；99/99 |
 | 交接文档 | `miniprogram/PROJECT-STATUS.md`（本文件，逐段更新） | `fc511cda` + 每段更新 |
-| 文档 | `docs/wechat/` 下 PLAN / FEATURE-MAP / LICENSES / STATUS / RUNNING / SPIKE-RESULTS | `3a1de442`、`2b5c39c5`；第 2/3/4 段持续更新 |
+| 文档 | `docs/wechat/` 下 PLAN / FEATURE-MAP / LICENSES / STATUS / RUNNING / SPIKE-RESULTS / LOCAL-CHECK | `3a1de442`、`2b5c39c5`；第 2/3/4/5 段持续更新 |
 
-**测试基线（本次现场复跑，2026-11-07 00:15）**：
-- `node --test "tests/wechat/*.test.cjs"` → **91 / 91 通过，0 失败**（16 个测试文件）
-- `npm test`（网页原 vitest 套件）→ **17 文件 / 83 测试全通过**，无回归
-- `miniprogram/` 全部 JS `node --check` 通过；全部 JSON 严格解析通过
+**测试基线（本次现场复跑，2026-11-08 00:35）**：
+- `node --test "tests/wechat/*.test.cjs"` → **99 / 99 通过，0 失败**（17 个测试文件，第 5 段 +8）
+- `node scripts/verify-wechat.mjs` → **186 项静态检查通过、0 失败、2 警告**；报告 `docs/wechat/LOCAL-CHECK.md`
+- `npm test`（网页原 vitest 套件）→ **17 文件 / 83 测试全通过**（`--testTimeout=30000`）；首次默认 5s 曾有一项编译期超时，单独复跑 9/9 通过，未改上游
+- `miniprogram/` 全部 JS `node --check`、全部 JSON 严格解析、全部 WXML 标签配对通过；主包 **约 1.06 MB**
 
 ---
 
 ## 4. 正在进行的任务
 
-**第 4 段已完成并入库**；第 5 段尚未开始：M-A5 声部映射页端到端联调、M-A9 真机 / 端到端验收记录回填与文档收尾。
+**第 1–5 段均已完成并入库，当前没有进行中的编码工作段。** 第 5 段已把 M-A5 端到端联调、本地静态自检与 M-A9 文档收尾做完；真机 / 端到端验收记录因缺设备仍为空，属于剩余待办，不写作「进行中」。
 
-M-A6 交付摘要：每组 = 五线谱行 + 简谱行、四组堆叠、同拍共列；自适应纵向间距经极端加线/八度点/减时线 fixture 校验相邻组不重叠；字号 20–48 改动后全量重排；长谱只画可视区 ±1 屏；canvas 不可用切文本谱面。比例取自 `layoutpass.ts` / `jianpustyle.ts`；**Bravura 字体与谱号/调号字形未接入**（原因见第 0 节第 4 段与 `RUNNING.md`）。
+M-A5 交付摘要：模拟 wx 宿主跑通「导入 / 识谱 → 映射 → 选曲 → 练唱 → 混排总谱」两条链，并修复了此前只在真实链路里暴露的**映射页整页白屏**；静态自检 186 项覆盖页面注册、事件绑定、跳转目标、语法与包体。M-A6 摘要见第 0 节第 4 段（Bravura 字体与谱号/调号字形仍未接入）。
 
-**当前工作区**：第 4 段按主题提交并重建索引后应干净。主包约 **1.2 MB**。
+**当前工作区**：第 5 段按主题提交并重建索引后干净，逐文件哈希核对 0 差异。主包 **约 1.06 MB**；预览应用卡已刷新（**未发布**）。
 
-**需要你介入的事项**：请在微信开发者工具打开 `pages/spike/` 跑一次能力探测并把结果回填 `docs/wechat/SPIKE-RESULTS.md`。特别是 `WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 内 .wasm —— 它决定端上 ONNX 完整识谱能否重启；本轮因无法实测，改用零模型实验性分类器，未假造结果。
+**仍需具备设备的环境才能执行（本环境已完成所有可自动验证部分，未把验证转嫁给用户）**：微信开发者工具原生编译与 `pages/spike/` 能力探测、iPhone + 安卓真机音频/canvas/字体/WASM 实测、稳定人声反馈延迟 ≤250ms、完整端到端演练。`SPIKE-RESULTS.md` 设备结果表保持「未执行」；`WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 内 .wasm 仍是端上 ONNX 完整识谱的生死项，未假造结论。
 
 ---
 
@@ -210,12 +234,12 @@ M-A6 交付摘要：每组 = 五线谱行 + 简谱行、四组堆叠、同拍共
 | # | 任务 | 状态 | 说明 |
 |---|---|---|---|
 | 8 | M-A3 MusicXML 导入与歌曲模型 | **已完成**（`6a2ea6f9`、`8ade9d2c`） | 代码链路完整、43/43 单测；开发者工具编译与真机仍待验证 |
-| 9 | M-A5 声部映射页自动建议 + 确认 | 代码已写、待联调 | 三种结构规则（4 parts / 2 parts×2 voices / 1 part×2 staves×4 voices）、非连续 voice、齐唱二次确认 |
+| 9 | M-A5 声部映射页自动建议 + 确认 | **已完成（第 5 段，端到端联调通过）** | 三种结构规则、非连续 voice、齐唱二次确认；8 项全链路联调 8/8，并修复映射页整页白屏 |
 | 10 | M-A7 节拍器 / BPM / 钢琴跟唱 | **已完成（第 2 段）** | 56/56 单测；开发者工具/真机音频实测仍待补 |
 | 11 | M-A6 四声部混排自适应排版 | **已完成（第 4 段）** | 91/91 单测；真机 canvas / 字体、谱号调号字形与版式编辑仍待补 |
 | 12 | M-A4 图片识谱（实验性）+ M-A1 spike 模板 | **已完成（第 3 段，范围受限）** | 零模型分类器仅支持清晰正放单行印刷体简谱；spike 页已交付但**未在任何设备执行**；完整 OMR / 端上 ONNX 仍受阻 |
-| 13 | M-A9 文档许可与分主题提交 | 大部分完成 | LICENSES / RUNNING / FEATURE-MAP / STATUS / SPIKE-RESULTS 均已更新；真机与端到端验收记录待回填 |
-| — | M-A8 测试 | 贯穿 | 新纯逻辑必须补 `tests/wechat/*.test.cjs`，当前 91/91 全绿 |
+| 13 | M-A9 文档许可与分主题提交 | **文档侧已完成（第 5 段）** | LICENSES / RUNNING / FEATURE-MAP / STATUS / SPIKE-RESULTS / LOCAL-CHECK 均已更新；**真机与端到端验收记录仍待回填**（需设备） |
+| — | M-A8 测试 | 贯穿 | 新纯逻辑必须补 `tests/wechat/*.test.cjs`；当前 99/99 全绿，静态自检 186/186 |
 
 ---
 
@@ -246,6 +270,8 @@ M-A6 交付摘要：每组 = 五线谱行 + 简谱行、四组堆叠、同拍共
 7. **外部条件缺失，均标受阻**：无生产 Supabase 项目、AppID、备案域名、正式提审与发布权限；模型/字体静态分发地址未提供；真机（iPhone + 安卓）设备记录、稳定人声反馈延迟 ≤250ms、端到端演练均**未执行**。
 8. 许可：FluidR3 的 CC BY 3.0 署名已在第 2 段履行（`miniprogram/piano/LICENSE.txt` + 关于页 + `LICENSES.md`）；`lamejs` 编入微信包涉及 LGPL 分发义务，因 MP3 导出未纳入本轮，尚未触发。**Bravura 未随包分发**（第 4 段改用矢量绘制），`LICENSES.md` 与关于页已如实标注。
 9. **M-A6 混排谱面未实测（第 4 段新增风险）**：`canvas type="2d"` 与 `scroll-view` 同层叠加时 `pointer-events: none` 是否生效、`pixelRatio` 缩放后的线条清晰度、长谱滚动重绘是否闪烁/掉帧，均只有 Node 假 ctx 证据，无设备结论；清单见 `RUNNING.md`。谱号/调号/Bravura 字形缺位意味着**这不是正式制谱输出**，不可当作可导出的总谱。
+10. **第 5 段证据边界**：静态自检是启发式源码检查（标签/正则），端到端联调是模拟 wx 宿主，**两者都不等于微信原生编译或真机运行**；本机未检测到开发者工具 CLI，`project.config.json` 仍是 `touristappid`。第 5 段修复的白屏是 Node 宿主可复现的确定缺陷，真机页面栈跳转与 WXML 渲染仍需设备确认。
+11. **网页端测试超时为环境偶发**：`tests/choir/tempo.test.ts` 的 `uses the same clock...` 在 17 文件并发编译时偶发触发 vitest 默认 5s 超时；单独复跑 9/9、`--testTimeout=30000` 全套 83/83 均通过。不要在未复现的情况下改上游用例或调高全局超时来「修绿」。
 
 ---
 
@@ -255,8 +281,9 @@ M-A6 交付摘要：每组 = 五线谱行 + 简谱行、四组堆叠、同拍共
 2. ~~**P0**：M-A7 节拍器 + BPM 联动 + 钢琴旋律跟唱 / 试听~~ **已完成（第 2 段）**，真机音频实测仍需回填。
 3. ~~**P0**：图片识谱与 spike 模板~~ **已完成（第 3 段，范围受限）**；spike 页已交付但需你在开发者工具/真机执行并回填结果，据此决定是否重启 ONNX 路线。
 4. ~~**P1**：M-A6 混排谱面~~ **已完成（第 4 段）**，91/91 单测；真机 canvas / 字体实测与谱号调号字形补仍待做（清单见 `RUNNING.md`）。
-5. **P1（第 5 段）**：M-A5 声部映射页端到端联调 + M-A9 真机与端到端验收记录回填、剩余文档状态同步。
-6. **P2**：请你在微信开发者工具跑 `pages/spike/` 回填 `SPIKE-RESULTS.md`，据此决定 Bravura 字体接入与端上 ONNX 完整识谱是否重启；导出 / 分享发布 / 账号绑定仍不在本轮范围。
+5. ~~**P1**：M-A5 声部映射页端到端联调 + M-A9 文档收尾~~ **已完成（第 5 段）**，99/99 单测、186/186 静态自检，并修复映射页整页白屏；预览应用卡已刷新（未发布）。
+6. **P2（需设备环境）**：微信开发者工具原生编译 + `pages/spike/` 实测并回填 `SPIKE-RESULTS.md` 设备结果表，据此决定 Bravura 字体接入与端上 ONNX 完整识谱是否重启；随后 M-A7 音频、M-A6 canvas 真机清单与 iPhone/安卓端到端演练。
+7. **P3（二期）**：版式编辑与谱号调号、PDF/PNG 与 MP3/MIDI 导出、工程互开、分享发布撤销、账号绑定、生产 AppID/备案/提审。
 
 ---
 
@@ -267,7 +294,7 @@ M-A6 交付摘要：每组 = 五线谱行 + 简谱行、四组堆叠、同拍共
 - **不要另写「小程序简化算法」**：时间线、反复、变速、延音、拍秒换算一律走 `vendor/performance.js`；`utils/plan.js` 仅服务内置示例曲。
 - **不要动网页版**：`src/`（除 `src/wechat/entries/`）、`public/`、`tests/choir/` 是上游与合唱扩展，改动需保证 `npm test` 83/83 仍绿。
 - **文案一律改 `config/branding.js`**；改名还需同步 `app.json` 的 `navigationBarTitleText` 一处。
-- **提交前必须复跑**：`node --test "tests/wechat/*.test.cjs"`、`npm test`、`miniprogram/` 全部 JS `node --check` 与 JSON 解析。
+- **提交前必须复跑**：`node --test "tests/wechat/*.test.cjs"`、`node scripts/verify-wechat.mjs`（同时更新 `docs/wechat/LOCAL-CHECK.md`）、`npm test`、`miniprogram/` 全部 JS `node --check` 与 JSON 解析；网页端若偶发 5s 超时，按第 7 节第 11 条先单独复跑再判定。
 - **不确定的能力不要写成「已完成」**：接口存在 / 调用成功 / 功能达标三者分别记录；开发者工具与真机结果分开标注。
 - **遇到平台限制**：先给最小复现，再报用户决策；不得改用网页套壳、上传人声/谱图、引入收费服务或取消功能而不经确认。
 - 本文件请在每次实质性推进后更新「更新时间 + 已完成 / 进行中 / 待办 / 阻塞」四块，保持可追溯。
