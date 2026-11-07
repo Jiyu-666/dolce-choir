@@ -1,0 +1,81 @@
+<view class="container" wx:if="{{branding}}">
+    <view class="header">
+        <text class="song-title">{{songTitle}}</text>
+        <text class="role-tag">{{roleName}}</text>
+    </view>
+
+    <!-- 简谱区：按小节分组，当前音符高亮 -->
+    <scroll-view class="score card" scroll-y enhanced>
+        <view class="measure-row" wx:for="{{scoreRows}}" wx:key="measure" wx:for-item="row">
+            <text class="measure-no">{{row.measure}}</text>
+            <view class="measure-notes">
+                <view
+                    wx:for="{{row.notes}}"
+                    wx:key="key"
+                    wx:for-item="note"
+                    class="note {{currentNoteKey === note.key ? 'note-active' : ''}}"
+                >
+                    <view class="dots">
+                        <view class="dot" wx:for="{{note.dotsAbove}}" wx:key="*this" wx:for-item="d"></view>
+                    </view>
+                    <view class="note-line">
+                        <text class="digit">{{note.digit}}</text>
+                        <text class="dash" wx:for="{{note.dashes}}" wx:key="*this" wx:for-item="d">-</text>
+                    </view>
+                    <view class="dots dots-below">
+                        <view class="dot" wx:for="{{note.dotsBelow}}" wx:key="*this" wx:for-item="d"></view>
+                    </view>
+                </view>
+            </view>
+        </view>
+    </scroll-view>
+
+    <!-- 实时反馈区 -->
+    <view class="feedback card">
+        <block wx:if="{{phase === 'leadin'}}">
+            <text class="phase-text">预备</text>
+            <view class="countin">
+                <view
+                    wx:for="{{countinBeats}}"
+                    wx:key="*this"
+                    class="countin-beat {{leadinBeat === item ? 'countin-active' : ''}}"
+                >{{item}}</view>
+            </view>
+        </block>
+        <block wx:elif="{{phase === 'practicing'}}">
+            <text class="status status-{{statusKind}}">{{statusText || branding.practice.listening}}</text>
+            <view class="gauge">
+                <view class="gauge-center"></view>
+                <view class="gauge-needle" style="left: {{centsOffset}}%"></view>
+            </view>
+            <view class="progress">
+                <view class="progress-fill" style="width: {{progress}}%"></view>
+            </view>
+        </block>
+        <block wx:elif="{{phase === 'denied'}}">
+            <text class="phase-text warn">{{phaseText}}</text>
+        </block>
+        <block wx:else>
+            <text class="phase-text">{{branding.home.demoHint}}</text>
+        </block>
+    </view>
+
+    <!-- 操作区 -->
+    <view class="controls">
+        <button
+            class="btn-secondary control-btn {{!audioAvailable ? 'btn-disabled' : ''}}"
+            bindtap="handleCue"
+            disabled="{{!audioAvailable || phase === 'leadin' || phase === 'practicing'}}"
+        >{{branding.practice.cueButton}}</button>
+        <button
+            wx:if="{{phase === 'leadin' || phase === 'practicing'}}"
+            class="btn-primary control-btn"
+            bindtap="handleStop"
+        >{{branding.practice.stopButton}}</button>
+        <button
+            wx:else
+            class="btn-primary control-btn"
+            bindtap="handleStart"
+        >{{branding.practice.startButton}}</button>
+    </view>
+</view>

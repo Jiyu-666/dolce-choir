@@ -1,0 +1,110 @@
+/**
+ * 音准/节奏统计测试（对应网页版 T09 的判定语义）：
+ * A4=440、±50 音分、严格八度、覆盖率 <50% 不给整段结论。
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { DEMO_SONG } = require('../../miniprogram/data/songs.js');
+const { buildPlan } = require('../../miniprogram/utils/plan.js');
+const {
+  frequencyOfMidi, pitchCents, centsStatus, liveComparison, PracticeComparison,
+} = require('../../miniprogram/utils/comparison.js');
+
+const SR = 16000;
+const FRAME = 1024 / SR; // 帧名义时长 64ms
+
+function pitchedFrame(freq, t) {
+  return { audioTime: t, duration: FRAME, frequency: freq, rawFrequency: freq, clarity: 0.99, rms: 0.1, state: 'pitched' };
+}
+function silentFrame(t) {
+  return { audioTime: t, duration: FRAME, frequency: null, rawFrequency: 0, clarity: 0, rms: 0.0001, state: 'silent' };
+}
+
+test('音分与状态：±50 音分、严格八度', () => {
+  assert.ok(Math.abs(frequencyOfMidi(69) - 440) < 1e-9);
+  assert.ok(Math.abs(pitchCents(440, 69)) < 1e-9);
+  assert.equal(centsStatus(0), 'correct');
+  assert.equal(centsStatus(49.9), 'correct');
+  assert.equal(centsStatus(-49.9), 'correct');
+  assert.equal(centsStatus(51), 'sharp');
+  assert.equal(centsStatus(-51), 'flat');
+  assert.equal(centsStatus(1200), 'octave-high');
+  assert.equal(centsStatus(-1200), 'octave-low');
+  assert.equal(centsStatus(700), 'sharp');
+});
+
+test('实时判定：唱准/高八度/静音/休止区', () => {
+  const plan = buildPlan(DEMO_SONG, 'S');
+  const first = plan.notes[0]; // C5 = 72
+  const mid = (first.startSeconds + first.endSeconds) / 2;
+  assert.equal(liveComparison(plan, pitchedFrame(frequencyOfMidi(72), 0), mid, SR).state, 'correct');
+  assert.equal(liveComparison(plan, pitchedFrame(frequencyOfMidi(84), 0), mid, SR).state, 'octave-high');
+  assert.equal(liveComparison(plan, silentFrame(0), mid, SR).state, 'silent');
+  // 全曲结束后的发声 = rest-voice（示例曲无休止符，用曲末之后验证）
+  assert.equal(liveComparison(plan, pitchedFrame(440, 0), plan.durationSeconds + 1, SR).state, 'rest-voice');
+});
+
+test('统计：全程唱准 → 覆盖率与音准均接近 100%，无问题小节', () => {
+  const plan = buildPlan(DEMO_SONG, 'S');
+  const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
+  for (let t = 0; t < plan.durationSeconds; t += FRAME) {
+    const note = plan.notes.find((n) => n.startSeconds <= t && n.endSeconds > t);
+    cmp.add(note ? pitchedFrame(frequencyOfMidi(note.pitch), t) : silentFrame(t), t, true);
+  }
+  const r = cmp.result();
+  assert.ok(r.coverage > 0.98, `coverage ${r.coverage}`);
+  assert.equal(r.pitchConclusion, 1);
+  assert.deepEqual(r.problemMeasures, []);
+  assert.equal(r.restVoicingSeconds, 0);
+});
+
+test('统计：整体高八度 → 音准 0%，且明确区分于唱准', () => {
+  const plan = buildPlan(DEMO_SONG, 'A');
+  const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
+  for (let t = 0; t < plan.durationSeconds; t += FRAME) {
+    const note = plan.notes.find((n) => n.startSeconds <= t && n.endSeconds > t);
+    cmp.add(note ? pitchedFrame(2 * frequencyOfMidi(note.pitch), t) : silentFrame(t), t, true);
+  }
+  const r = cmp.result();
+  assert.ok(r.coverage > 0.98);
+  assert.equal(r.pitchConclusion, 0);
+});
+
+test('统计：只唱第一小节 → 覆盖率不足 50% 不给整段结论', () => {
+  const plan = buildPlan(DEMO_SONG, 'T');
+  const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
+  const firstMeasureEnd = plan.measures[0].endSeconds;
+  for (let t = 0; t < plan.durationSeconds; t += FRAME) {
+    const note = plan.notes.find((n) => n.startSeconds <= t && n.endSeconds > t);
+    const voiced = note && t < firstMeasureEnd;
+    cmp.add(voiced ? pitchedFrame(frequencyOfMidi(note.pitch), t) : silentFrame(t), t, true);
+  }
+  const r = cmp.result();
+  assert.ok(r.coverage < 0.5, `coverage ${r.coverage}`);
+  assert.equal(r.pitchConclusion, null);
+  assert.equal(r.pitchAccuracy, 1); // 唱过的部分仍然如实统计
+});
+
+test('统计：全程静音 → 覆盖率 0、无结论', () => {
+  const plan = buildPlan(DEMO_SONG, 'B');
+  const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
+  for (let t = 0; t < plan.durationSeconds; t += FRAME) cmp.add(silentFrame(t), t, true);
+  const r = cmp.result();
+  assert.equal(r.coverage, 0);
+  assert.equal(r.pitchConclusion, null);
+});
+
+test('统计：唱错一个音 → 对应小节进入问题小节', () => {
+  const plan = buildPlan(DEMO_SONG, 'S');
+  const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
+  for (let t = 0; t < plan.durationSeconds; t += FRAME) {
+    const note = plan.notes.find((n) => n.startSeconds <= t && n.endSeconds > t);
+    let freq = note ? frequencyOfMidi(note.pitch) : 0;
+    if (note && note.measure === 2) freq *= Math.pow(2, 300 / 1200); // 第 2 小节整体偏 300 音分
+    cmp.add(note ? pitchedFrame(freq, t) : silentFrame(t), t, true);
+  }
+  const r = cmp.result();
+  assert.ok(r.problemMeasures.includes(1), `problems ${r.problemMeasures}`); // measures 数组下标 1 = 第 2 小节
+  assert.ok(!r.problemMeasures.includes(0) && !r.problemMeasures.includes(2) && !r.problemMeasures.includes(3));
+});

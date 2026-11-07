@@ -1,0 +1,209 @@
+.header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin: 8rpx 0 20rpx;
+}
+
+.song-title {
+    font-size: 38rpx;
+    font-weight: 700;
+    color: #7b241c;
+}
+
+.role-tag {
+    font-size: 24rpx;
+    color: #ffffff;
+    background: #c0392b;
+    border-radius: 20rpx;
+    padding: 4rpx 20rpx;
+}
+
+/* 简谱区 */
+.score {
+    max-height: 44vh;
+}
+
+.measure-row {
+    display: flex;
+    align-items: flex-start;
+    padding: 16rpx 0;
+    border-bottom: 2rpx solid #f3e9e2;
+}
+
+.measure-row:last-child {
+    border-bottom: none;
+}
+
+.measure-no {
+    width: 48rpx;
+    font-size: 22rpx;
+    color: #b3a295;
+    padding-top: 20rpx;
+}
+
+.measure-notes {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+}
+
+.note {
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    min-width: 72rpx;
+    padding: 4rpx 6rpx;
+    border-radius: 12rpx;
+    position: relative;
+}
+
+.note-active {
+    background: #fdecea;
+    outline: 2rpx solid #c0392b;
+}
+
+.dots {
+    height: 16rpx;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 2rpx;
+}
+
+.dots-below {
+    justify-content: flex-start;
+}
+
+.dot {
+    width: 6rpx;
+    height: 6rpx;
+    border-radius: 50%;
+    background: #2b2420;
+}
+
+.note-line {
+    display: flex;
+    align-items: baseline;
+}
+
+.digit {
+    font-size: 44rpx;
+    font-weight: 600;
+    color: #2b2420;
+    line-height: 1.2;
+}
+
+.dash {
+    font-size: 32rpx;
+    color: #8a7d74;
+    margin-left: 12rpx;
+}
+
+/* 反馈区 */
+.feedback {
+    min-height: 220rpx;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+}
+
+.phase-text {
+    font-size: 30rpx;
+    color: #5d4a3f;
+    text-align: center;
+}
+
+.warn {
+    color: #c0392b;
+}
+
+.countin {
+    display: flex;
+    gap: 28rpx;
+    margin-top: 20rpx;
+}
+
+.countin-beat {
+    width: 72rpx;
+    height: 72rpx;
+    border-radius: 50%;
+    background: #f3e5de;
+    color: #8c3a2b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 34rpx;
+    font-weight: 700;
+}
+
+.countin-active {
+    background: #c0392b;
+    color: #ffffff;
+}
+
+.status {
+    font-size: 44rpx;
+    font-weight: 700;
+    text-align: center;
+}
+
+.status-correct { color: #27ae60; }
+.status-off { color: #c0392b; }
+.status-neutral { color: #8a7d74; }
+
+.gauge {
+    width: 100%;
+    height: 16rpx;
+    background: linear-gradient(90deg, #e67e22, #27ae60, #e67e22);
+    border-radius: 8rpx;
+    margin-top: 24rpx;
+    position: relative;
+}
+
+.gauge-center {
+    position: absolute;
+    left: 50%;
+    top: -4rpx;
+    width: 4rpx;
+    height: 24rpx;
+    background: #2b2420;
+    transform: translateX(-50%);
+}
+
+.gauge-needle {
+    position: absolute;
+    top: -10rpx;
+    width: 12rpx;
+    height: 36rpx;
+    border-radius: 6rpx;
+    background: #2b2420;
+    transform: translateX(-50%);
+}
+
+.progress {
+    width: 100%;
+    height: 8rpx;
+    background: #f3e9e2;
+    border-radius: 4rpx;
+    margin-top: 28rpx;
+}
+
+.progress-fill {
+    height: 100%;
+    background: #c0392b;
+    border-radius: 4rpx;
+}
+
+/* 操作区 */
+.controls {
+    display: flex;
+    gap: 24rpx;
+    margin-top: 8rpx;
+}
+
+.control-btn {
+    flex: 1;
+}

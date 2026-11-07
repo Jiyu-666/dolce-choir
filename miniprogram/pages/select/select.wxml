@@ -1,0 +1,38 @@
+<view class="container" wx:if="{{branding}}">
+    <text class="page-title">{{branding.select.title}}</text>
+
+    <view class="section-label">{{branding.select.songSection}}</view>
+    <view
+        wx:for="{{songs}}"
+        wx:key="id"
+        class="card option {{selectedSongId === item.id ? 'option-active' : ''}}"
+        data-id="{{item.id}}"
+        bindtap="handleSongTap"
+    >
+        <view class="option-main">
+            <text class="option-title">{{item.title}}</text>
+            <text class="option-sub">{{item.subtitle}}</text>
+        </view>
+        <text class="option-check" wx:if="{{selectedSongId === item.id}}">✓</text>
+    </view>
+
+    <view class="section-label">{{branding.select.partSection}}</view>
+    <view class="part-grid">
+        <view
+            wx:for="{{parts}}"
+            wx:key="id"
+            class="part-card {{selectedPartId === item.id ? 'part-active' : ''}}"
+            data-id="{{item.id}}"
+            bindtap="handlePartTap"
+        >
+            <text class="part-name">{{item.name}}</text>
+            <text class="part-hint">{{item.hint}}</text>
+        </view>
+    </view>
+
+    <button
+        class="btn-primary start-btn {{!selectedSongId || !selectedPartId ? 'btn-disabled' : ''}}"
+        bindtap="handleStart"
+        disabled="{{!selectedSongId || !selectedPartId}}"
+    >{{branding.select.startPractice}}</button>
+</view>

@@ -1,0 +1,59 @@
+/* 石榴籽练唱器全局样式：暖白底 + 石榴红主色 */
+page {
+    background: #faf6f2;
+    color: #2b2420;
+    font-size: 30rpx;
+    line-height: 1.6;
+    font-family: -apple-system, 'PingFang SC', 'Helvetica Neue', sans-serif;
+}
+
+.container {
+    min-height: 100vh;
+    padding: 32rpx;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+}
+
+.card {
+    background: #ffffff;
+    border-radius: 24rpx;
+    padding: 32rpx;
+    margin-bottom: 24rpx;
+    box-shadow: 0 4rpx 16rpx rgba(120, 60, 40, 0.06);
+}
+
+.btn-primary {
+    background: #c0392b;
+    color: #ffffff;
+    border-radius: 48rpx;
+    font-size: 34rpx;
+    padding: 20rpx 0;
+    text-align: center;
+}
+
+.btn-primary:active {
+    background: #a93226;
+}
+
+.btn-secondary {
+    background: #f3e5de;
+    color: #8c3a2b;
+    border-radius: 48rpx;
+    font-size: 32rpx;
+    padding: 18rpx 0;
+    text-align: center;
+}
+
+.btn-secondary:active {
+    background: #ead5cb;
+}
+
+.btn-disabled {
+    opacity: 0.5;
+}
+
+.text-muted {
+    color: #8a7d74;
+    font-size: 26rpx;
+}

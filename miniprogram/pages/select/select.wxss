@@ -1,0 +1,84 @@
+.page-title {
+    font-size: 40rpx;
+    font-weight: 700;
+    color: #7b241c;
+    margin: 16rpx 0 24rpx;
+}
+
+.section-label {
+    font-size: 26rpx;
+    color: #a08d80;
+    margin: 16rpx 0 12rpx;
+}
+
+.option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 2rpx solid transparent;
+}
+
+.option-active {
+    border-color: #c0392b;
+    background: #fdf3f1;
+}
+
+.option-main {
+    display: flex;
+    flex-direction: column;
+}
+
+.option-title {
+    font-size: 32rpx;
+    font-weight: 600;
+}
+
+.option-sub {
+    font-size: 24rpx;
+    color: #a08d80;
+    margin-top: 6rpx;
+}
+
+.option-check {
+    color: #c0392b;
+    font-size: 36rpx;
+    font-weight: 700;
+}
+
+.part-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20rpx;
+}
+
+.part-card {
+    width: calc(50% - 10rpx);
+    box-sizing: border-box;
+    background: #ffffff;
+    border-radius: 24rpx;
+    border: 2rpx solid transparent;
+    padding: 28rpx;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 4rpx 16rpx rgba(120, 60, 40, 0.06);
+}
+
+.part-active {
+    border-color: #c0392b;
+    background: #fdf3f1;
+}
+
+.part-name {
+    font-size: 32rpx;
+    font-weight: 600;
+}
+
+.part-hint {
+    font-size: 22rpx;
+    color: #a08d80;
+    margin-top: 6rpx;
+}
+
+.start-btn {
+    margin-top: 40rpx;
+}

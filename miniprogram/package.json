@@ -1,0 +1,8 @@
+{
+  "name": "shiliuzi-choir-practice",
+  "version": "0.1.0",
+  "private": true,
+  "description": "石榴籽练唱器：Dolce Choir 微信小程序适配版（原生小程序，CommonJS）",
+  "type": "commonjs",
+  "license": "MIT"
+}

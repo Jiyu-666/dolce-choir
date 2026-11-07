@@ -1,0 +1,35 @@
+<view class="container" wx:if="{{branding}}">
+    <text class="page-title">{{branding.result.title}}</text>
+
+    <view wx:if="{{hasResult}}">
+        <view class="card summary">
+            <text class="summary-title">{{songTitle}} · {{roleName}}</text>
+            <view class="metric">
+                <text class="metric-label">{{branding.result.coverage}}</text>
+                <text class="metric-value">{{coveragePercent}}%</text>
+            </view>
+            <view class="metric" wx:if="{{showConclusion}}">
+                <text class="metric-label">{{branding.result.accuracy}}</text>
+                <text class="metric-value accent">{{accuracyPercent}}%</text>
+            </view>
+            <text class="text-muted" wx:else>{{branding.result.noConclusion}}</text>
+            <text class="text-muted" wx:if="{{rhythmEstimated}}">{{branding.result.latencyNote}}</text>
+        </view>
+
+        <view class="card">
+            <text class="section-title">{{branding.result.problemMeasures}}</text>
+            <view class="problem-list" wx:if="{{problemMeasures.length}}">
+                <text class="problem-tag" wx:for="{{problemMeasures}}" wx:key="*this">第 {{item}} 小节</text>
+            </view>
+            <text class="text-muted" wx:else>{{branding.result.noProblem}}</text>
+        </view>
+
+        <button class="btn-primary action-btn" bindtap="handleRetry">{{branding.result.retryButton}}</button>
+        <button class="btn-secondary action-btn" bindtap="handleBack">{{branding.result.backButton}}</button>
+    </view>
+
+    <view class="card" wx:else>
+        <text class="text-muted">本次没有可总结的练习记录。</text>
+        <button class="btn-secondary action-btn" bindtap="handleBack">{{branding.result.backButton}}</button>
+    </view>
+</view>

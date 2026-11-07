@@ -1,0 +1,76 @@
+/**
+ * 品牌与文案配置：应用名称、标题、展示文案集中在此文件。
+ * 后续改名或调整文案只需修改本文件（app.json 的 navigationBarTitleText 同步改一处）。
+ */
+module.exports = {
+  appName: '石榴籽练唱器',
+  appNameEn: 'Shiliuzi Choir Practice',
+  slogan: '像石榴籽一样，一个声部挨着一个声部',
+  home: {
+    title: '石榴籽练唱器',
+    subtitle: '合唱分声部练唱 · 实时音准反馈',
+    startButton: '开始练唱',
+    aboutButton: '关于与开源许可',
+    demoHint: '内置示例曲，无需注册，打开即练',
+  },
+  select: {
+    title: '选择曲目与声部',
+    songSection: '曲目',
+    partSection: '声部',
+    startPractice: '进入练唱',
+    parts: [
+      { id: 'S', name: '女高音 S', hint: '旋律最高声部' },
+      { id: 'A', name: '女低音 A', hint: '女声内声部' },
+      { id: 'T', name: '男高音 T', hint: '男声内声部' },
+      { id: 'B', name: '男低音 B', hint: '最低声部' },
+    ],
+  },
+  practice: {
+    title: '练唱',
+    cueButton: '听起音',
+    startButton: '开始练唱',
+    stopButton: '结束练习',
+    listening: '正在聆听…',
+    micDenied: '需要麦克风权限才能练唱。请在系统设置中允许录音权限后重试。',
+    micPreparing: '正在准备麦克风…',
+    statusCorrect: '准',
+    statusSharp: '偏高',
+    statusFlat: '偏低',
+    statusOctaveHigh: '高八度',
+    statusOctaveLow: '低八度',
+    statusSilent: '未听到歌声',
+    statusUncertain: '听不清',
+    statusTransition: '换音中',
+    statusRest: '请保持安静',
+    cueDoneWait: '起音结束，准备唱',
+  },
+  result: {
+    title: '练习总结',
+    coverage: '有效演唱覆盖率',
+    accuracy: '音准正确率',
+    noConclusion: '覆盖率不足 50%，本次不给出整段音准结论',
+    problemMeasures: '建议重练的小节',
+    noProblem: '没有明显问题小节，继续保持',
+    retryButton: '重练一遍',
+    backButton: '返回选曲',
+    latencyNote: '设备延迟未校准，节奏评价为估计值',
+  },
+  about: {
+    title: '关于与开源许可',
+    intro: '石榴籽练唱器是 Dolce 合唱练唱项目的微信小程序适配版，面向合唱团分声部练习。歌声只在你的手机上分析，不上传录音或成绩。',
+    upstreamTitle: '来源说明',
+    upstream: [
+      '上游项目：悦谱 Dolce（lodebar2026/dolce），MIT License，Copyright (c) 2026 lodebar2026。',
+      '合唱扩展：Jiyu-666/dolce-choir（feat/choir-v1），同上游 MIT。',
+      '微信适配：feat/wechat-miniprogram 分支，同上游 MIT。',
+    ],
+    licenseTitle: '开源许可',
+    licenses: [
+      { name: 'Dolce / Dolce Choir', license: 'MIT（仓库根 LICENSE 全文）' },
+      { name: 'MPM 基频检测算法（按 pitchy 4.1.0 实现）', license: '0BSD，Ian Cleary；算法出自 McLeod & Wyvill 论文' },
+      { name: '示例曲《四声部练习曲》', license: 'CC0，本项目自制' },
+    ],
+    privacyTitle: '隐私说明',
+    privacy: '麦克风仅在你点击「开始练唱」后启用；音频仅在本机实时分析，不保存、不上传；练习成绩只保留在当前会话，退出页面即清除。',
+  },
+};

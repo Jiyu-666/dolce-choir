@@ -1,0 +1,26 @@
+<view class="container" wx:if="{{branding}}">
+    <text class="page-title">{{branding.about.title}}</text>
+
+    <view class="card">
+        <text class="app-name">{{branding.appName}}</text>
+        <text class="body-text">{{branding.about.intro}}</text>
+    </view>
+
+    <view class="card">
+        <text class="section-title">{{branding.about.upstreamTitle}}</text>
+        <text class="body-text" wx:for="{{branding.about.upstream}}" wx:key="index">{{item}}</text>
+    </view>
+
+    <view class="card">
+        <text class="section-title">{{branding.about.licenseTitle}}</text>
+        <view class="license-item" wx:for="{{branding.about.licenses}}" wx:key="name">
+            <text class="license-name">{{item.name}}</text>
+            <text class="body-text">{{item.license}}</text>
+        </view>
+    </view>
+
+    <view class="card">
+        <text class="section-title">{{branding.about.privacyTitle}}</text>
+        <text class="body-text">{{branding.about.privacy}}</text>
+    </view>
+</view>

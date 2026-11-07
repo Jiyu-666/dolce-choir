@@ -1,0 +1,38 @@
+.page-title {
+    font-size: 40rpx;
+    font-weight: 700;
+    color: #7b241c;
+    margin: 16rpx 0 24rpx;
+}
+
+.app-name {
+    font-size: 34rpx;
+    font-weight: 700;
+    display: block;
+    margin-bottom: 12rpx;
+}
+
+.section-title {
+    font-size: 30rpx;
+    font-weight: 600;
+    display: block;
+    margin-bottom: 12rpx;
+}
+
+.body-text {
+    font-size: 26rpx;
+    color: #5d4a3f;
+    display: block;
+    margin-bottom: 10rpx;
+    line-height: 1.7;
+}
+
+.license-item {
+    margin-bottom: 12rpx;
+}
+
+.license-name {
+    font-size: 28rpx;
+    font-weight: 600;
+    display: block;
+}
