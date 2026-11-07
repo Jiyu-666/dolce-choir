@@ -13,6 +13,13 @@ export {
 export { TempoClock } from "../../score/tempo";
 export { buildTimeline, playTempo } from "../../score/timeline";
 export { playSourceOfDoc } from "../../model/playdoc";
+export {
+  midiPitch,
+  topNote,
+  jianpuShape,
+  nominalQuarters,
+  fillDegreesFromPitch,
+} from "../../model/jianpu";
 export type { PerformanceOptions, PerformancePlan } from "../../choir/performance";
 export type {
   ChoirRole,
