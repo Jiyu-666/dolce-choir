@@ -1,0 +1,16 @@
+{
+  "builtAt": "2026-11-07T14:35:43.218Z",
+  "commit": "2bee9e40",
+  "bundles": {
+    "score": {
+      "entry": "src/wechat/entries/score.ts",
+      "bytes": 31389,
+      "sha256": "76de2555056f74ebfbd72db39449b2be6c02f14fd6ef11e991e6ef927ba3ec9f"
+    },
+    "performance": {
+      "entry": "src/wechat/entries/performance.ts",
+      "bytes": 47366,
+      "sha256": "f269e8c2c1c2741997ed766bc9e94858350e05126c76a6e46bbf7a4c57eddb04"
+    }
+  }
+}
