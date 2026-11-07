@@ -33,6 +33,58 @@
         </view>
     </scroll-view>
 
+    <!-- 练习设置：BPM 与两个相互独立的伴奏开关（默认均关闭） -->
+    <view class="settings card">
+        <view class="settings-head">
+            <text class="settings-title">{{branding.practice.settingsTitle}}</text>
+            <text class="settings-lock" wx:if="{{settingsLocked}}">{{branding.practice.settingsLockedHint}}</text>
+        </view>
+        <view class="settings-row">
+            <text class="settings-label">{{branding.practice.bpmLabel}}</text>
+            <view class="bpm-stepper">
+                <button
+                    class="bpm-btn"
+                    data-delta="-5"
+                    bindtap="handleBpmStep"
+                    disabled="{{settingsLocked || bpm <= bpmMin}}"
+                >−</button>
+                <input
+                    class="bpm-input"
+                    type="number"
+                    value="{{bpm}}"
+                    bindblur="handleBpmInput"
+                    disabled="{{settingsLocked}}"
+                />
+                <text class="bpm-unit">{{branding.practice.bpmUnit}}</text>
+                <button
+                    class="bpm-btn"
+                    data-delta="5"
+                    bindtap="handleBpmStep"
+                    disabled="{{settingsLocked || bpm >= bpmMax}}"
+                >＋</button>
+            </view>
+        </view>
+        <view class="bpm-hint" wx:if="{{bpmAssumed}}">{{branding.practice.bpmAssumedHint}}</view>
+        <view class="settings-row">
+            <text class="settings-label">{{branding.practice.metronomeLabel}}</text>
+            <switch
+                checked="{{metronomeOn}}"
+                bindchange="toggleMetronome"
+                disabled="{{settingsLocked}}"
+                color="#c0392b"
+            />
+        </view>
+        <view class="settings-row">
+            <text class="settings-label">{{branding.practice.pianoLabel}}</text>
+            <switch
+                checked="{{pianoOn}}"
+                bindchange="togglePiano"
+                disabled="{{settingsLocked || !pianoAvailable}}"
+                color="#c0392b"
+            />
+        </view>
+    </view>
+
     <!-- 实时反馈区 -->
     <view class="feedback card">
         <block wx:if="{{phase === 'leadin'}}">
@@ -68,6 +120,11 @@
 
     <!-- 操作区 -->
     <view class="controls">
+        <button
+            class="btn-secondary control-btn preview-btn"
+            bindtap="handlePreview"
+            disabled="{{!audioAvailable || previewing || settingsLocked}}"
+        >{{previewing ? branding.practice.previewing : branding.practice.previewButton}}</button>
         <button
             class="btn-secondary control-btn {{!audioAvailable ? 'btn-disabled' : ''}}"
             bindtap="handleCue"

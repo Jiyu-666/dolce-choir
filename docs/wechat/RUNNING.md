@@ -27,7 +27,28 @@
 node --test "tests/wechat/*.test.cjs"
 ```
 
-19 项：MPM 检测与 pitchy 4.1.0 等价、强二次谐波已知八度误判用例、帧状态/缺口、拍↔秒积分（全长 12 秒）、四声部手工预期音高、简谱数字与八度点、±50 音分/严格八度/覆盖率 <50% 无结论/问题小节、PCM 分块连续性。
+56 项：MPM 检测与 pitchy 4.1.0 等价、强二次谐波已知八度误判用例、帧状态/缺口、拍↔秒积分（全长 12 秒）、四声部手工预期音高、简谱数字与八度点、±50 音分/严格八度/覆盖率 <50% 无结论/问题小节、PCM 分块连续性；vendor 对版（satb.musicxml → compilePerformance）、歌曲模型与声部映射建议、导入曲生命周期（缺录音接口不白屏）、节拍器预备拍/复拍子/前瞻调度/BPM 倍率、钢琴包络与跨 20 秒分块 age 续接、裁剪采样表。
+
+## vendor 与采样产物重建（改了源码才需要）
+
+```bash
+node scripts/build-wechat-vendor.mjs        # src/wechat/entries/*.ts → miniprogram/vendor/*.js
+node scripts/trim-soundfont.mjs             # 上游 88 键采样 → miniprogram/piano/samples.js + LICENSE.txt
+```
+
+两个产物都已提交入库，开发者工具导入即可运行；重建后须把 `vendor/manifest.json` 与采样文件一并提交。采样当前 23 键 / 742 KiB，主包合计约 1.1 MB（上限 2 MB）。
+
+## M-A7 真机补充验证（节拍器 / 钢琴）
+
+- [ ] `wx.createWebAudioContext().decodeAudioData` 能否解码随包 MP3 采样；记录实际采样率、声道数、时长。
+- [ ] `AudioBufferSourceNode.playbackRate` 在基础库中的可用范围；移调 ±1 半音的音高准确性。
+- [ ] 持续节拍器与钢琴跟唱同时开启时，40ms/200ms 前瞻调度是否有掉拍；退后台再回前台是否重建引擎。
+- [ ] BPM 调整后练唱时长、节拍点、评分时间线三者是否同源；导入曲（vendor 计划）同样验证。
+- [ ] 采样解码失败 / 宿主无 WebAudio 时，界面是否如实提示而非静默降级或伪造成绩。
+
+## 包体放置说明
+
+裁剪采样放在**主包** `miniprogram/piano/samples.js`，未走分包。原因：微信主包 JS 无法可靠 `require` 分包内 JS（需分包异步化且各宿主行为不一致），而 23 键采样 742 KiB 加上其余代码后主包约 1.1 MB，已在 2 MB 上限内且完全离线可用。此项与原实施计划「裁音域进分包」的实现选择不同，产品边界（离线、无外部依赖、音域覆盖）不变；若后续采样扩容到接近上限，再迁分包并补平台实测。
 
 ## 隐私与权限声明
 

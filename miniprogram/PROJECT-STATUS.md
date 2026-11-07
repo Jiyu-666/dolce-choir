@@ -4,8 +4,42 @@
 > 只记录事实与可复核证据；未实测的能力一律标注「待实测 / 受阻」，不写成已完成。
 > 更细的里程碑与验收记录见仓库级文档 `../docs/wechat/`（注意：其中 `STATUS.md` 已滞后，见第 7 节）。
 >
-> **更新时间：2026-11-07 23:05 (GMT+8)**
+> **更新时间：2026-11-07 23:42 (GMT+8)**（第 2 段交付后更新）
 > 更新依据：`git status` / `git log` / 目录清单 / `node --test tests/wechat/*.test.cjs` / `npm test` 现场复跑。
+
+---
+
+## 0. 分段交付记录（按时间倒序，接手者先看这里）
+
+### 第 2 段 · 2026-11-07 23:42 · M-A7 节拍器 / BPM / 钢琴旋律跟唱
+
+- **本段完成内容**：用户明确要求的两项音频能力已落地为真实实现。
+  - **节拍器**：`utils/metronome.js` 移植网页端 `transport.ts` 语义（音频时钟权威、40ms 轮询 / 200ms 前瞻、1320/880Hz 强弱拍、6/8 等复拍子按三大拍预备、暂停从当前位置续排不重放）；练唱页「持续节拍器」开关，默认关。
+  - **BPM 联动**：练唱页速度控件（±5 / 直接输入，40–208）；`buildPlan(song, role, speed)` 与 `buildImportedPlan(model, role, speed)` 都按倍率重建时间线，**练唱、节拍点、评分时间线同源**；导入曲自动取谱面速度，谱面无速度时按 90 BPM 并显式提示。开始练唱即冻结本次计划，设置不可再改。
+  - **钢琴旋律**：`scripts/trim-soundfont.mjs` 从上游 FluidR3 88 键（2.5 MB）裁成 **23 键 / 742 KiB**（E2–C6，步长 2 半音，中间音高用 `playbackRate` 补足）；`utils/piano-schedule.js` 忠实移植 `piano.ts` 的 5ms 起音 / 180ms 释音 / 0.45 电平与跨 20 秒分块 `age` 续接；`utils/piano.js` 负责 `decodeAudioData` + `AudioBufferSourceNode` 精确调度；`audio.js` 补解码 / 调度 / 取消接口。练唱页「钢琴跟唱」开关（默认关，与节拍器独立）与「试听这条旋律」按钮。
+  - 采样不可用时明确报错并关闭跟唱；试听降级为合成音时**显式标注「非钢琴音色」**，不冒充采样。
+- **当前整体状态**：`node --test "tests/wechat/*.test.cjs"` **56/56 通过**（新增 13 项：节拍器 5、钢琴调度 5、练唱页控件 1、导入曲生命周期 1 在第 1 段、其余为既有）；全部 JS `node --check`、全部 JSON 严格解析通过；主包约 **1.1 MB**（< 2MB）。**所有音频能力仍只经 Node 纯逻辑验证，未在微信开发者工具或真机实测**，见第 7 节。
+- **关键变更**：
+  - 新增 `miniprogram/piano/samples.js` + `LICENSE.txt`（CC BY 3.0 署名原文随包），`docs/wechat/LICENSES.md` 把 FluidR3 从「待 M04」改为「已纳入并已履行署名」；关于页同步补许可条目。
+  - `utils/plan.js` 增加 `speed` 参数并补齐 `durationBeats / beatsPerMeasure / beatType / measures[].startBeat / bpmDefault / firstPitch`；`utils/songplan.js` 补齐 `clicks`、把 vendor 名义 BPM 乘上 `plan.speed` 统一为「有效 BPM」约定。
+  - `audio.js` 新增 `decodeMp3Base64 / scheduleBuffer / stopSource / canDecodeSamples / context`；click 频率改为与网页端一致的 1320/880Hz。
+  - **实现选择变更（需知悉）**：裁剪采样放在**主包**而非计划中的分包。原因：主包 JS 无法可靠 `require` 分包 JS；而 742 KiB 采样使主包仅 1.1 MB，仍在 2 MB 内且完全离线。产品边界不变，理由已写入 `docs/wechat/RUNNING.md`。
+- **遗留待办**：#9 M-A5 映射页联调、#11 M-A6 混排谱面、#12 M-A4 图片识谱 / M-A1 spike、#13 M-A9 仓库级 STATUS 与 FEATURE-MAP 回补；实体设备与端到端演练全部未执行；MP3/MIDI 导出、分享发布仍不在本轮范围。
+- **已知问题 / 风险**：① `decodeAudioData` 能否解码随包 MP3、`playbackRate` 范围、真机掉拍**未实测**，清单已补入 `RUNNING.md`；② 采样时长通常短于超长音符，`noteWindow` 会按采样长度截断（与网页端实时播放同行为），长音不会循环；③ 预览宿主无 WebAudio，钢琴与节拍器在预览中不可用，只能看 UI；④ 第 7 节图片识谱硬阻塞、外部生产条件缺失均未变。
+- **下一步计划**：第 3 段 —— M-A1 平台 spike 页 + M-A4 图片识谱。先在开发者工具实测 `WXWebAssembly` / canvas `getImageData` / `loadFontFace` / `decodeAudioData`，再按实测结果决定识谱走「自写纯 TS 数字分类器」还是「端上 ONNX 下载」；实测失败立即回禀用户，不做假实现。
+
+### 第 1 段 · 2026-11-07 23:28 · M-A3 收尾与遗留工作入库
+
+- **本段完成内容**：修净 `pages/practice/practice.js` 中 4 处残留 `this.song` 引用（导入曲分支无此字段，会在起音、评分构造、预备起音、总结页四处崩溃）；新增导入曲生命周期回归用例；把此前中断遗留的全部未提交工作按主题提交，并重建真实 git 索引。
+- **当前整体状态**：分支 `feat/wechat-miniprogram`，HEAD `fc511cda`，**工作区完全干净**（`git status --short` 为空）。`node --test "tests/wechat/*.test.cjs"` **43/43 通过**；`npm test` 网页原套件 83/83 通过（上一段复跑，本段未改网页代码）；`git fsck` 仅有早期 plumbing 留下的 dangling 对象，无损坏。**MusicXML 导入 → 声部映射确认 → 选曲 → 练唱 的代码链路已完整可测**，但尚未在微信开发者工具/真机跑过。
+- **关键变更（三个提交）**：
+  - `6a2ea6f9` M-A3 逻辑层：歌曲模型 / 导入曲视图 / 声部建议 / 持久化 / SHA-256 / vendor 补充导出 + 3 个测试文件
+  - `8ade9d2c` M-A3 页面层：导入页、映射页、选曲入口、练唱页接入导入曲 + 回归测试
+  - `fc511cda` 本交接文档入库
+  - 修复细节：`this.firstPitch`、`this.songId` 统一取代 `this.song`；`firstPitchOf` 仍只用于内置示例曲。
+- **遗留待办**：第 5 节表中 #10（节拍器/BPM/钢琴跟唱）为下一 P0；#9/#11/#12/#13 未动。
+- **已知问题 / 风险**：① 索引脏状态已修复，但本机沙箱仍禁止删除 `.git/index`，后续提交仍需 `GIT_INDEX_FILE` 流程（第 7 节第 2 条保留为操作规范）；② 图片识谱硬阻塞未变；③ 预览宿主无录音/WebAudio，实时音准与音频类功能仍全部「待实测」；④ M-A3 全链路仅 Node 单测覆盖，未做开发者工具编译与真机验证。
+- **下一步计划**：进入第 2 段 —— M-A7 节拍器 + BPM 联动 + 钢琴旋律跟唱/试听（用户本轮明确要求），纯逻辑与 wx 适配层分离并补单测。
 
 ---
 
@@ -98,11 +132,13 @@ miniprogram/
 | 首版小程序 | 首页 / 选曲选声部 / 练唱（简谱、起音、预备拍、实时音准）/ 总结 / 关于，5 页 + 可配置文案 | `3a1de442` |
 | 修复预览白屏 | `wx.getRecorderManager` 缺失导致 `onLoad` 早抛、`branding` 未落地、整页 `wx:if` 不渲染；改为懒创建 + 能力探测 + 「跟谱演示（不评分）」降级；`onShow` 重建音频引擎 | `e3ae5597`、`2bee9e40`；`tests/wechat/practice-page.test.cjs` |
 | M-A2 vendor 管线 | esbuild 把网页端纯 TS 编译为 CJS；`score.js` + `performance.js` + polyfill；对版测试数值与 `tests/choir/performance.test.ts` 一致 | `6621f3ba`、`6f8a81ab`；`tests/wechat/vendor.test.cjs` |
-| M-A3（进行中，未提交） | MusicXML 导入页、内部歌曲模型、导入曲视图模型（复用 `compilePerformance`，不另写简化算法）、持久化、声部映射建议与映射页 | 见第 4 节工作区清单 |
-| 文档 | `docs/wechat/` 下 PLAN / FEATURE-MAP / LICENSES / STATUS / RUNNING | `3a1de442`、`2b5c39c5` |
+| M-A3 MusicXML 导入 | 导入页、内部歌曲模型、导入曲视图模型（复用 `compilePerformance`，不另写简化算法）、持久化、声部映射建议与映射页、练唱页接入；含导入曲崩溃点修复与生命周期回归 | `6a2ea6f9`、`8ade9d2c`；43/43 |
+| M-A7 节拍器 / BPM / 钢琴旋律 | 40ms/200ms 前瞻调度、复拍子预备、速度倍率同源重建、FluidR3 裁剪采样精确调度、两独立开关与试听、CC BY 3.0 署名 | 第 2 段提交；56/56 |
+| 交接文档 | `miniprogram/PROJECT-STATUS.md`（本文件，逐段更新） | `fc511cda` + 每段更新 |
+| 文档 | `docs/wechat/` 下 PLAN / FEATURE-MAP / LICENSES / STATUS / RUNNING | `3a1de442`、`2b5c39c5`；LICENSES / RUNNING 在第 2 段更新 |
 
-**测试基线（本次现场复跑，2026-11-07 23:05）**：
-- `node --test "tests/wechat/*.test.cjs"` → **42 / 42 通过，0 失败**（8 个测试文件）
+**测试基线（本次现场复跑，2026-11-07 23:42）**：
+- `node --test "tests/wechat/*.test.cjs"` → **56 / 56 通过，0 失败**（10 个测试文件）
 - `npm test`（网页原 vitest 套件）→ **17 文件 / 83 测试全通过**，无回归
 - `miniprogram/` 全部 JS `node --check` 通过；全部 JSON 严格解析通过
 
@@ -110,30 +146,15 @@ miniprogram/
 
 ## 4. 正在进行的任务
 
-**M-A3 MusicXML 导入与歌曲模型（任务 #8，in_progress）**，代码已写在工作区但**尚未提交**。当前 `git status --short` 真实状态：
+**M-A1 平台 spike + M-A4 图片识谱（任务 #12）** —— 第 3 段，尚未开始编码。这是用户本轮明确要求的第三项，也是唯一仍标「阻塞」的能力。
 
-```
-已跟踪文件被修改（未暂存/部分暂存）：
-  MM miniprogram/app.js
-   M miniprogram/app.json
-   M miniprogram/config/branding.js
-   M miniprogram/pages/practice/practice.js
-   M miniprogram/pages/select/select.js / .wxml / .wxss
+已探明的硬事实（见第 7 节第 3 条）：网页端 OMR 的几何管线是纯 TS 可移植，但**数字 1–7 的值唯一来源是 PaddleOCR ONNX**，`nullOcr` 只会产出全休止符的假谱。因此本段必须先做 spike 实测，再二选一：
+- (a) 自写纯 TS 数字分类器，复用 `src/omr/digitcores.ts` 已切好的数字格框，注入 `recognizeJianpu(bin, ocr)`；
+- (b) 端上 ONNX：实测 `WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 内已下载文件（14.2 MB wasm 无法进包，文档未写此项可行性）。
 
-新增（未跟踪）：
-  miniprogram/pages/import/      导入页
-  miniprogram/pages/mapping/     声部映射页
-  miniprogram/utils/{mapping-suggest,sha256,songmodel,songplan,songstore}.js
-  scripts/build-wechat-vendor.mjs、src/wechat/entries/*.ts
-  tests/wechat/{vendor,songmodel,mapping-suggest}.test.cjs
+谱面图片**只在本机推理，不上传**；仅模型/wasm 允许下行下载。实测失败立即回禀用户，不得做假实现或擅自改隐私边界。
 
-索引假象（重要，见第 7 节）：
-  D  miniprogram/vendor/*、scripts/build-wechat-vendor.mjs、
-     src/wechat/entries/*、tests/wechat/vendor.test.cjs
-  ?? 同名路径同时以未跟踪形式存在 → 说明「文件在磁盘上完好，只是索引没登记」
-```
-
-**正在做的具体工作**：把导入曲接入练唱页（已完成大部分），并准备 M-A7 节拍器/BPM/钢琴跟唱。已核实可复用的网页端实现：`src/choir/transport.ts`（AudioContext 权威时钟 + 40ms 轮询 / 200ms 前瞻 + 1320/880Hz click + 复拍子 count-in）、`src/choir/piano.ts`（FluidR3 采样、ATTACK 5ms / RELEASE 180ms / LEVEL 0.45、分块 age 续接）、`public/redist/soundfont/acoustic_grand_piano-mp3.js`（88 键 base64 MP3，2.5MB，CC BY 3.0）。主包当前仅 **324 KB**，2MB 上限内有充足余量。
+**当前工作区**：第 2 段完成后按主题提交并重建索引，`git status --short` 应为空。主包约 **1.1 MB**（含 742 KiB 采样）。
 
 ---
 
@@ -141,13 +162,13 @@ miniprogram/
 
 | # | 任务 | 状态 | 说明 |
 |---|---|---|---|
-| 8 | M-A3 MusicXML 导入与歌曲模型 | 进行中 | 收尾：修净 `practice.js` 残留引用（见第 7 节），然后提交 |
+| 8 | M-A3 MusicXML 导入与歌曲模型 | **已完成**（`6a2ea6f9`、`8ade9d2c`） | 代码链路完整、43/43 单测；开发者工具编译与真机仍待验证 |
 | 9 | M-A5 声部映射页自动建议 + 确认 | 代码已写、待联调 | 三种结构规则（4 parts / 2 parts×2 voices / 1 part×2 staves×4 voices）、非连续 voice、齐唱二次确认 |
-| 10 | **M-A7 节拍器 / BPM / 钢琴跟唱** | 待开始 | 用户本轮明确要求；`utils/metronome.js`、`utils/piano.js`、采样裁剪脚本、练唱页开关与 BPM 控件 |
+| 10 | M-A7 节拍器 / BPM / 钢琴跟唱 | **已完成（第 2 段）** | 56/56 单测；开发者工具/真机音频实测仍待补 |
 | 11 | M-A6 四声部混排自适应排版 | 待开始 | 五线谱+简谱四组堆叠、相邻组不重叠、字号可调重排 |
-| 12 | **M-A4 图片识谱端上适配 + M-A1 spike 页** | 待开始 / 高风险 | 见第 7 节阻塞项 |
-| 13 | M-A9 文档许可与分主题提交 | 待开始 | STATUS / LICENSES / RUNNING / FEATURE-MAP + about 页许可同步 |
-| — | M-A8 测试 | 贯穿 | 新纯逻辑必须补 `tests/wechat/*.test.cjs`，保持 42+ 全绿 |
+| 12 | **M-A4 图片识谱端上适配 + M-A1 spike 页** | **进行中（第 3 段）/ 高风险** | 见第 7 节阻塞项；需先平台实测再定实现路径 |
+| 13 | M-A9 文档许可与分主题提交 | 部分完成 | LICENSES / RUNNING 已在第 2 段更新；STATUS / FEATURE-MAP 仍待回补 |
+| — | M-A8 测试 | 贯穿 | 新纯逻辑必须补 `tests/wechat/*.test.cjs`，当前 56/56 全绿 |
 
 ---
 
@@ -155,7 +176,8 @@ miniprogram/
 
 1. **识谱范围**：本期做 MusicXML 导入 **且** 图片识谱（端上 OMR）；PDF 识谱与 `.mxl` 标记受阻/二期。**谱面图片只在本机推理，绝不上传**；仅模型/wasm 允许下行下载。
 2. **节拍器形态**：练唱页内开关 + 旁边 BPM 设置；导入谱自动取谱面速度为初值；**调 BPM 即调练习速度，节拍器与练唱永远同源**。钢琴跟唱与持续节拍器**独立开关、默认均关闭**。
-3. **钢琴采样**：FluidR3（CC BY 3.0，**必须署名**）按四声部实际音域裁剪到约 30 键进分包（约 1MB），超音域回落最近采样；体积再超则每 3 半音采样 + `playbackRate`。不得用合成音冒充采样交付。
+3. **钢琴采样**：FluidR3（CC BY 3.0，**必须署名**）按四声部实际音域裁剪、超音域回落最近采样 + `playbackRate`；不得用合成音冒充采样交付。
+   - 第 2 段实现选择变更：实际裁成 **23 键 / 742 KiB 放主包**（原计划「约 30 键进分包」）。原因是主包 JS 无法可靠 `require` 分包 JS，而主包合计仅 1.1 MB 已在 2 MB 内、且离线可用。产品边界不变，理由写入 `RUNNING.md`。若后续采样扩容接近上限再迁分包并补平台实测。
 4. **制谱深度**：方案 A——按 part/voice 结构自动建议 S/A/T/B 映射 + 逐行可改 + 确认即可练唱；另加四声部混排视图。**不做**逐音分配、版式调整、工程互开、导出。
 5. **工程约定**：原生小程序页面/组件/绘图接口；TypeScript 仅用于网页端源码与 vendor 入口；小程序为 **CommonJS、无构建步骤、不引入 npm 依赖**；只抽微信端确实共用的模块，**禁止另写「小程序简化算法」**；不顺手升级依赖；不强推、不覆盖未提交修改、按主题提交。
 6. **隐私与验收**：人声仅设备端分析、成绩仅当前会话；录音/声纹/成绩/原始采样不得进日志、SDK 或服务器；**不得用预置答案、静态谱图或改扩展名通过验证**；未实测的能力标「待实测/受阻」，开发者工具结果与真机结果分开记录。
@@ -166,26 +188,23 @@ miniprogram/
 
 ## 7. 已知问题与阻塞（接手前必读）
 
-1. **`practice.js` 有 4 处残留 `this.song` 引用，会让导入曲崩溃**（尚未修复）：
-   - 约 195 行 `handleCue()` 的 `firstPitchOf(this.song, this.role)`
-   - 约 238 行 `new PracticeComparison(..., this.song.id, ...)`
-   - 约 248 行 `beginAttempt()` 的 `firstPitchOf(this.song, this.role)`
-   - 约 378 行 `finishAttempt()` 的 `songId: this.song.id`
-   导入曲分支只设置 `this.imported / this.model / this.plan / this.firstPitch`，**没有 `this.song`**。应先统一改为 `this.firstPitch` 与新增 `this.songId`，再提交 M-A3。
-2. **git 索引处于脏状态**：`git status` 显示的 `D  miniprogram/vendor/*` 等是本机沙箱禁止删除 `.git/index`、绕过锁时留下的**索引假象**，文件在磁盘上完好。**不要执行 `git reset --hard` / `git checkout -- .` / 直接提交这些 `D` 项**。绕过方式：`GIT_INDEX_FILE=<repo>/.git/index.tmp<主题> git read-tree HEAD && git add <paths> && git commit ...`，之后运行 `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/rebuild_index.py` 重建真实索引并确认 `git status` 干净。辅助脚本 `commit_snapshot.py` 同目录。
+1. ~~`practice.js` 4 处残留 `this.song` 导致导入曲崩溃~~ **已修复（第 1 段，`8ade9d2c`）**：统一改用 `this.firstPitch` / `this.songId`，`firstPitchOf` 仅保留给内置示例曲；已加导入曲生命周期回归用例覆盖起音、预备拍、结束全链路。
+2. ~~git 索引脏状态~~ **已修复（第 1 段）**：工作区已干净。但本机沙箱**仍禁止删除 `.git/index`**，后续提交仍必须走以下流程，否则会重现 `D`/`??` 假象：
+   `export GIT_INDEX_FILE=<repo>/.git/index.<主题> && git read-tree HEAD && git add <paths> && git commit ...`，然后运行 `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/rebuild_index.py` 并确认 `git status --short` 为空。**不要执行 `git reset --hard` / `git checkout -- .`**。辅助脚本 `commit_snapshot.py` 同目录。`git fsck` 中的 dangling 对象来自早期 plumbing，无害。
 3. **图片识谱存在硬阻塞，且比原计划更严重**：本轮探查确认，仓库 OMR 的几何管线（RGBA→Binary、连通域、数字格切分、小节线、八度点、减时线、`RecognizedScore→ScoreDoc→MusicXML`）是纯 TS、可 esbuild；但**数字 1–7 的值唯一来源是 `OcrBackend.recognizeDigits`，全仓唯一真实实现是 PaddleOCR ONNX**（rec 20MB + det 4.5MB + 字典）。`nullOcr` 会产出全休止符的**假谱**，绝不可用。结论：**不存在「搬现成代码即可无模型识谱」的路径**。可行路线二选一：(a) 自写纯 TS 数字分类器（复用 `digitcores.ts` 已切好的数字格框 + 自建 0–7 模板特征）注入 `recognizeJianpu(bin, ocr)`；(b) 走 ONNX 端上推理，但需先实测 `WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 内已下载文件（文档未写，14.2MB wasm 无法进包）——**这是端上 OMR 的生死项**。若两者都不成立，必须回禀用户，不得做假实现。
-4. **预览宿主能力缺失**：WorkBuddy 预览环境没有 `wx.getRecorderManager`（也没有完整 WebAudio），只能走「跟谱演示（不评分）」。实时音准反馈、节拍器实声、钢琴采样播放**必须在微信开发者工具或真机验证**，当前全部标「待实测」。
-5. **仓库级 `docs/wechat/STATUS.md` 已滞后**：仍写 19/19、24/24，未记录 42/42、M-A2/M-A3 与未提交改动。本文件是当前最新事实源；M-A9 需回补该文档。
-6. **外部条件缺失，均标受阻**：无生产 Supabase 项目、AppID、备案域名、正式提审与发布权限；模型/字体/采样的静态分发地址未提供；真机（iPhone + 安卓）设备记录、稳定人声反馈延迟 ≤250ms、端到端演练均**未执行**。
-7. 许可前置：接入 FluidR3 采样前必须写入 CC BY 3.0 署名文案（`public/redist/soundfont/LICENSE.txt`）；`lamejs` 编入微信包涉及 LGPL 分发义务，尚未处理。
+4. **预览宿主能力缺失**：WorkBuddy 预览环境没有 `wx.getRecorderManager`（也没有完整 WebAudio），只能走「跟谱演示（不评分）」。实时音准反馈、节拍器实声、钢琴采样播放**必须在微信开发者工具或真机验证**，当前全部标「待实测」。第 2 段新增的 M-A7 真机清单见 `RUNNING.md`。
+5. **M-A7 音频未实测（第 2 段新增风险）**：`decodeAudioData` 能否解码随包 MP3、`AudioBufferSourceNode.playbackRate` 范围、40ms/200ms 前瞻在真机是否掉拍、退后台后引擎重建，均无实测结论；超长音符会被采样长度截断（与网页端实时播放同行为，不循环）。采样解码失败时界面如实报错，不静默改用合成音冒充采样（试听降级除外，且会显式标注）。
+6. **仓库级 `docs/wechat/STATUS.md` 已滞后**：仍写 19/19、24/24，未记录 56/56 与 M-A2/M-A3/M-A7。本文件是当前最新事实源；M-A9 需回补。
+7. **外部条件缺失，均标受阻**：无生产 Supabase 项目、AppID、备案域名、正式提审与发布权限；模型/字体静态分发地址未提供；真机（iPhone + 安卓）设备记录、稳定人声反馈延迟 ≤250ms、端到端演练均**未执行**。
+8. 许可：FluidR3 的 CC BY 3.0 署名已在第 2 段履行（`miniprogram/piano/LICENSE.txt` + 关于页 + `LICENSES.md`）；`lamejs` 编入微信包涉及 LGPL 分发义务，因 MP3 导出未纳入本轮，尚未触发。
 
 ---
 
 ## 8. 下一步优先级
 
-1. **P0**：修净 `practice.js` 4 处 `this.song` 残留 → 跑 `node --test "tests/wechat/*.test.cjs"` → 用 `GIT_INDEX_FILE` 方式按主题提交 M-A3（导入 / 映射 / vendor / 测试分开提交），重建索引确认工作区干净。
-2. **P0（用户明确要求）**：M-A7 节拍器 + BPM 联动 + 钢琴旋律跟唱 / 试听；纯逻辑拆成 `utils/metronome.js`、`utils/piano-schedule.js` 供 node 单测，`wx` 适配层单独放；采样裁剪脚本产出后进分包；补 CC BY 3.0 署名。
-3. **P1**：M-A1 spike 页先实测 `WXWebAssembly` / canvas `getImageData` / `loadFontFace` / `decodeAudioData(MP3)` / `chooseMessageFile`，把结果写入 `docs/wechat/SPIKE-RESULTS.md`；据此决定 M-A4 走 (a) 自写数字分类器 还是 (b) ONNX 下载，**实测失败立即回禀用户**，不擅自改隐私边界。
+1. ~~**P0**：修净 `practice.js` 残留并提交 M-A3~~ **已完成（第 1 段）**。
+2. ~~**P0**：M-A7 节拍器 + BPM 联动 + 钢琴旋律跟唱 / 试听~~ **已完成（第 2 段）**，真机音频实测仍需回填。
+3. **P0（进行中，用户明确要求的第三项）**：M-A1 spike 页先实测 `WXWebAssembly` / canvas `getImageData` / `loadFontFace` / `decodeAudioData(MP3)` / `chooseMessageFile`，把结果写入 `docs/wechat/SPIKE-RESULTS.md`；据此决定 M-A4 走 (a) 自写数字分类器 还是 (b) ONNX 下载，**实测失败立即回禀用户**，不擅自改隐私边界。
 4. **P1**：M-A6 混排谱面（相邻组不重叠的单测），M-A5 联调。
 5. **P2**：M-A9 文档/许可/状态回补、端到端与真机验收记录。
 
