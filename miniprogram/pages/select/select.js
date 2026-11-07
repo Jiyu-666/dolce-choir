@@ -51,6 +51,10 @@ Page({
         wx.navigateTo({ url: '/pages/import/import' });
     },
 
+    handleOmr() {
+        wx.navigateTo({ url: '/pages/omr/omr' });
+    },
+
     handleStart() {
         const { selectedSongId, selectedPartId, importedSongs } = this.data;
         if (!selectedSongId || !selectedPartId) return;

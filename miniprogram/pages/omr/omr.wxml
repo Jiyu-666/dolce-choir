@@ -1,0 +1,70 @@
+<view class="container" wx:if="{{branding}}">
+    <view class="title">{{branding.omrPage.title}}</view>
+    <view class="hint">{{branding.omrPage.hint}}</view>
+
+    <!-- 隐藏的解码画布：canvas 2d 节点必须真实存在于页面 -->
+    <canvas type="2d" id="omr-canvas" class="hidden-canvas"></canvas>
+
+    <view class="actions">
+        <button class="btn-primary" bindtap="handleChoose" disabled="{{busy}}">
+            {{busy ? stage : branding.omrPage.chooseButton}}
+        </button>
+        <button class="btn-secondary" bindtap="handleSpike">{{branding.omrPage.spikeButton}}</button>
+    </view>
+
+    <view class="error" wx:if="{{error}}">{{error}}</view>
+    <view class="warning" wx:if="{{warning}}">{{warning}}</view>
+
+    <!-- 原图对照：识别失败也保留 -->
+    <image wx:if="{{imagePath}}" class="source" src="{{imagePath}}" mode="widthFix"></image>
+
+    <block wx:if="{{cells.length}}">
+        <view class="section-title">{{branding.omrPage.reviewTitle}}</view>
+        <view class="review-hint">{{branding.omrPage.reviewHint}}</view>
+        <view class="low-info" wx:if="{{lowCount}}">{{branding.omrPage.lowPrefix}}{{lowCount}}{{branding.omrPage.lowSuffix}}</view>
+
+        <scroll-view class="cells" scroll-x="true">
+            <view
+                wx:for="{{cells}}"
+                wx:key="index"
+                wx:for-item="cell"
+                class="cell {{cell.lowConfidence ? 'cell-low' : ''}}"
+            >
+                <view class="cell-confidence">{{cell.confidence}}%</view>
+                <button class="cell-digit" data-index="{{cell.index}}" bindtap="handleCycleDigit">{{cell.digit}}</button>
+                <view class="cell-meta">
+                    <text>上点 {{cell.dotsAbove}}</text>
+                    <text>下点 {{cell.dotsBelow}}</text>
+                    <text>减时线 {{cell.beams}}</text>
+                </view>
+                <view class="cell-buttons">
+                    <button size="mini" data-index="{{cell.index}}" data-field="dotsAbove" data-delta="1" bindtap="handleAdjust">上+</button>
+                    <button size="mini" data-index="{{cell.index}}" data-field="dotsAbove" data-delta="-1" bindtap="handleAdjust">上−</button>
+                    <button size="mini" data-index="{{cell.index}}" data-field="dotsBelow" data-delta="1" bindtap="handleAdjust">下+</button>
+                    <button size="mini" data-index="{{cell.index}}" data-field="dotsBelow" data-delta="-1" bindtap="handleAdjust">下−</button>
+                    <button size="mini" data-index="{{cell.index}}" data-field="beams" data-delta="1" bindtap="handleAdjust">线+</button>
+                    <button size="mini" data-index="{{cell.index}}" data-field="beams" data-delta="-1" bindtap="handleAdjust">线−</button>
+                    <button size="mini" data-index="{{cell.index}}" bindtap="handleDelete">删</button>
+                </view>
+            </view>
+        </scroll-view>
+
+        <view class="section-title">{{branding.omrPage.exportTitle}}</view>
+        <input class="title-input" value="{{title}}" bindblur="handleTitle" placeholder="曲名" />
+        <view class="role-row">
+            <text class="role-label">{{branding.omrPage.roleLabel}}</text>
+            <view
+                wx:for="{{roles}}"
+                wx:key="*this"
+                wx:for-item="r"
+                class="role-chip {{role === r ? 'role-active' : ''}}"
+                data-role="{{r}}"
+                bindtap="handleRole"
+            >{{r}}</view>
+        </view>
+        <view class="rest-hint">{{branding.omrPage.restHint}}</view>
+        <button class="btn-primary confirm" bindtap="handleConfirm" disabled="{{!canConfirm}}">
+            {{branding.omrPage.confirmButton}}
+        </button>
+    </block>
+</view>

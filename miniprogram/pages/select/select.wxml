@@ -34,7 +34,10 @@
         </view>
     </block>
 
-    <button class="btn-secondary import-btn" bindtap="handleImport">{{branding.select.importEntry}}</button>
+    <view class="import-row">
+        <button class="btn-secondary import-btn" bindtap="handleImport">{{branding.select.importEntry}}</button>
+        <button class="btn-secondary import-btn" bindtap="handleOmr">{{branding.select.omrEntry}}</button>
+    </view>
 
     <view class="section-label">{{branding.select.partSection}}</view>
     <view class="part-grid">

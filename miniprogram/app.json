@@ -6,7 +6,9 @@
     "pages/result/result",
     "pages/about/about",
     "pages/import/import",
-    "pages/mapping/mapping"
+    "pages/mapping/mapping",
+    "pages/omr/omr",
+    "pages/spike/spike"
   ],
   "window": {
     "navigationBarTitleText": "石榴籽练唱器",

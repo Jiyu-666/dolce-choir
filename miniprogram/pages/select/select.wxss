@@ -53,8 +53,15 @@
     padding: 4rpx 16rpx;
 }
 
-.import-btn {
+.import-row {
+    display: flex;
+    gap: 20rpx;
     margin-top: 24rpx;
+}
+
+.import-btn {
+    flex: 1;
+    margin-top: 0;
 }
 
 .part-grid {

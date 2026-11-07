@@ -1,0 +1,166 @@
+.title {
+    font-size: 38rpx;
+    font-weight: 700;
+    color: #7b241c;
+    margin: 8rpx 0 12rpx;
+}
+
+.hint, .review-hint, .rest-hint {
+    font-size: 24rpx;
+    line-height: 1.6;
+    color: #8a7d74;
+    margin-bottom: 20rpx;
+}
+
+.hidden-canvas {
+    position: fixed;
+    left: -9999rpx;
+    top: -9999rpx;
+    width: 1rpx;
+    height: 1rpx;
+}
+
+.actions {
+    display: flex;
+    gap: 20rpx;
+    margin-bottom: 20rpx;
+}
+
+.actions button { flex: 1; }
+
+.error {
+    font-size: 24rpx;
+    color: #c0392b;
+    background: #fdecea;
+    border-radius: 16rpx;
+    padding: 16rpx 20rpx;
+    margin-bottom: 20rpx;
+    line-height: 1.6;
+}
+
+.warning {
+    font-size: 24rpx;
+    color: #8a5a2b;
+    background: #fdf3e3;
+    border-radius: 16rpx;
+    padding: 16rpx 20rpx;
+    margin-bottom: 20rpx;
+}
+
+.source {
+    width: 100%;
+    border: 2rpx solid #ecdbd0;
+    border-radius: 16rpx;
+    background: #ffffff;
+    margin-bottom: 24rpx;
+}
+
+.section-title {
+    font-size: 30rpx;
+    font-weight: 700;
+    color: #3c302a;
+    margin: 16rpx 0 10rpx;
+}
+
+.low-info {
+    font-size: 24rpx;
+    color: #c0392b;
+    margin-bottom: 12rpx;
+}
+
+.cells {
+    white-space: nowrap;
+    width: 100%;
+    margin-bottom: 20rpx;
+}
+
+.cell {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    width: 200rpx;
+    padding: 16rpx 12rpx;
+    margin-right: 16rpx;
+    border: 2rpx solid #ecdbd0;
+    border-radius: 16rpx;
+    background: #ffffff;
+    vertical-align: top;
+}
+
+.cell-low {
+    border-color: #c0392b;
+    background: #fdecea;
+}
+
+.cell-confidence {
+    font-size: 20rpx;
+    color: #a08b7e;
+}
+
+.cell-digit {
+    width: 88rpx;
+    height: 88rpx;
+    line-height: 84rpx;
+    padding: 0;
+    margin: 8rpx 0;
+    font-size: 44rpx;
+    font-weight: 700;
+    color: #7b241c;
+    background: #f7ece6;
+    border-radius: 12rpx;
+}
+
+.cell-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-size: 20rpx;
+    color: #8a7d74;
+    line-height: 1.5;
+}
+
+.cell-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4rpx;
+    margin-top: 8rpx;
+}
+
+.cell-buttons button {
+    font-size: 20rpx;
+    padding: 0 6rpx;
+    margin: 2rpx;
+    min-width: 0;
+}
+
+.title-input {
+    height: 72rpx;
+    background: #ffffff;
+    border: 2rpx solid #ecdbd0;
+    border-radius: 12rpx;
+    padding: 0 20rpx;
+    font-size: 28rpx;
+    margin-bottom: 20rpx;
+}
+
+.role-row {
+    display: flex;
+    align-items: center;
+    gap: 16rpx;
+    margin-bottom: 12rpx;
+}
+
+.role-label { font-size: 26rpx; color: #3c302a; }
+
+.role-chip {
+    padding: 8rpx 24rpx;
+    border-radius: 24rpx;
+    background: #f3e5de;
+    color: #8c3a2b;
+    font-size: 26rpx;
+}
+
+.role-active { background: #c0392b; color: #ffffff; }
+
+.confirm { margin-top: 12rpx; }
