@@ -28,8 +28,8 @@
 | 任务 | 输入提交 | 修改范围 | 实际运行的检查 | 结果 | 剩余限制 | 输出提交 |
 |---|---|---|---|---|---|---|
 | 起点核实与分支建立 | origin/feat/choir-v1 ae708cd0 | 无（只读） | git log/diff/cat-file | 通过 | — | — |
-| docs/wechat 计划/对照/许可/状态/运行说明 | ae708cd0 | docs/wechat/ | 人工核对 | 完成 | — | 待提交 |
-| 小程序首版（石榴籽练唱器） | 同上 | miniprogram/（脚手架+5 页面+config+utils+data） | node --test tests/wechat/：19/19 通过（含与 pitchy 4.1.0 同信号对照、12 秒全长、手工音高表、±50 音分/八度/覆盖率用例）；npm test（网页原套件）：83/83 通过无回归；miniprogram 全部 JSON 严格解析通过 | 已实现待验证 | 开发者工具编译与真机录音/WebAudio/延迟未实测（M01a 清单见 RUNNING.md）；强二次谐波八度误判用例保留待查 | 待提交 |
+| docs/wechat 计划/对照/许可/状态/运行说明 | ae708cd0 | docs/wechat/ | 人工核对 | 完成 | — | 3a1de442 |
+| 小程序首版（石榴籽练唱器） | 同上 | miniprogram/（脚手架+5 页面+config+utils+data） | node --test tests/wechat/：19/19 通过（含与 pitchy 4.1.0 同信号对照、12 秒全长、手工音高表、±50 音分/八度/覆盖率用例）；npm test（网页原套件）：83/83 通过无回归；miniprogram 全部 JSON 严格解析通过 | 已实现待验证 | 开发者工具编译与真机录音/WebAudio/延迟未实测（M01a 清单见 RUNNING.md）；强二次谐波八度误判用例保留待查 | 3a1de442 |
 
 ## 首版说明
 
