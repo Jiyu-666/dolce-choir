@@ -99,16 +99,16 @@
 
 ---
 
-## 1. 目录定位
+## 1. 目录定位（2026-11-08 共享目录迁移）
 
 | 项 | 值 |
 |---|---|
-| 小程序完整路径 | `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/dolce-choir/miniprogram` |
-| 仓库根 | `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/dolce-choir`（公开 Fork `Jiyu-666/dolce-choir`） |
-| 当前分支 | `feat/wechat-miniprogram`（自 `origin/feat/choir-v1` 的 `ae708cd0` 建立） |
-| 当前 HEAD | 第 5 段 `a2ed1a84` + 紧随其后的交接文档提交（用 `git log --oneline -4` 查看）；第 4 段为 `0726a529` + `84173224` |
+| 小程序完整路径 | `/Users/goodluck/project/dolce-choir/miniprogram` |
+| 仓库根 | `/Users/goodluck/project/dolce-choir`（公开 Fork `Jiyu-666/dolce-choir`） |
+| 当前分支 | `feat/wechat-zcode` |
+| 当前 HEAD | 共享目录迁移前为 `fa53d575`，使用 `git rev-parse HEAD` 取得当前提交。 |
 | 微信开发者工具导入目录 | 上述 `miniprogram/` 目录（`project.config.json` 在同目录内） |
-| 预览应用卡 | `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/.wbapp_CacRkEGjcTSsMMCqW7OGj2.genie`（第 5 段已刷新，**未发布**） |
+| 预览应用卡 | `/Users/goodluck/project/dolce-choir/.wbapp_CacRkEGjcTSsMMCqW7OGj2.genie`（第 5 段已刷新，**未发布**） |
 
 ### 在项目中的位置
 
@@ -261,8 +261,7 @@ M-A5 交付摘要：模拟 wx 宿主跑通「导入 / 识谱 → 映射 → 选�
 ## 7. 已知问题与阻塞（接手前必读）
 
 1. ~~`practice.js` 4 处残留 `this.song` 导致导入曲崩溃~~ **已修复（第 1 段，`8ade9d2c`）**：统一改用 `this.firstPitch` / `this.songId`，`firstPitchOf` 仅保留给内置示例曲；已加导入曲生命周期回归用例覆盖起音、预备拍、结束全链路。
-2. ~~git 索引脏状态~~ **已修复（第 1 段）**：工作区已干净。但本机沙箱**仍禁止删除 `.git/index`**，后续提交仍必须走以下流程，否则会重现 `D`/`??` 假象：
-   `export GIT_INDEX_FILE=<repo>/.git/index.<主题> && git read-tree HEAD && git add <paths> && git commit ...`，然后运行 `/Users/goodluck/WorkBuddy/2026-11-07-11-53-41/rebuild_index.py` 并确认 `git status --short` 为空。**不要执行 `git reset --hard` / `git checkout -- .`**。辅助脚本 `commit_snapshot.py` 同目录。`git fsck` 中的 dangling 对象来自早期 plumbing，无害。
+2. 旧 WorkBuddy 工作区的索引问题已归档。共享仓库用普通 Git 提交；遇到异常先检查工作树和索引，不运行旧索引重建脚本。
 3. **完整 OMR 仍受阻，但已有一条受控的真实替代路径**：仓库 OMR 几何管线是纯 TS、可 esbuild，但**数字 1–7 的值唯一来源是 PaddleOCR ONNX**（rec 20MB + det 4.5MB + 字典），`nullOcr` 产出全休止符假谱，绝不可用。第 3 段已交付自写零模型模板分类器（`utils/omr.js`）+ 校对页，覆盖清晰正放单行印刷体简谱；**它不是通用 OMR**，不处理五线谱/倾斜拍照/多声部/歌词。完整 OMR 核心（约 90 个 TS 模块）与端上 ONNX 仍为二期，取决于 `WXWebAssembly.instantiate` 能否加载 `USER_DATA_PATH` 内 .wasm（14.2MB wasm 无法进包，文档仅写包内路径）——**这是端上 ONNX 的生死项，未实测**。若需原路线，先跑 `pages/spike/` 回填 `SPIKE-RESULTS.md` 再由用户拍板，不得做假实现。
 4. **预览宿主能力缺失**：WorkBuddy 预览环境没有 `wx.getRecorderManager`（也没有完整 WebAudio），只能走「跟谱演示（不评分）」。实时音准反馈、节拍器实声、钢琴采样播放**必须在微信开发者工具或真机验证**，当前全部标「待实测」。第 2 段新增的 M-A7 真机清单见 `RUNNING.md`。
 5. **M-A7 音频未实测（第 2 段新增风险）**：`decodeAudioData` 能否解码随包 MP3、`AudioBufferSourceNode.playbackRate` 范围、40ms/200ms 前瞻在真机是否掉拍、退后台后引擎重建，均无实测结论；超长音符会被采样长度截断（与网页端实时播放同行为，不循环）。采样解码失败时界面如实报错，不静默改用合成音冒充采样（试听降级除外，且会显式标注）。

@@ -1,12 +1,12 @@
 # 石榴籽练唱器 · 开发接力与首单
 
-接管快照为 2026-11-08（北京时间）。本地来源为 WorkBuddy 的 feat/wechat-miniprogram，输入提交 d3ba746a23e87d828af92a490a9d35a518df7c8c，取快照时工作树干净。两个工作目录具有独立 Git 索引，共享同一段提交历史。首次接手请按本机实际 HEAD 确认新增的调度文档提交。
+接管快照为 2026-11-08（北京时间）。本地来源为 WorkBuddy 的 feat/wechat-miniprogram，输入提交 d3ba746a23e87d828af92a490a9d35a518df7c8c，取快照时工作树干净。自 2026-11-08 起三个工具使用同一 Git 工作区 /Users/goodluck/project/dolce-choir。首次接手请按本机实际 HEAD 确认新增的调度文档提交。
 
 ## 分工与交付目标
 
 - Codex 管理功能范围、下发工单、复核差异、重跑回归，并记录可交给 WorkBuddy 的确切提交。
 - ZCode 从本仓库根目录工作，分支 feat/wechat-zcode。负责实现、回归测试、按主题提交，以及更新 miniprogram/PROJECT-STATUS.md 和 docs/wechat/ 下关联证据。普通开发操作不必逐条等确认。已有小程序为原生 WXML/WXSS + CommonJS；共用 TypeScript 通过现有 vendor 构建脚本接入。
-- WorkBuddy 保留原有小程序工程，负责接收已验收提交、打包及最终平台提交流程。新增开发统一落到 ZCode 分支。微信开发者工具编译、预览和真机验证可随开发提前进行；正式提审/发布由维护者明确发起。
+- WorkBuddy 打开同一仓库，按 Codex 验收的提交打包并办理最终平台提交流程。新增开发统一落到 ZCode 分支。微信开发者工具编译、预览和真机验证可随开发提前进行；正式提审/发布由维护者明确发起。
 - 最终交付沿用“完整移植后一次交付”。方案 A 是既有迭代范围。完整交付包含维护者在微信内识谱校对、四声部配置、混排、工程保存重开、导出及分享，团员在微信内练唱和复练。保留合唱团已确定的隐私边界，谱图及人声在设备端处理。保留项目作者及资源许可。
 - 先读 AGENTS.md、CLAUDE.md、docs/choir 的 PLAN / CONTRACTS / STATUS / ACCEPTANCE、miniprogram/PROJECT-STATUS.md 及 docs/wechat/FEATURE-MAP.md 的最新小节。保留历史记录并给新记录注明日期、分支、输入提交及测试环境。
 
@@ -57,4 +57,4 @@ WX-02 中依赖设备的实测可在设备可用时立即进行。缺设备、�
 
 ## WorkBuddy 最终接包
 
-用 Codex 已核对的提交 SHA 作为接包依据。先检查 WorkBuddy 原工作树是否干净、有无新的独立提交。在两套本地仓库之间可直接 git fetch 对方的本地路径，核对提取的 SHA、提交关系和文件差异，再对接收分支作普通快进整合。存在分叉时在新的集成分支解决并复测。不要手抄 vendor、不覆盖原目录、不强推、不把历史索引恢复脚本当作例行提交步骤。原生工具导入接收仓库下的 miniprogram/。在 WorkBuddy 留下接包 SHA、编译产物版本、真机结果、体验版/提审/发布各自的实际状态。
+ZCode 和 Codex 打开 /Users/goodluck/project/dolce-choir，微信开发者工具导入该目录下的 miniprogram/。ZCode 提交改动后，Codex 在同一仓库核对测试与提交。WorkBuddy 核对当前 HEAD 等于验收 SHA、工作树干净后从 miniprogram/ 打包，并记录实际预览、提审与发布状态。开发期间仅由当前任务负责人写入业务代码。交付文件位于 deliverables/，本机运行与历史资料位于 .local/，不随公开源码提交。
