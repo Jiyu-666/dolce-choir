@@ -50,3 +50,8 @@ dev/
 
 # WorkBuddy 本地运行时数据（脚手架/会话标记），不入库
 .workbuddy/
+
+# Shared workspace local archives, delivery artifacts and preview registration
+/.local/
+/deliverables/
+/.wbapp_*.genie
