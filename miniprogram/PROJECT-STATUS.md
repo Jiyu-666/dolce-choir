@@ -4,12 +4,21 @@
 > 只记录事实与可复核证据；未实测的能力一律标注「待实测 / 受阻」，不写成已完成。
 > 更细的里程碑与验收记录见仓库级文档 `../docs/wechat/`（注意：其中 `STATUS.md` 已滞后，见第 7 节）。
 >
-> **更新时间：2026-11-08 00:35 (GMT+8)**（第 5 段交付后更新）
-> 更新依据：`git status` / `git log` / 目录清单 / `node --test tests/wechat/*.test.cjs` / `node scripts/verify-wechat.mjs` / `npm test`（含 `--testTimeout=30000` 复跑）/ 全量 JS `node --check` 与 JSON 解析现场复跑。
+> **更新时间：2026-11-16 21:15 (GMT+8)**（第 6 段 WX-01 交付后更新）
+> 更新依据：`git status` / `git log` / `node --test tests/wechat/*.test.cjs` / `node scripts/verify-wechat.mjs` / `npm test` / `npm run typecheck` 现场复跑。
 
 ---
 
 ## 0. 分段交付记录（按时间倒序，接手者先看这里）
+
+### 第 6 段 · 2026-11-16 21:15 · WX-01 导入曲目的音乐正确性（两个缺陷修复）
+
+- **输入提交**：`83d0910c`（WX-01 工单基线）；**输出提交**：`75a11c19`（缺陷 1）+ `c17e3695`（缺陷 2），两次主题提交。
+- **缺陷 1 · 同一份 XML 改分配后声部仍播旧旋律**：`songplan.js` 的 `derivedDocOf` 缓存以 revision 为键连派生谱一起缓存，换映射后命中旧派生谱。修复为**只缓存原谱解析结果**，派生谱每次按当前映射重新 `projectChoir`。修复前后实测（satb 夹具互换 S/A）：女高 72→**69**、女低 69→**72**（修复前换分配后女高仍 72）；已生成有效派生谱后再传 revision 对不上的无效映射，修复前**不抛错**（旧缓存放行），修复后抛「声部映射无效：revision」。
+- **缺陷 2 · 导入谱速度显示与实际演奏不一致**：`songmodel.js` 的 `initialBpm` 手写遍历只认 `d.tempo.bpm`（读不到 `<sound tempo>`，也不做附点换算、不区分曲中标记）。修复为复用网页端 `tempoEventsOfDoc`（vendor 入口新增导出并重建产物），只认第 1 小节第 0 拍，曲中标记不算谱首，无谱首标记才 90 假定，同位置冲突速度直接抛错不挑值。实测：谱首 sound 60 显示 **60/非假定/4 拍 4 秒**（修复前 90/假定），120 后 **2 秒**，附点四分 =80 换算 **♩=120**，曲中标记开头仍 **90 假定**、第 4 拍起 60；`buildImportedPlan` 的 `bpmDefault/bpmAssumed` 改从计划本身取（不信任 meta），练唱页 BPM 控件与调度同源，旧版错误 meta 重开即被校正并回写自愈（选曲页副标题随之恢复）。
+- **当前整体状态**：`node --test "tests/wechat/*.test.cjs"` **108/108**（新增 9 项：换分配/无效映射 3、速度 6）；`npm test` **83/83**；`npm run typecheck` 通过；静态自检 **186 项通过、0 失败、2 警告**（与基线相同的 touristappid / IDE CLI），主包 **约 1.06 MB**；工作树提交后干净。
+- **需知悉的决策**：vendor `performance.js` 因新增导出从 46.3 KiB 增至 47.3 KiB（manifest 已随提交更新，构建来源 commit `75a11c19`）；冲突速度的抛错语义与网页端一致（导入页按解析失败展示）。
+- **未验证事项**：微信开发者工具原生编译与真机行为未测（与本段前相同，属 WX-02 范围）；本段全部证据为 Node 纯逻辑与模拟 wx 宿主。
 
 ### 第 5 段 · 2026-11-08 00:35 · M-A5 端到端联调 + 本地静态自检 + M-A9 文档收尾
 
@@ -301,3 +310,5 @@ M-A5 交付摘要：模拟 wx 宿主跑通「导入 / 识谱 → 映射 → 选�
 ## 2026-11-16 共享目录清理完成
 
 唯一活动仓库为 /Users/goodluck/project/dolce-choir，开发分支 feat/wechat-zcode。旧 Codex/ZCode/WorkBuddy 副本已集中并清理，交付物在 deliverables/，必要历史与本地数据库在 Git 忽略的 .local/。99 项小程序测试、83 项网页测试、类型检查和 Git 连通性检查通过。运行入口及迁移证据见 docs/wechat/WORKSPACE.md。业务代码保持迁移输入提交 4635b202 的版本，待继续 WX-01。
+
+**WX-01 已于 2026-11-16 完成**（输出提交 `75a11c19` + `c17e3695`，回执见第 0 节第 6 段）；小程序测试增至 108 项全绿。下一张工单为 WX-02 平台能力实测（需设备环境）。

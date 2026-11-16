@@ -22,4 +22,4 @@
 - 旧 Codex 开发目录为空，旧 WorkBuddy 会话目录已移出原位置。
 - 保持原小程序 AppID 和名称，预览卡路径更新已核对；迁移后的 WorkBuddy 应用界面预览和真实设备验证需在各工具重新打开目录后进行。
 
-ZCode 与 Codex 打开仓库根目录。WorkBuddy 使用同一目录中验收过的提交，微信导入路径为 miniprogram/。交接时记录 HEAD 和工作树状态，由当前负责人写入业务代码。旧副本的位置及清理明细保存在 .local/migration-2026-11-16.json。接下来继续 WX-01 工单。
+ZCode 与 Codex 打开仓库根目录。WorkBuddy 使用同一目录中验收过的提交，微信导入路径为 miniprogram/。交接时记录 HEAD 和工作树状态，由当前负责人写入业务代码。旧副本的位置及清理明细保存在 .local/migration-2026-11-16.json。WX-01 已于 2026-11-16 交付（提交 75a11c19、c17e3695，回执见 miniprogram/PROJECT-STATUS.md 第 0 节第 6 段），后续按调度表进入 WX-02 平台能力实测。
