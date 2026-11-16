@@ -4,12 +4,23 @@
 > 只记录事实与可复核证据；未实测的能力一律标注「待实测 / 受阻」，不写成已完成。
 > 更细的里程碑与验收记录见仓库级文档 `../docs/wechat/`（注意：其中 `STATUS.md` 已滞后，见第 7 节）。
 >
-> **更新时间：2026-11-16 21:15 (GMT+8)**（第 6 段 WX-01 交付后更新）
+> **更新时间：2026-11-16 22:05 (GMT+8)**（第 7 段 .dolcechoir 工程导入交付后更新）
 > 更新依据：`git status` / `git log` / `node --test tests/wechat/*.test.cjs` / `node scripts/verify-wechat.mjs` / `npm test` / `npm run typecheck` 现场复跑。
 
 ---
 
 ## 0. 分段交付记录（按时间倒序，接手者先看这里）
+
+### 第 7 段 · 2026-11-16 22:05 · 导入网页端 .dolcechoir 合唱工程（用户定向需求）
+
+- **输入提交**：`f5ca9f32`；**输出提交**：`d89ff4d8`。
+- **需求来源**：维护者选定的小程序核心流程「导入简谱/五线谱 → 选声部 → 钢琴旋律 + 节拍器 + 实时跑调评价」中，导入侧从网页端识别/导出产物衔接：**只做 `.dolcechoir`**（`.mxl` 维持拒绝，PDF/PNG 属渲染产物不做机器导入——再读等于重新识别，是端上 OMR 受阻路径）。
+- **完成内容**：
+  - vendor 入口导出 `packChoirProject` / `unpackChoirProject` 并重建（fflate 纯 JS 随包，`performance.js` 47.3→89.2 KiB）；**polyfill 补 `crypto.subtle.digest`（仅 SHA-256，复用 `utils/sha256.js`，非 SHA-256 如实拒绝）**——小程序运行时无 Web Crypto，解包的 revision 指纹校验依赖它。
+  - 导入页接受 `.dolcechoir`：字节读取 → vendor 解包（清单/revision/映射投影 fail-closed 校验与网页端同一实现）→ 绑定仍走 `confirmMapping` 同一校验。**映射已确认 → 直接进选曲（pending=false，练唱/总谱立即可用，模型 `source:'dolcechoir'`）；未确认工程 → 仍走声部映射页；损坏文件如实报错、不落库、不跳转。**
+- **当前整体状态**：`node --test "tests/wechat/*.test.cjs"` **116/116**（新增 8：choirproject 5 + flow-integration 3）；`npm test` **83/83**；typecheck 通过；静态自检 **190 项通过、0 失败、2 警告**（同基线），主包 **约 1.11 MB**。
+- **需知悉的决策**：工程内 `practiceDefaults`（role/speed/loop/选段等练习默认值）**本段未接入**练唱页——小程序尚未支持循环与选段，接入时机随 WX-06；`editorSource`/`original.dolce` 仅保留在解包结果中未使用。
+- **未验证事项**：同第 6 段——微信原生编译与真机未测；`chooseMessageFile` 选 `.dolcechoir` 附件、`readFileSync` 无 encoding 返回 ArrayBuffer 均为文档口径，真机行为待 WX-02 覆盖。
 
 ### 第 6 段 · 2026-11-16 21:15 · WX-01 导入曲目的音乐正确性（两个缺陷修复）
 
