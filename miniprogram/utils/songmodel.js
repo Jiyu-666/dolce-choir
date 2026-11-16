@@ -5,7 +5,7 @@
  * 模型字段：
  *   id        'imp-' + revision 前 12 位
  *   title     曲名（work-title / movement-title，缺省用文件名）
- *   source    'musicxml' | 'omr'
+ *   source    'musicxml' | 'omr' | 'dolcechoir'（网页端合唱工程解包而来）
  *   createdAt ISO 时间
  *   xml       原始 MusicXML 文本（识谱产物同样序列化为 XML，保证唯一事实源）
  *   revision  sha256(xml)，与网页端 sourceRevision 语义一致

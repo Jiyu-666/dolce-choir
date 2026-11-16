@@ -13,6 +13,8 @@ export {
 export { TempoClock } from "../../score/tempo";
 export { buildTimeline, playTempo } from "../../score/timeline";
 export { playSourceOfDoc, tempoEventsOfDoc } from "../../model/playdoc";
+export { packChoirProject, unpackChoirProject } from "../../choir/project";
+export type { ChoirProject } from "../../choir/project";
 export {
   midiPitch,
   topNote,

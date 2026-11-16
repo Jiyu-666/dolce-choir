@@ -355,3 +355,89 @@ test('换分配后保存重读：练唱计划与总谱跟随新映射，无效�
   assert.throws(() => buildImportedPlan(wrongRevision, 'S', 1), /声部映射无效/);
   assert.throws(() => buildImportedPlan({ ...swapped, mapping: null }, 'S', 1), /声部映射未确认/);
 });
+
+test('.dolcechoir 合唱工程导入：已确认映射直接进选曲练唱，全链同源', async () => {
+  // 用 vendor 的 packChoirProject 造包（与网页端保存同一实现）
+  const { sha256Text } = require(path.join(MP, 'utils', 'sha256.js'));
+  const { loadScoreDoc } = require(path.join(MP, 'vendor', 'score.js'));
+  const { packChoirProject, enumerateLanes } = require(path.join(MP, 'vendor', 'performance.js'));
+  const doc = loadScoreDoc(XML);
+  const lanes = enumerateLanes(doc);
+  const bindings = ['S', 'A', 'T', 'B'].map((role, i) => ({ ...lanes[i], role, name: role, confirmed: true }));
+  const bytes = packChoirProject({
+    version: 1, sourceXml: XML,
+    mapping: { version: 1, revision: sha256Text(XML), bindings },
+    layout: { staffMm: 7, jianpuPt: 12, layerGapMm: 2, groupGapMm: 4 },
+  });
+
+  const host = createHost({ fileName: 'choir.dolcechoir', xml: bytes });
+  const imp = loadPage('import');
+  imp.onLoad();
+  imp.handleChoose();
+  // unpack→digest→落库是异步链（Node 的 crypto.subtle 走线程池），轮询等 busy 落定
+  for (let i = 0; i < 50 && imp.data.busy; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(imp.data.errorText, '', '工程解包不应报错：' + imp.data.errorText);
+  assert.ok(lastUrl(host.nav, 'redirect', '/pages/select/select?imported=1'),
+    '已确认映射的工程应直接进选曲，不再走映射页');
+
+  // 选曲页：导入曲不显示「待确认」
+  const select = loadPage('select');
+  select.onLoad();
+  select.onShow();
+  assert.equal(select.data.importedSongs.length, 1);
+  assert.equal(select.data.importedSongs[0].pending, false, '工程自带映射，pending 应为 false');
+
+  // 练唱页直接可用：计划音高与工程映射一致（satb 恒等映射，女高 C5=72）
+  const id = select.data.importedSongs[0].id;
+  const practice = loadPage('practice');
+  practice.onLoad({ songId: id, role: 'S' });
+  assert.ok(practice.data.scoreRows.length > 0);
+  assert.equal(practice.plan.firstPitch, 72);
+  assert.equal(practice.model.source, 'dolcechoir');
+
+  // 总谱路径同样直接可用
+  const scoredata = require(path.join(MP, 'utils', 'scoredata.js'));
+  const data = scoredata.buildScoreData(id);
+  assert.equal(data.roles.length, 4);
+  assert.equal(data.roles.find((r) => r.role === 'A').notes[0].pitch, 69);
+});
+
+test('.dolcechoir 未确认工程：解包成功但必须仍走声部映射页', async () => {
+  const { sha256Text } = require(path.join(MP, 'utils', 'sha256.js'));
+  const { loadScoreDoc } = require(path.join(MP, 'vendor', 'score.js'));
+  const { packChoirProject, enumerateLanes } = require(path.join(MP, 'vendor', 'performance.js'));
+  const doc = loadScoreDoc(XML);
+  const lanes = enumerateLanes(doc);
+  const bindings = ['S', 'A', 'T', 'B'].map((role, i) => ({ ...lanes[i], role, name: role, confirmed: false }));
+  const bytes = packChoirProject({
+    version: 1, sourceXml: XML,
+    mapping: { version: 1, revision: sha256Text(XML), bindings },
+    layout: { staffMm: 7, jianpuPt: 12, layerGapMm: 2, groupGapMm: 4 },
+  });
+
+  const host = createHost({ fileName: 'draft.dolcechoir', xml: bytes });
+  const imp = loadPage('import');
+  imp.onLoad();
+  imp.handleChoose();
+  for (let i = 0; i < 50 && imp.data.busy; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(imp.data.errorText, '');
+  assert.ok(lastUrl(host.nav, 'redirect', '/pages/mapping/mapping'),
+    '未确认工程必须去映射页确认，不得静默练错声部');
+});
+
+test('.dolcechoir 损坏文件：如实报错，不落库、不跳转', async () => {
+  const host = createHost({ fileName: 'broken.dolcechoir', xml: new Uint8Array([1, 2, 3, 4]) });
+  const imp = loadPage('import');
+  imp.onLoad();
+  imp.handleChoose();
+  for (let i = 0; i < 50 && imp.data.busy; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.ok(imp.data.errorText.length > 0, '解包失败必须给出可见错误');
+  assert.equal(host.nav.length, 0, '失败不得跳转');
+  assert.equal([...host.storage.keys()].filter((k) => k.indexOf('song:') === 0).length, 0, '失败不落库');
+});

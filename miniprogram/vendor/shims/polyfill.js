@@ -6,6 +6,8 @@
  *   用 JSON 深拷贝兜底（与网页端语义一致：只处理纯数据，不含函数/循环引用）。
  * - TextEncoder/TextDecoder：score/midi.ts 等使用；UTF-8 纯 JS 实现。
  * - performance.now：部分模块计时用；Date.now 兜底（毫秒，单调性同页面生命周期）。
+ * - crypto.subtle.digest（仅 SHA-256）：choir/project.ts 的 sourceRevision 用；
+ *   小程序无 Web Crypto，用 utils/sha256.js 兜底（见文件底部）。
  */
 
 const g = (typeof globalThis !== 'undefined') ? globalThis : this;
@@ -56,6 +58,30 @@ if (typeof g.TextDecoder !== 'function') {
 
 if (typeof g.performance !== 'object' || typeof g.performance.now !== 'function') {
   g.performance = { now: () => Date.now() };
+}
+
+// - crypto.subtle.digest（仅 SHA-256）：vendor 的 choir/project.ts::sourceRevision 用它算
+//   谱面 revision；小程序 JSCore 无 Web Crypto，用本仓库纯 JS 实现兜底
+//   （与 utils/sha256.js 同一算法，Node/网页端原生结果一致）。
+//   其余 subtle 算法保持缺失，调用时如实抛错，不做假实现。
+if (!g.crypto || !g.crypto.subtle || typeof g.crypto.subtle.digest !== 'function') {
+  const { sha256Bytes } = require('../../utils/sha256.js');
+  g.crypto = g.crypto || {};
+  g.crypto.subtle = g.crypto.subtle || {};
+  if (typeof g.crypto.subtle.digest !== 'function') {
+    g.crypto.subtle.digest = function digest(algorithm, data) {
+      const name = typeof algorithm === 'string' ? algorithm : (algorithm && algorithm.name) || '';
+      if (name.toUpperCase().replace(/-/g, '') !== 'SHA256') {
+        return Promise.reject(new Error('polyfill 仅支持 SHA-256 digest'));
+      }
+      const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+      // sha256Bytes 输出小写 hex（64 字符）→ 32 字节 ArrayBuffer（Web Crypto 返回形态）
+      const hex = sha256Bytes(bytes);
+      const out = new Uint8Array(hex.length / 2);
+      for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+      return Promise.resolve(out.buffer);
+    };
+  }
 }
 
 module.exports = {};
