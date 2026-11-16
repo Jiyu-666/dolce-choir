@@ -27,26 +27,24 @@ const {
   ROLES,
 } = require('../vendor/performance.js');
 
-const docCache = new Map(); // revision -> { source, derived }
+// 只缓存「原谱解析结果」：同一 XML 文本解析结果不变，可跨映射复用。
+// 派生谱绝不缓存——同一份 XML 换声部分配后必须按当前映射重新投影，
+// 否则旧派生谱会让新分配仍唱旧旋律、还会放行对不上号的无效映射（WX-01 缺陷 1）。
+const docCache = new Map(); // revision -> 解析后的原谱 ScoreDoc
 
 function derivedDocOf(model) {
   if (!model.mapping) throw new Error('声部映射未确认');
-  let cached = docCache.get(model.revision);
-  if (!cached) {
-    const source = loadScoreDoc(model.xml);
-    cached = { source, derived: null };
-    docCache.set(model.revision, cached);
+  let source = docCache.get(model.revision);
+  if (!source) {
+    source = loadScoreDoc(model.xml);
+    docCache.set(model.revision, source);
   }
-  if (!cached.derived) {
-    const proj = projectChoir(cached.source, model.mapping, model.revision);
-    if (!proj.doc) {
-      const codes = proj.issues.map((i) => i.code).join(', ');
-      throw new Error('声部映射无效：' + codes);
-    }
-    cached.derived = proj.doc;
-    cached.issues = proj.issues;
+  const proj = projectChoir(source, model.mapping, model.revision);
+  if (!proj.doc) {
+    const codes = proj.issues.map((i) => i.code).join(', ');
+    throw new Error('声部映射无效：' + codes);
   }
-  return cached;
+  return { source, derived: proj.doc, issues: proj.issues };
 }
 
 /** 元素 id → chord 索引（指定角色声部）。 */

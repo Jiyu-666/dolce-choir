@@ -304,3 +304,54 @@ test('所有业务页无参数 onLoad 均不抛异常、渲染数据落地（工
   const spike = loadPage('spike');
   assert.doesNotThrow(() => spike.onLoad(), 'spike 探测页在无能力宿主也必须可打开');
 });
+
+test('换分配后保存重读：练唱计划与总谱跟随新映射，无效映射不放行（WX-01 缺陷 1）', () => {
+  const host = createHost();
+  const { imp, id } = importAndGetMapping(host);
+  confirmMapping(host, id); // 自动建议：S→S、A→A、T→T、B→B
+
+  const practiceFirst = loadPage('practice');
+  practiceFirst.onLoad({ songId: id, role: 'S' });
+  assert.equal(practiceFirst.plan.firstPitch, 72, '原分配女高唱 C5=72');
+
+  const scoredata = require(path.join(MP, 'utils', 'scoredata.js'));
+  const dataFirst = scoredata.buildScoreData(id);
+  assert.equal(dataFirst.roles.find((r) => r.role === 'S').notes[0].pitch, 72);
+  assert.equal(dataFirst.roles.find((r) => r.role === 'A').notes[0].pitch, 69);
+
+  // 重开映射页，走真实页面交互仅互换 S/A 来源（ActionSheet 选对应 lane）
+  const mp = loadPage('mapping');
+  mp.onLoad({ id });
+  const pickLane = (partId) => {
+    host.stub.showActionSheet = ({ success }) => success && success({
+      tapIndex: mp.lanes.findIndex((l) => l.partId === partId),
+    });
+  };
+  pickLane('A');
+  mp.handleRowTap({ currentTarget: { dataset: { role: 'S' } } });
+  pickLane('S');
+  mp.handleRowTap({ currentTarget: { dataset: { role: 'A' } } });
+  assert.equal(mp.data.canConfirm, true, '互换两个不同来源后仍应可确认');
+  mp.handleConfirm();
+
+  const swapped = storedModel(host, id);
+  assert.equal(swapped.mapping.bindings.find((b) => b.role === 'S').partId, 'A', 'S 的来源应已换成 A 声部');
+  assert.equal(swapped.revision, practiceFirst.model.revision, 'XML 未变，revision 不变');
+
+  // 重新读取（真实 storage 路径）生成新练唱计划与总谱
+  const practiceSecond = loadPage('practice');
+  practiceSecond.onLoad({ songId: id, role: 'S' });
+  assert.equal(practiceSecond.plan.firstPitch, 69, '换分配后女高应唱 A4=69');
+
+  const dataSecond = scoredata.buildScoreData(id);
+  assert.equal(dataSecond.roles.find((r) => r.role === 'S').notes[0].pitch, 69,
+    '总谱女高必须跟随新映射');
+  assert.equal(dataSecond.roles.find((r) => r.role === 'A').notes[0].pitch, 72,
+    '总谱女低必须跟随新映射');
+
+  // 此前已生成有效派生谱：无效/未确认映射必须被拒绝，旧缓存不得放行
+  const { buildImportedPlan } = require(path.join(MP, 'utils', 'songplan.js'));
+  const wrongRevision = { ...swapped, mapping: { ...swapped.mapping, revision: 'f'.repeat(64) } };
+  assert.throws(() => buildImportedPlan(wrongRevision, 'S', 1), /声部映射无效/);
+  assert.throws(() => buildImportedPlan({ ...swapped, mapping: null }, 'S', 1), /声部映射未确认/);
+});

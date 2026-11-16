@@ -109,3 +109,40 @@ test('buildImportedPlan：未确认映射报错', () => {
   const model = songFromMusicXml(FIXTURE, {});
   assert.throws(() => buildImportedPlan(model, 'S', 1), /声部映射未确认/);
 });
+
+// ─── WX-01 缺陷 1：同一 XML 换分配后，练唱计划必须跟随新映射 ───
+
+/** 按角色绑定指定来源 lane（satb 夹具 partId 恰为 S/A/T/B）。 */
+function bindRole(model, role, partId) {
+  const lane = model.lanes.find((l) => l.partId === partId);
+  return { ...lane, role, name: role, confirmed: true };
+}
+
+test('buildImportedPlan：同一 revision 换分配后按新映射投影（WX-01 缺陷 1）', () => {
+  const model = songFromMusicXml(FIXTURE, {});
+  const first = confirmMapping(model, ['S', 'A', 'T', 'B'].map((r) => bindRole(model, r, r)));
+  assert.equal(buildImportedPlan(first, 'S', 1).notes[0].pitch, 72, '原分配女高唱 C5=72');
+
+  // 同一进程、同一 XML、同一 revision，仅互换 S/A 来源后再次确认
+  const swapped = confirmMapping(model, [
+    bindRole(model, 'S', 'A'),
+    bindRole(model, 'A', 'S'),
+    bindRole(model, 'T', 'T'),
+    bindRole(model, 'B', 'B'),
+  ]);
+  assert.equal(swapped.revision, first.revision, 'XML 未变，revision 不变');
+  assert.equal(buildImportedPlan(swapped, 'S', 1).notes[0].pitch, 69, '换分配后女高应唱 A4=69');
+  assert.equal(buildImportedPlan(swapped, 'A', 1).notes[0].pitch, 72, '换分配后女低应唱 C5=72');
+});
+
+test('buildImportedPlan：已生成有效派生谱后，未确认/无效映射仍被拒绝（WX-01 缺陷 1）', () => {
+  const model = songFromMusicXml(FIXTURE, {});
+  const ok = confirmMapping(model, ['S', 'A', 'T', 'B'].map((r) => bindRole(model, r, r)));
+  assert.equal(buildImportedPlan(ok, 'S', 1).notes[0].pitch, 72, '先让缓存里存在一份有效派生谱');
+
+  assert.throws(() => buildImportedPlan(model, 'S', 1), /声部映射未确认/,
+    '映射被清空后不得借旧派生谱通过');
+  const wrongRevision = { ...ok, mapping: { ...ok.mapping, revision: 'f'.repeat(64) } };
+  assert.throws(() => buildImportedPlan(wrongRevision, 'S', 1), /声部映射无效/,
+    '映射 revision 对不上时必须重新校验并拒绝');
+});
