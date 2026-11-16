@@ -89,7 +89,7 @@
     <!-- 实时反馈区 -->
     <view class="feedback card">
         <block wx:if="{{phase === 'leadin'}}">
-            <text class="phase-text">预备</text>
+            <text class="phase-text">{{branding.practice.leadinLabel}}</text>
             <view class="countin">
                 <view
                     wx:for="{{countinBeats}}"
@@ -115,7 +115,7 @@
             <text class="phase-text warn">{{phaseText}}</text>
         </block>
         <block wx:else>
-            <text class="phase-text">{{branding.home.demoHint}}</text>
+            <text class="phase-text">{{branding.practice.readyHint}}</text>
         </block>
     </view>
 

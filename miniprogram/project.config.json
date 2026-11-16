@@ -1,10 +1,14 @@
 {
-  "description": "WorkBuddy 原生微信小程序基础模板",
+  "description": "石榴籽练唱器：Dolce Choir 微信小程序适配版（原生小程序，CommonJS，无构建步骤）",
   "packOptions": {
     "ignore": [
       {
         "type": "folder",
         "value": ".workbuddy"
+      },
+      {
+        "type": "file",
+        "value": "PROJECT-STATUS.md"
       }
     ],
     "include": []
@@ -19,5 +23,41 @@
   "compileType": "miniprogram",
   "appid": "touristappid",
   "projectname": "shiliuzi-choir-practice",
-  "miniprogramRoot": "./"
+  "miniprogramRoot": "./",
+  "condition": {
+    "miniprogram": {
+      "list": [
+        {
+          "name": "01 首页",
+          "pathName": "pages/index/index",
+          "query": "",
+          "scene": null
+        },
+        {
+          "name": "02 选曲与声部",
+          "pathName": "pages/select/select",
+          "query": "",
+          "scene": null
+        },
+        {
+          "name": "03 练唱（内置示例曲·女高音）",
+          "pathName": "pages/practice/practice",
+          "query": "songId=demo-satb-warmup&role=S",
+          "scene": null
+        },
+        {
+          "name": "04 四声部混排总谱",
+          "pathName": "pages/scoreview/scoreview",
+          "query": "songId=demo-satb-warmup",
+          "scene": null
+        },
+        {
+          "name": "05 平台能力探测",
+          "pathName": "pages/spike/spike",
+          "query": "",
+          "scene": null
+        }
+      ]
+    }
+  }
 }

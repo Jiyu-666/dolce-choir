@@ -4,5 +4,9 @@
   "private": true,
   "description": "石榴籽练唱器：Dolce Choir 微信小程序适配版（原生小程序，CommonJS）",
   "type": "commonjs",
-  "license": "MIT"
+  "license": "MIT",
+  "scripts": {
+    "verify": "node ../scripts/verify-wechat.mjs",
+    "test": "node --test \"../tests/wechat/*.test.cjs\""
+  }
 }

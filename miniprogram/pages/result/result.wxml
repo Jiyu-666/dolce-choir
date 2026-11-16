@@ -29,7 +29,7 @@
     </view>
 
     <view class="card" wx:else>
-        <text class="text-muted">本次没有可总结的练习记录。</text>
+        <text class="text-muted">{{branding.result.noRecord}}</text>
         <button class="btn-secondary action-btn" bindtap="handleBack">{{branding.result.backButton}}</button>
     </view>
 </view>
