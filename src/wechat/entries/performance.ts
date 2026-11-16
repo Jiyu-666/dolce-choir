@@ -12,7 +12,7 @@ export {
 } from "../../choir/mapping";
 export { TempoClock } from "../../score/tempo";
 export { buildTimeline, playTempo } from "../../score/timeline";
-export { playSourceOfDoc } from "../../model/playdoc";
+export { playSourceOfDoc, tempoEventsOfDoc } from "../../model/playdoc";
 export {
   midiPitch,
   topNote,

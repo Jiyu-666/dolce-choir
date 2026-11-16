@@ -146,3 +146,79 @@ test('buildImportedPlan：已生成有效派生谱后，未确认/无效映射�
   assert.throws(() => buildImportedPlan(wrongRevision, 'S', 1), /声部映射无效/,
     '映射 revision 对不上时必须重新校验并拒绝');
 });
+
+// ─── WX-01 缺陷 2：导入谱速度显示必须与实际演奏同一份数字速度 ───
+
+/** 在第一个 attributes 后（谱首 0 拍位置）插入速度标记。 */
+function withTempoAtStart(mark) {
+  return FIXTURE.replace('</attributes>', '</attributes>' + mark);
+}
+
+function identityConfirmed(model) {
+  return confirmMapping(model, ['S', 'A', 'T', 'B'].map((r) => bindRole(model, r, r)));
+}
+
+test('曲首 sound tempo=60：显示 60 无假定、4 拍 4 秒，120 后 2 秒（WX-01 缺陷 2）', () => {
+  const model = songFromMusicXml(withTempoAtStart('<sound tempo="60"/>'), {});
+  assert.equal(model.meta.bpmDefault, 60, '谱首四分音符 60 应显示 60');
+  assert.equal(model.meta.bpmAssumed, false, '谱面写了速度，不得再标假定');
+
+  const confirmed = identityConfirmed(model);
+  const plan = buildImportedPlan(confirmed, 'S', 1);
+  assert.equal(plan.bpmDefault, 60, '练唱计划基准 BPM 与显示同源');
+  assert.equal(plan.bpmAssumed, false);
+  assert.ok(Math.abs(plan.durationSeconds - 4) < 1e-9,
+    '4 拍 @60BPM 应为 4 秒，实际 ' + plan.durationSeconds);
+
+  const doubled = buildImportedPlan(confirmed, 'S', 2);
+  assert.ok(Math.abs(doubled.durationSeconds - 2) < 1e-9, '120 BPM（×2）后 4 拍 = 2 秒');
+});
+
+test('附点四分音符 =80 相当于四分音符 120（WX-01 缺陷 2）', () => {
+  const xml = withTempoAtStart('<direction><direction-type><metronome>'
+    + '<beat-unit>quarter</beat-unit><beat-unit-dot/><per-minute>80</per-minute>'
+    + '</metronome></direction-type></direction>');
+  const model = songFromMusicXml(xml, {});
+  assert.equal(model.meta.bpmDefault, 120, '♩.=80 必须换算为 ♩=120');
+  assert.equal(model.meta.bpmAssumed, false);
+  const plan = buildImportedPlan(identityConfirmed(model), 'S', 1);
+  assert.equal(plan.bpmDefault, 120);
+  assert.ok(Math.abs(plan.durationSeconds - 2) < 1e-9, '♩=120 时 4 拍 = 2 秒');
+});
+
+test('速度仅在曲中：开头仍按默认 90 假定，进入标记后才变速（WX-01 缺陷 2）', () => {
+  // 每个声部追加第二小节（全休止），sound tempo=60 只写在第 2 小节
+  const restMeasure = '<measure number="2"><sound tempo="60"/>'
+    + '<note><rest/><duration>4</duration><voice>1</voice><type>whole</type></note></measure>';
+  const xml = FIXTURE.replaceAll('</measure></part>', '</measure>' + restMeasure + '</part>');
+  const model = songFromMusicXml(xml, {});
+  assert.equal(model.meta.bpmDefault, 90, '曲首无标记 → 默认 90');
+  assert.equal(model.meta.bpmAssumed, true, '且必须标假定');
+
+  const plan = buildImportedPlan(identityConfirmed(model), 'S', 1);
+  assert.equal(plan.bpmDefault, 90);
+  assert.equal(plan.bpmAssumed, true);
+  assert.deepEqual(plan.tempos, [{ t: 0, bpm: 90 }, { t: 4, bpm: 60 }],
+    '进入第 2 小节（第 4 拍）后才变速');
+  assert.ok(Math.abs(plan.durationSeconds - 20 / 3) < 1e-9,
+    '前 4 拍 @90（8/3 秒）+ 后 4 拍 @60（4 秒），实际 ' + plan.durationSeconds);
+});
+
+test('同位置冲突速度必须暴露，不悄悄挑值（WX-01 缺陷 2）', () => {
+  const xml = FIXTURE.replace('</attributes>',
+    '</attributes><sound tempo="60"/>'
+    + '<direction><direction-type><metronome><beat-unit>quarter</beat-unit>'
+    + '<per-minute>72</per-minute></metronome></direction-type></direction>');
+  assert.throws(() => songFromMusicXml(xml, {}), /Conflicting tempo/,
+    '60 与 72 写在同一位置，不得静默取其一');
+});
+
+test('旧版已保存且 meta 速度错误的导入曲：练唱计划采用校正读数（WX-01 缺陷 2）', () => {
+  const model = songFromMusicXml(withTempoAtStart('<sound tempo="60"/>'), {});
+  // 模拟旧版缺陷写入的错误 meta（90 且假定）
+  const stale = { ...model, meta: { ...model.meta, bpmDefault: 90, bpmAssumed: true } };
+  const plan = buildImportedPlan(identityConfirmed(stale), 'S', 1);
+  assert.equal(plan.bpmDefault, 60, '计划不得信任过期的 meta');
+  assert.equal(plan.bpmAssumed, false);
+  assert.ok(Math.abs(plan.durationSeconds - 4) < 1e-9, '时间线与显示同源');
+});

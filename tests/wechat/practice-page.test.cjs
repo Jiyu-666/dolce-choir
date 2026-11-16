@@ -242,3 +242,46 @@ test('录音器 onError 回调降级为权限提示', () => {
   assert.equal(page.data.phase, 'denied');
   assert.ok(page.data.phaseText.length > 0);
 });
+
+test('导入曲谱首 tempo=60：界面 BPM、调度倍率与总谱用同一份校正计划（WX-01 缺陷 2）', () => {
+  const fs = require('node:fs');
+  const { songFromMusicXml, confirmMapping } = require(path.join(MINIPROGRAM, 'utils', 'songmodel.js'));
+  const xml = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'choir', 'fixtures', 'satb.musicxml'), 'utf8',
+  ).replace('</attributes>', '</attributes><sound tempo="60"/>');
+  const model0 = songFromMusicXml(xml, {});
+  const bindings = ['S', 'A', 'T', 'B'].map((role) => {
+    const lane = model0.lanes.find((l) => l.partId === role);
+    return Object.assign({}, lane, { role, name: role, confirmed: true });
+  });
+  const confirmed = confirmMapping(model0, bindings);
+  // 模拟旧版缺陷写入的错误 meta（90 且假定）已保存在库里
+  const stale = Object.assign({}, confirmed, {
+    meta: Object.assign({}, confirmed.meta, { bpmDefault: 90, bpmAssumed: true }),
+  });
+  const storage = new Map([['song:' + stale.id, { fileBacked: false, model: stale }]]);
+
+  const { page } = loadPracticePage({
+    getStorageSync: (key) => (storage.has(key) ? storage.get(key) : null),
+    setStorageSync: (key, value) => storage.set(key, value),
+    setNavigationBarTitle: () => {},
+    redirectTo: () => {},
+    openSetting: () => {},
+  });
+  page.onLoad({ songId: stale.id, role: 'S' });
+
+  assert.equal(page.plan.bpmDefault, 60, '计划基准 BPM 为谱面 60');
+  assert.equal(page.data.bpm, 60, '界面 BPM 控件必须来自同一份计划，而不是过期 meta');
+  assert.equal(page.data.bpmAssumed, false, '谱面写了速度，界面不得再标假定');
+  assert.ok(Math.abs(page.plan.durationSeconds - 4) < 1e-9, '调度时间线 4 拍 4 秒');
+
+  // 调度倍率同源：把 BPM 设为 120（= 60×2）重建计划，时长应折半
+  page.bpm = 120;
+  page.rebuildPlan();
+  assert.ok(Math.abs(page.plan.durationSeconds - 2) < 1e-9, '120 BPM 后 4 拍 2 秒');
+
+  // 重开后过期的 meta 应回写为校正读数（选曲页副标题随之自愈）
+  const healed = storage.get('song:' + stale.id).model;
+  assert.equal(healed.meta.bpmDefault, 60, '过期 meta 应被校正并持久化');
+  assert.equal(healed.meta.bpmAssumed, false);
+});

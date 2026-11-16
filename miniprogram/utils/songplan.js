@@ -110,11 +110,13 @@ function buildImportedPlan(model, role, speed) {
   // 统一约定：tempos[].bpm 为「有效 BPM」（已含速度倍率），与内置曲 buildPlan 一致。
   // vendor compilePerformance 的 tempos 是名义 BPM、秒线由 TempoClock(speed) 缩放，
   // 故此处补齐倍率；clicks 已是缩放后的秒线，直接使用。
+  // 基准 BPM / 假定标记取自计划本身（谱首数字速度或缺省 90），
+  // 不读 model.meta——旧版保存的 meta 可能带着错误速度（WX-01 缺陷 2）。
   return {
     role,
     speed: plan.speed,
-    bpmDefault: model.meta.bpmDefault,
-    bpmAssumed: model.meta.bpmAssumed,
+    bpmDefault: plan.tempos.length ? plan.tempos[0].bpm : model.meta.bpmDefault,
+    bpmAssumed: plan.assumedInitialTempo,
     beatsPerMeasure: firstMeasure ? firstMeasure.time.beats : model.meta.beats,
     beatType: firstMeasure ? firstMeasure.time.beatType : model.meta.beatType,
     measureCount: model.meta.measureCount,

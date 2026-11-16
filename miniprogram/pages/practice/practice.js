@@ -3,7 +3,7 @@ const { SONGS } = require('../../data/songs.js');
 const { buildPlan } = require('../../utils/plan.js');
 const { noteDisplay } = require('../../utils/notedisplay.js');
 const { buildImportedPlan } = require('../../utils/songplan.js');
-const { getSong } = require('../../utils/songstore.js');
+const { getSong, putSong } = require('../../utils/songstore.js');
 const { WindowedPitchAnalyzer } = require('../../utils/pitch.js');
 const { liveComparison, PracticeComparison } = require('../../utils/comparison.js');
 const { createAudioEngine } = require('../../utils/audio.js');
@@ -98,8 +98,17 @@ Page({
             this.songId = songId;
             this.plan = buildImportedPlan(model, role, 1);
             songTitle = model.title;
-            bpmDefault = model.meta.bpmDefault;
-            bpmAssumed = model.meta.bpmAssumed;
+            // 基准 BPM / 假定标记与练唱、节拍器、钢琴用同一份计划（WX-01 缺陷 2）。
+            // 旧版保存的 meta 可能带着错误速度，这里以计划为准并回写自愈。
+            bpmDefault = this.plan.bpmDefault;
+            bpmAssumed = this.plan.bpmAssumed;
+            if (model.meta.bpmDefault !== bpmDefault || model.meta.bpmAssumed !== bpmAssumed) {
+                this.model = {
+                    ...model,
+                    meta: { ...model.meta, bpmDefault, bpmAssumed },
+                };
+                try { putSong(this.model); } catch (err) { /* 存储失败不影响本次练唱 */ }
+            }
         } else {
             const song = SONGS.find((s) => s.id === songId) || SONGS[0];
             this.imported = false;

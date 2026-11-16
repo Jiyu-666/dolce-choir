@@ -15,7 +15,7 @@
  */
 
 const { loadScoreDoc } = require('../vendor/score.js');
-const { enumerateLanes, ROLES } = require('../vendor/performance.js');
+const { enumerateLanes, ROLES, tempoEventsOfDoc } = require('../vendor/performance.js');
 const { sha256Text } = require('./sha256.js');
 
 const DEFAULT_ASSUMED_BPM = 90; // 与网页端 playTempo 的缺省假定一致（assumedInitialTempo）
@@ -27,17 +27,16 @@ function titleOfDoc(doc, fallback) {
   return work.title || (song && song.title) || fallback || '未命名谱';
 }
 
-/** 首个 tempo 事件的 BPM；无 tempo 时返回缺省假定值（并标记 assumed）。 */
+/**
+ * 谱首（第 1 小节第 0 拍）数字速度，与网页端 tempoEventsOfDoc 同一解析：
+ * header tempo、<sound tempo>、<metronome>（附点拍单位换算为四分音符）都算数。
+ * 同位置冲突速度由 vendor 抛错（Conflicting tempo），不悄悄挑值；
+ * 谱首无标记才用缺省 90 并标记 assumed；曲中标记不算谱首速度（WX-01 缺陷 2）。
+ */
 function initialBpm(doc) {
-  const song = doc.songs[0];
-  for (const part of (song ? song.parts : [])) {
-    for (const m of part.measures) {
-      for (const d of (m.directions || [])) {
-        if (d.tempo && d.tempo.bpm) return { bpm: d.tempo.bpm, assumed: false };
-      }
-    }
-  }
-  return { bpm: DEFAULT_ASSUMED_BPM, assumed: true };
+  const events = tempoEventsOfDoc(doc.songs[0]);
+  const atStart = events.find((t) => t.measure === 0 && t.beat === 0);
+  return atStart ? { bpm: atStart.bpm, assumed: false } : { bpm: DEFAULT_ASSUMED_BPM, assumed: true };
 }
 
 /**
