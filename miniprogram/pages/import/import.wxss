@@ -43,3 +43,41 @@
 .choose-btn {
     margin-top: 40rpx;
 }
+
+.section-label {
+    margin-top: 32rpx;
+    margin-bottom: 8rpx;
+    font-size: 28rpx;
+    font-weight: 600;
+    color: #7b241c;
+}
+
+.pdf-page {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 24rpx 32rpx;
+}
+
+.pdf-page-main {
+    display: flex;
+    flex-direction: column;
+    gap: 4rpx;
+}
+
+.pdf-page-title {
+    font-size: 30rpx;
+    font-weight: 600;
+    color: #2b2420;
+}
+
+.pdf-page-meta {
+    font-size: 24rpx;
+    color: #8a7d74;
+}
+
+.pdf-page-go {
+    font-size: 26rpx;
+    color: #c0392b;
+}

@@ -35,8 +35,31 @@ Page({
     canConfirm: false,
   },
 
-  onLoad() {
+  onLoad(options) {
+    const opts = options || {};
     this.setData({ branding: app.globalData.branding || {} });
+    // 从导入页跳转过来：PDF 提取的页图 + 曲名（来自 PDF 文件名）。解码等 onReady
+    // 首帧渲染完成后再触发，保证 canvas 2d 节点已存在。
+    if (opts.title) {
+      try {
+        const title = decodeURIComponent(opts.title);
+        if (title) this.setData({ title });
+      } catch (err) { /* 非法编码沿用默认曲名 */ }
+    }
+    if (opts.imagePath) {
+      let p = opts.imagePath;
+      try { p = decodeURIComponent(opts.imagePath); } catch (err) { /* 原样使用 */ }
+      this.pendingImage = p;
+    }
+  },
+
+  onReady() {
+    if (this.pendingImage) {
+      const path = this.pendingImage;
+      this.pendingImage = null;
+      this.setData({ imagePath: path, busy: true, error: '', warning: '', cells: [], canConfirm: false });
+      this.decodeAndRecognize(path);
+    }
   },
 
   fail(stage, err) {

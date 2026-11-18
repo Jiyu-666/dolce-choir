@@ -23,6 +23,7 @@ mkdirSync(OUT, { recursive: true });
 const ENTRIES = [
   { name: "score", entry: "src/wechat/entries/score.ts" },
   { name: "performance", entry: "src/wechat/entries/performance.ts" },
+  { name: "inflate", entry: "src/wechat/entries/inflate.ts" },
 ];
 
 let commit = "unknown";

@@ -11,4 +11,23 @@
     <button class="btn-primary choose-btn" bindtap="handleChoose" disabled="{{busy || unsupported}}">
         {{busy ? stageText : branding.importPage.chooseButton}}
     </button>
+
+    <!-- 扫描版 PDF：多页时列出提取到的页图供选择（编号为文件内图片顺序） -->
+    <block wx:if="{{pdfPages.length}}">
+        <view class="section-label">{{branding.importPage.pdfPickPage}}</view>
+        <view
+            wx:for="{{pdfPages}}"
+            wx:key="index"
+            class="card pdf-page"
+            data-index="{{item.index}}"
+            bindtap="handlePdfPageTap"
+        >
+            <view class="pdf-page-main">
+                <text class="pdf-page-title">{{branding.importPage.pdfPagePrefix}}{{item.index + 1}}{{branding.importPage.pdfPageSuffix}}</text>
+                <text class="pdf-page-meta">{{item.w}}×{{item.h}} · {{item.kind}}</text>
+            </view>
+            <text class="pdf-page-go">{{branding.importPage.pdfGoOmr}}</text>
+        </view>
+        <view class="notice" wx:if="{{pdfTruncated}}">{{branding.importPage.pdfTruncated}}</view>
+    </block>
 </view>
