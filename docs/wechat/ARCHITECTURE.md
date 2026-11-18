@@ -4,7 +4,7 @@
 > 事实源分工：能力边界与验收状态看 `FEATURE-MAP.md` / `STATUS.md`；怎么导入与真机清单看 `RUNNING.md`；
 > 逐段交付记录与阻塞看 `../miniprogram/PROJECT-STATUS.md`。本文件只讲**结构与流转**，不重复交付日志。
 >
-> 最后核对：2026-11-16，`node --test "tests/wechat/*.test.cjs"` 116/116、`node scripts/verify-wechat.mjs` 190/190。
+> 最后核对：2026-11-18，`node --test "tests/wechat/*.test.cjs"` 140/140、`node scripts/verify-wechat.mjs` 196/196。
 
 ---
 
@@ -16,7 +16,7 @@
 | 能不能运行 | 主流程（选曲 → 选声部 → 看谱 → 起音 → 练唱 → 总结）与导入/识谱/混排总谱链路在 Node 模拟宿主下全程跑通；真实 WXML 渲染与音频/录音运行时**待设备验证** |
 | 能不能演示 | 能。开发者工具已配 5 个编译模式（首页/选曲/练唱/总谱/探测），练唱页在无录音宿主下自动进「跟谱演示（不评分）」，不会白屏 |
 | 保留了多少原库功能 | 数据层（ScoreDoc、声部映射、演奏计划、速度时钟、简谱音级、工程打包）**整段复用**；排版层与 OMR 层按平台能力**重写或收窄**；编辑/导出/分享/账号**未纳入** |
-| 最大的缺口 | 谱号、调号、临时记号字形（未接 Bravura）；端上完整 OMR（模型 40MB 无法进包）；PDF/PNG/MP3/MIDI 导出；分享发布与账号 |
+| 最大的缺口 | 谱号、调号、临时记号字形（未接 Bravura）；矢量 PDF 谱面与完整 OMR（扫描版 PDF 已走「页图提取 + 模板识别」受限路径）；PDF/PNG/MP3/MIDI 导出；分享发布与账号 |
 
 一句话：**这是一条能跑通的「团员练唱」纵向切片，不是原库的全功能移植。**
 
@@ -37,6 +37,7 @@
 | 混排排版几何 | `mixed/layout.ts`、`engrave/*` | SVG DOM、Bravura 字体度量 | DOM 与字体盒不可用 | **重写** `utils/scorelayout.js`（只取 `layoutpass.ts` 间距常量与相对字号口径） |
 | 谱面绘制 | SVG 渲染树 | SVG / opentype.js | 小程序无 SVG DOM | **重写** `utils/scorerender.js`（canvas 2d 矢量几何） |
 | 图片识谱（OMR） | `omr/*` 约 90 个模块 | PaddleOCR ONNX 14–40 MB、canvas | 模型无法进包，`WXWebAssembly` 外部路径未实测 | **收窄重写** `utils/omr.js` 零模型模板分类器（仅正放清晰单行印刷体简谱） |
+| PDF 谱子 | 网页端 pdf.js 栅格化 + OMR | pdf.js（DOM/worker/canvas） | 小程序无 PDF 渲染器 | **收窄重写** `utils/pdfimage.js`：仅提取扫描版内嵌位图（JPEG 原样 / Flate 灰度·RGB 重编码 PNG）；矢量谱面、加密、CCITT/JPX、CMYK、Predictor 如实拒绝 |
 | 基频检测 | `choir/pitch.ts`（pitchy 4.1.0） | fft.js | 不引 npm | **重写** `utils/pitch.js`（内置紧凑 FFT，判据常数不变） |
 | 音准/节奏统计 | `choir/comparison.ts` | 纯 TS | 可直接编译 | **移植** `utils/comparison.js`（±50 音分、覆盖率 <50% 不下结论） |
 | 走带 / 节拍器 | `choir/transport.ts` | WebAudio 时钟 | `wx.createWebAudioContext` | **重写** `utils/metronome.js` + `utils/audio.js`（40ms 轮询 / 200ms 前瞻） |
@@ -71,7 +72,9 @@ app.js
  ├─ utils/recorder.js → utils/pcm.js → utils/pitch.js → utils/comparison.js
  ├─ utils/metronome.js     ── ClickFeed 前瞻调度
  ├─ utils/scoredata.js → utils/scorelayout.js → utils/scorerender.js (canvas 2d)
- └─ utils/notedisplay.js   ── 练唱页与总谱共用的「音符 → 简谱要素」换算
+ ├─ utils/notedisplay.js   ── 练唱页与总谱共用的「音符 → 简谱要素」换算
+ └─ utils/pdfimage.js → vendor/inflate.js (4.4 KB，fflate unzlibSync)
+                              ── 扫描版 PDF 页图提取 → 识谱校对链路
 ```
 
 ### 2.2 构建期（不进小程序）
@@ -89,6 +92,7 @@ app.js
 |---|---|---|
 | Dolce / Dolce Choir | MIT | 仓库根 LICENSE 保留版权行 |
 | MPM 算法（pitchy 4.1.0） | 0BSD | 算法重写，注释署名 |
+| fflate 0.8.3（编入 vendor/performance 与 vendor/inflate） | MIT | 关于页列名 + `LICENSES.md` 登记 |
 | FluidR3 三角钢琴采样 | CC BY 3.0 | **已随包分发**，`piano/LICENSE.txt` + 关于页署名 |
 | Bravura 字体 | SIL OFL 1.1 | **未随包分发**（当前矢量几何绘制） |
 | PaddleOCR / onnxruntime | Apache-2.0 | 未启用 |
@@ -106,12 +110,13 @@ app.js
 4. 图片识谱（实验性）：拍照/选图 → 端上识别 → 逐格校对 → 生成四声部 MusicXML。
 5. 四声部混排总谱视图：字号可调、同拍对齐、canvas 绘制、文本兜底。
 6. 节拍器（BPM 与练唱同源）、钢琴旋律跟唱 / 试听（采样不可用显式降级并标注）。
+7. 扫描版 PDF 导入（受限）：提取每页内嵌位图（JPEG / Flate 灰度·RGB）→ 进识谱校对链路；矢量谱面、加密 PDF 如实拒绝并给出替代路径。
 
 **不纳入 / 受阻**
 
 | 项 | 原因 | 恢复条件 |
 |---|---|---|
-| PDF 识谱、五线谱识别、复杂 OMR | 模型 + wasm 约 40 MB，无法进包；`WXWebAssembly.instantiate` 外部路径未实测 | spike 页实测通过并获准下载模型 |
+| PDF 矢量谱面 / 五线谱识别 / 复杂 OMR | pdf.js 与 OMR 核心依赖 DOM/模型，模型 + wasm 约 40 MB 无法进包；矢量 PDF 无小程序端渲染器 | spike 页实测通过并获准下载模型；扫描版 PDF 已有受限路径（页图提取 + 模板识别） |
 | `.mxl` 压缩谱 | 需解压链路，未排期 | 解压库评估 |
 | 谱面/音轨导出（PDF/PNG/PPTX/MP3/MIDI） | 平台能力 + 许可义务（lamejs） | 二期 |
 | 版式编辑、谱号/调号字形 | Bravura 加载方式未实测 | `wx.loadFontFace` 实测通过 |

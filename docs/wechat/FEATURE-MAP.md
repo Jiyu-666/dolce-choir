@@ -45,7 +45,8 @@
 | 钢琴旋律跟唱 / 试听 | 练唱页「钢琴跟唱」+「试听这条旋律」 | `src/choir/piano.ts` → `utils/piano-schedule.js` / `piano.js` | FluidR3 裁剪 23 键进主包、`decodeAudioData` + `AudioBufferSourceNode` | `piano-schedule.test.cjs` | **已实现**，MP3 解码真机待实测 |
 | 图片识谱与校对 | 选曲页「拍照 / 选图识谱」→ `pages/omr/` | `utils/omr.js`（**本轮新写**的端上零模型模板分类器） | canvas 2d `getImageData` → 二值化/投影切格/形状分类 → 校对页 → 四声部 MusicXML | `omr.test.cjs`、`omr-page.test.cjs`；65/65 单测 | **已实现（实验性，范围受限）**：仅正放清晰单行印刷体简谱；图片只在本机处理 |
 | 四声部混排总谱（T05 的视图部分） | 选曲页「看四声部混排谱面」、练唱页「四声部总谱」→ `pages/scoreview/` | `utils/scorelayout.js`（比例取自 `src/mixed/layoutpass.ts` / `src/engrave/jianpustyle.ts`）、`utils/scoredata.js`、`utils/scorerender.js`、共用 `utils/notedisplay.js` | 每组 = 五线谱行 + 简谱行，S/A/T/B 四组堆叠、同拍共列；canvas 2d 矢量绘制，无 canvas 时切 WXML 文本兜底；字号改变全量重排；长谱只画可视区 ±1 屏 | `scorelayout.test.cjs`（极端加线/八度点/减时线相邻组不重叠、字号重排、可视区裁剪、导入曲四声部）、`scorerender.test.cjs`、`scoreview-page.test.cjs`、`select-page.test.cjs`；91/91 | **已实现（视图）**，真机 canvas 与字体待实测；**谱号/调号/Bravura 字形、版式编辑、PDF/PNG 导出仍未做** |
-| PDF 识谱 / 五线谱 / 复杂 OMR | — | 网页端 OMR 约 90 个 TS 模块 + PaddleOCR ONNX | 模型+wasm 约 40MB 无法进包；`WXWebAssembly` 外部路径可行性未实测 | — | **受阻**，二期 |
+| PDF 谱子导入（受限） | 选曲页「导入谱子」选 `.pdf` → 提取页图 → `pages/omr/` 识别校对 | `utils/pdfimage.js`（**2026-11-16 第 9 段新写**：字节级解析 PDF 对象流，不依赖 xref；JPEG 原样提取，Flate 灰度/RGB/1 位灰重编码 PNG；SMask/字体对象排除） | **仅扫描/拍照版 PDF（每页内嵌位图）**；矢量谱面、加密、CCITT/JPX、CMYK/Indexed、Predictor 如实拒绝；护栏 50MB/20MB/前 30 页 | `tests/wechat/pdfimage.test.cjs`（17 项：JPEG/间接 Length/endstream 回退/灰度 8 位与 1 位/RGB/ICCBased/加密/矢量/CMYK/Predictor/魔数缺失/SMask 排除/伪 obj）、`pdf-import.test.cjs`（7 项页面流） | **已实现（受限）**，识别边界同图片识谱；真机 canvas 解码写出的 jpg/png 未实测 |
+| 五线谱识别 / 复杂 OMR / 矢量 PDF | — | 网页端 OMR 约 90 个 TS 模块 + PaddleOCR ONNX | 模型+wasm 约 40MB 无法进包；`WXWebAssembly` 外部路径可行性未实测；矢量 PDF 无小程序端渲染器 | — | **受阻**，二期 |
 | 谱面导出 / MP3·MIDI / 工程互开 / 分享发布撤销 / 账号绑定 | — | — | — | — | **未纳入本轮**，维持首版删减结论 |
 
 **仍影响用户的地方**：维护者现在可以在小程序内**查看**四声部混排总谱（含导入曲与识谱曲），但**版式调整、谱面与音轨导出、日常发布与撤销**仍需回网页。团员可练内置示例曲、MusicXML 导入曲与本轮识谱导入曲。

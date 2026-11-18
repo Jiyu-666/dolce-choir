@@ -4,12 +4,29 @@
 > 只记录事实与可复核证据；未实测的能力一律标注「待实测 / 受阻」，不写成已完成。
 > 更细的里程碑与验收记录见仓库级文档 `../docs/wechat/`（注意：其中 `STATUS.md` 已滞后，见第 7 节）。
 >
-> **更新时间：2026-11-16 22:40 (GMT+8)**（第 8 段落地收口后更新）
+> **更新时间：2026-11-16 22:30 (GMT+8)**（第 9 段 PDF 导入交付后更新）
 > 更新依据：`git status` / `git log` / `node --test tests/wechat/*.test.cjs` / `node scripts/verify-wechat.mjs` / `npm test` / `npm run typecheck` 现场复跑。
 
 ---
 
 ## 0. 分段交付记录（按时间倒序，接手者先看这里）
+
+### 第 9 段 · 2026-11-16 22:30 · 扫描版 PDF 导入（用户定向需求）
+
+- **输入提交**：`0df710a8`；**输出提交**：本段提交。
+- **需求来源**：用户要求「导入谱子需要支持 PDF 文件」。
+- **完成内容**：
+  - `utils/pdfimage.js`（新增，纯逻辑、node 可测）：按字节扫描 PDF 对象流提取内嵌页图，**不依赖 xref 表**（截断/线性化 PDF 也能解析）。支持 DCTDecode（JPEG 原样字节）与 FlateDecode 的 8 位灰度 / 8 位 RGB / 1 位灰度（解压后重编码为 PNG，stored zlib 自写、无需压缩器）；SMask/Mask 透明通道与 /ImageMask 模板位图自动排除；/ImageB 等字体对象不误判。加密 PDF、矢量谱面 PDF、CCITT/JPX/JBIG2、Indexed/CMYK、Predictor、16 位深一律**如实报错或跳过并给出原因**，不造数据。
+  - vendor 新增 `inflate` 入口（`src/wechat/entries/inflate.ts` → `vendor/inflate.js` 4.4 KiB，fflate 的 `unzlibSync`；fflate 的 `inflateSync` 是裸 DEFLATE，PDF FlateDecode 是 zlib 包装，首版实现曾在此踩坑并当日修正）。score/performance 产物哈希不变。
+  - 导入页接受 `.pdf`：读字节 → 提取页图 → 单页直接跳识谱页，多页列出「第 N 页图 · W×H · JPEG/PNG」供点选；护栏 50MB 文件 / 20MB 单图 / 列出前 30 页。识谱页 `onLoad` 接受 `imagePath`/`title` 参数、`onReady` 首帧渲染后自动开始解码（canvas 2d 节点就绪）。
+  - **识谱链路边界不变**：PDF 只是新的图片来源，识别仍走端上零模型模板分类器（正放清晰单行印刷体简谱）+ 人工逐格校对 + 四声部 MusicXML + 映射确认，不补造旋律。
+  - **许可补账**：fflate（MIT，Copyright (c) 2026 Arjun Barrett）自第 7 段起编入 `vendor/performance.js` 但未署名，本段补入 `LICENSES.md` 与关于页。
+- **当前整体状态**：`node --test "tests/wechat/*.test.cjs"` **140/140**（新增 24：pdfimage 17 + pdf-import 7）；`node scripts/verify-wechat.mjs` **196 项通过、0 失败、2 警告**，主包 **约 1.14 MB**；`npm test` **83/83**；`npm run typecheck` 通过。工作树提交后干净。
+- **需知悉的决策**：
+  - **PDF 走识谱而非直接出谱**：PDF 是渲染产物，任何「导入 PDF」本质都是重新识别；矢量谱面（打谱软件导出）在小程序端无渲染器可解析，如实拒绝并提示改用扫描版或网页端导出 MusicXML。
+  - **不引入 pdf.js**：压缩后超 1MB 且依赖 DOM/worker/canvas，需要把识谱链路整体迁分包；「提取内嵌位图」只服务识谱、够用且可全量单测。
+  - 页图列表编号为**文件内图片出现顺序**，绝大多数扫描 PDF 即页序，但不保证等于真实页序（未解析页面树）。
+- **未验证事项**：`writeFileSync` 写出的 jpg/png 能否被真机 canvas `createImage` 解码、大 PDF（几十 MB）在真机的内存表现、微信聊天文件里 PDF 的 `file.size` 字段口径，均属 WX-02 设备实测范围；Node 侧证据不覆盖。
 
 ### 第 8 段 · 2026-11-16 22:40 · 落地收口：工程配置、演示入口、文案收口与架构文档
 
