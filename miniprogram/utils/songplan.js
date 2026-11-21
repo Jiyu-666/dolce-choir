@@ -1,12 +1,12 @@
 /**
- * 导入曲 → 练唱视图模型：把 vendor 的 PerformancePlan 适配成练唱页所需结构。
+ * MusicXML 歌曲 → 练唱视图模型：把 vendor 的 PerformancePlan 适配成练唱页所需结构。
  * 纯逻辑、node 可测。
  *
  * 时间线、反复、变速、拍秒换算全部来自网页端 compilePerformance（vendor），
  * 本文件只做「视图层取值」：measure 归属、简谱度数（网页端解析时已按调号填好
  * degree，这里原样取用，不在小程序端重算）、简谱时值形状（jianpuShape）。
  *
- * 输出结构（与内置示例曲 buildPlan 的产物对齐，外加 degree/jianpu 字段）：
+ * 输出结构：
  * {
  *   role, speed, bpmDefault, bpmAssumed, beatsPerMeasure, measureCount,
  *   tempos: [{t, bpm}], durationSeconds, firstPitch,
@@ -107,7 +107,7 @@ function buildImportedPlan(model, role, speed) {
   });
 
   const firstMeasure = plan.measures[0];
-  // 统一约定：tempos[].bpm 为「有效 BPM」（已含速度倍率），与内置曲 buildPlan 一致。
+  // 统一约定：tempos[].bpm 为「有效 BPM」（已含速度倍率）。
   // vendor compilePerformance 的 tempos 是名义 BPM、秒线由 TempoClock(speed) 缩放，
   // 故此处补齐倍率；clicks 已是缩放后的秒线，直接使用。
   // 基准 BPM / 假定标记取自计划本身（谱首数字速度或缺省 90），

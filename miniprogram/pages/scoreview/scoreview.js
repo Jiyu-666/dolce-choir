@@ -35,6 +35,9 @@ Page({
     songId: '',
     title: '',
     measureCount: 0,
+    practiceParts: [],
+    practicePartIndex: 0,
+    fromPractice: false,
     fontSize: 28,
     fontMin: FONT_MIN,
     fontMax: FONT_MAX,
@@ -59,11 +62,11 @@ Page({
     this.ctx = null;
     this.scrollTop = 0;
     this.canvasNotice = '';
-    this.highlightRole = opts.role || '';
     this.pixelRatio = vp.pixelRatio;
     this.setData({
       branding,
       songId: opts.songId || '',
+      fromPractice: opts.fromPractice === '1',
       viewportWidth: vp.width,
       viewportHeight: vp.height,
     });
@@ -85,7 +88,11 @@ Page({
       return;
     }
     this.scoreData = data;
-    this.setData({ title: data.title, measureCount: data.measureCount });
+    const practiceParts = data.roles.filter((part) => part.notes.length)
+      .map(({ role, label }) => ({ role, label }));
+    const practicePartIndex = Math.max(0, practiceParts.findIndex((part) => part.role === opts.role));
+    this.highlightRole = practiceParts[practicePartIndex]?.role || '';
+    this.setData({ title: data.title, measureCount: data.measureCount, practiceParts, practicePartIndex });
     this.relayout();
     this.initCanvas();
   },
@@ -193,5 +200,24 @@ Page({
     if (next === this.data.fontSize) return;
     this.setData({ fontSize: next });
     this.relayout();
+  },
+
+  handleRoleChange(event) {
+    const index = Number(event.detail.value);
+    const part = this.data.practiceParts[index];
+    if (!part) return;
+    this.highlightRole = part.role;
+    this.setData({ practicePartIndex: index });
+    this.draw();
+  },
+
+  handlePractice() {
+    if (this.data.fromPractice) {
+      wx.navigateBack();
+      return;
+    }
+    const part = this.data.practiceParts[this.data.practicePartIndex];
+    if (!part || !this.scoreData) return;
+    wx.navigateTo({ url: '/pages/practice/practice?songId=' + this.scoreData.songId + '&role=' + part.role });
   },
 });

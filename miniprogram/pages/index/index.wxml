@@ -1,17 +1,20 @@
-<view class="container home" wx:if="{{branding}}">
+<view class="container home" wx:if="{{text}}">
     <view class="hero">
-        <view class="hero-seeds">
-            <view class="seed"></view><view class="seed"></view><view class="seed"></view>
-            <view class="seed"></view><view class="seed"></view><view class="seed"></view>
-        </view>
-        <text class="hero-title">{{branding.home.title}}</text>
-        <text class="hero-subtitle">{{branding.home.subtitle}}</text>
-        <text class="hero-slogan">{{branding.slogan}}</text>
+        <text class="hero-title">{{text.title}}</text>
+        <text class="hero-subtitle">{{text.subtitle}}</text>
+        <button class="start-button" bindtap="handleStart">{{text.startButton}}<text aria-hidden="true"> →</text></button>
     </view>
 
-    <view class="card actions">
-        <button class="btn-primary action-btn" bindtap="handleStart">{{branding.home.startButton}}</button>
-        <button class="btn-secondary action-btn" bindtap="handleAbout">{{branding.home.aboutButton}}</button>
-        <text class="text-muted hint">{{branding.home.demoHint}}</text>
+    <view class="actions">
+        <button class="action" bindtap="handleImport">
+            <text class="action-title">{{text.importButton}}</text>
+            <text class="action-hint">{{text.importHint}}</text>
+        </button>
+        <button class="action" bindtap="handleOmr">
+            <text class="action-title">{{text.omrButton}}</text>
+            <text class="action-hint">{{text.omrHint}}</text>
+        </button>
     </view>
+
+    <button class="about-button" bindtap="handleAbout">{{text.aboutButton}}</button>
 </view>

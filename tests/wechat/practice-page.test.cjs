@@ -122,6 +122,22 @@ test('宿主提供录音接口时进入预备态并调度起音', async () => {
   assert.equal(redirects[0], '/pages/result/result');
 });
 
+test('关闭音准反馈后保持跟谱练唱，且不请求麦克风', async () => {
+  const { page } = loadPracticePage({
+    getRecorderManager: () => assert.fail('关闭反馈时不得创建录音器'),
+    authorize: () => assert.fail('关闭反馈时不得请求录音权限'),
+  });
+  page.onLoad({ role: 'A' });
+  page.toggleFeedback({ detail: { value: false } });
+  await page.handleStart();
+  assert.equal(page.data.phase, 'leadin');
+  assert.equal(page.recorder, null);
+  assert.equal(page.comparison, null);
+  page.handleStop();
+  page.toggleFeedback({ detail: { value: true } });
+  assert.equal(page.data.demoMode, false);
+});
+
 test('导入曲走 vendor 计划：起音、预备拍、结束均不依赖内置 this.song', async () => {
   const fs = require('node:fs');
   const { songFromMusicXml, confirmMapping } = require(path.join(MINIPROGRAM, 'utils', 'songmodel.js'));
@@ -145,7 +161,7 @@ test('导入曲走 vendor 计划：起音、预备拍、结束均不依赖内置
   });
 
   assert.doesNotThrow(() => page.onLoad({ songId: model.id, role: 'S' }));
-  assert.equal(page.imported, true);
+  assert.equal(page.model.xml, model.xml);
   assert.equal(page.songId, model.id);
   assert.equal(page.data.songTitle, model.title);
   assert.ok(page.data.scoreRows.length > 0, '导入曲必须生成简谱行');

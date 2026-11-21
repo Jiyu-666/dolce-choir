@@ -4,6 +4,8 @@
 
 **中文** | [English](README.en.md)
 
+**微信小程序开发** · 石榴籽练唱器的首版范围、代码分层和运行方式见 [小程序开发入口](docs/wechat/README.md)。
+
 > 开源的简谱与五线谱编辑、识谱与排版工具：写谱、识谱、排版、试听、导出，浏览器即开即用，也有 Windows / macOS 桌面版；界面中英双语。
 
 [![Release](https://img.shields.io/github/v/release/lodebar2026/dolce?display_name=tag)](https://github.com/lodebar2026/dolce/releases)

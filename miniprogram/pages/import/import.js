@@ -231,7 +231,7 @@ Page({
             }
             if (confirmed) {
                 this.setData({ busy: false, stageText: text.okConfirmed || text.ok || '' });
-                wx.redirectTo({ url: '/pages/select/select?imported=1' });
+                wx.redirectTo({ url: '/pages/select/select?songId=' + stored.id });
             } else {
                 // 网页端保存的未确认工程：解包成功，但声部分配仍需在本机确认
                 this.setData({ busy: false, stageText: text.ok || '' });

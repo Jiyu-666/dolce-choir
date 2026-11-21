@@ -12,6 +12,16 @@
         <text class="toolbar-info">{{systemCount}}{{branding.scorePage.systemInfo}}{{columnCount}}{{branding.scorePage.columnUnit}}</text>
     </view>
 
+    <view class="practice-actions" wx:if="{{fromPractice || practiceParts.length}}">
+        <picker wx:if="{{!fromPractice}}" mode="selector" range="{{practiceParts}}" range-key="label"
+            value="{{practicePartIndex}}" bindchange="handleRoleChange">
+            <view class="practice-part">{{practiceParts[practicePartIndex].label}} ▾</view>
+        </picker>
+        <button class="btn-primary practice-button" bindtap="handlePractice">
+            {{fromPractice ? branding.scorePage.returnToPractice : branding.scorePage.startPractice}}
+        </button>
+    </view>
+
     <view class="notice" wx:if="{{notice}}">{{notice}}</view>
     <view class="legend">{{branding.scorePage.legend}}</view>
 

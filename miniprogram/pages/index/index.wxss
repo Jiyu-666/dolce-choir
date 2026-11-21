@@ -1,61 +1,76 @@
 .home {
-    justify-content: space-between;
+    gap: 28rpx;
+    padding-bottom: calc(32rpx + env(safe-area-inset-bottom));
 }
 
 .hero {
-    padding: 96rpx 16rpx 48rpx;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
+    background: #56252e;
+    border-radius: 32rpx;
+    color: #fff8f3;
+    padding: 48rpx 36rpx 36rpx;
 }
 
-.hero-seeds {
-    display: flex;
-    gap: 14rpx;
-    margin-bottom: 40rpx;
-}
-
-.seed {
-    width: 28rpx;
-    height: 40rpx;
-    background: linear-gradient(160deg, #e74c3c, #a93226);
-    border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
-}
-
-.seed:nth-child(2n) {
-    transform: translateY(12rpx);
-    background: linear-gradient(160deg, #d4654a, #8c3a2b);
+.hero-title,
+.hero-subtitle,
+.action-title,
+.action-hint {
+    display: block;
 }
 
 .hero-title {
-    font-size: 56rpx;
+    font-size: 52rpx;
     font-weight: 700;
-    color: #7b241c;
-    letter-spacing: 4rpx;
+    line-height: 1.2;
 }
 
 .hero-subtitle {
+    color: #f4d6d3;
     margin-top: 16rpx;
-    font-size: 30rpx;
-    color: #5d4a3f;
 }
 
-.hero-slogan {
-    margin-top: 12rpx;
-    font-size: 24rpx;
-    color: #a08d80;
+.start-button {
+    margin: 36rpx 0 0;
+    background: #fff8f3;
+    color: #56252e;
+    border-radius: 16rpx;
+    font-size: 32rpx;
+    font-weight: 600;
 }
 
 .actions {
-    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20rpx;
 }
 
-.action-btn {
-    margin-bottom: 20rpx;
+.action {
+    width: 100%;
+    border: 1px solid #eadcd5;
+    background: #fff;
+    padding: 22rpx 28rpx;
+    text-align: left;
+    color: #2b2420;
+    border-radius: 20rpx;
+    line-height: 1.5;
 }
 
-.hint {
-    display: block;
-    text-align: center;
-    margin-top: 8rpx;
+.action-title {
+    font-size: 32rpx;
+    font-weight: 600;
+}
+
+.action-hint {
+    margin-top: 4rpx;
+    color: #6f5751;
+    font-size: 26rpx;
+}
+
+.about-button {
+    background: transparent;
+    color: #6f5751;
+    font-size: 26rpx;
+}
+
+.home button::after {
+    border: none;
 }

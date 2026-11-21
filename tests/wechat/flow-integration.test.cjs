@@ -111,6 +111,18 @@ function storedModel(host, id) {
   return raw && raw.model;
 }
 
+test('首页可直接选曲、导入或拍照识谱', () => {
+  const host = createHost();
+  const home = loadPage('index');
+  home.onLoad();
+  home.handleStart();
+  home.handleImport();
+  home.handleOmr();
+  assert.deepEqual(host.nav.map(({ url }) => url), [
+    '/pages/select/select', '/pages/import/import', '/pages/omr/omr',
+  ]);
+});
+
 test('MusicXML 导入 → 映射 → 选曲 → 练唱 → 混排总谱：全链路无白屏、数据同源', () => {
   const host = createHost();
   const { imp, id } = importAndGetMapping(host);
@@ -121,11 +133,11 @@ test('MusicXML 导入 → 映射 → 选曲 → 练唱 → 混排总谱：全链
   assert.ok(model.mapping.bindings.every((b) => b.confirmed === true));
 
   const select = loadPage('select');
-  select.onLoad();
+  select.onLoad(Object.fromEntries(queryOf(lastUrl(host.nav, 'redirect', '/pages/select/select'))));
   select.onShow();
   assert.equal(select.data.importedSongs.length, 1);
   assert.equal(select.data.importedSongs[0].pending, false);
-  select.handleSongTap({ currentTarget: { dataset: { id } } });
+  assert.equal(select.data.selectedSongId, id, '确认映射后默认选中刚导入的谱');
   select.handlePartTap({ currentTarget: { dataset: { id: 'S' } } });
   select.handleStart();
   assert.ok(lastUrl(host.nav, 'navigate', '/pages/practice/practice'));
@@ -154,6 +166,13 @@ test('MusicXML 导入 → 映射 → 选曲 → 练唱 → 混排总谱：全链
   assert.ok(score.data.columnCount > 0);
   assert.ok(score.data.fallbackSystems.length > 0);
   assert.equal(score.data.fallbackSystems[0].rows.length, 4, '文本谱面必须有四组');
+  score.handleRoleChange({ detail: { value: '1' } });
+  score.handlePractice();
+  const fromScore = Object.fromEntries(queryOf(lastUrl(host.nav, 'navigate', '/pages/practice/practice')));
+  assert.deepEqual(fromScore, { songId: id, role: 'A' });
+  const alto = loadPage('practice');
+  alto.onLoad(fromScore);
+  assert.equal(alto.plan.firstPitch, 69, '从总谱进入时跟唱选择的女低音');
 
   // 全链路所有页面都必须先落地 branding（首版白屏缺陷的回归点）
   for (const [name, page] of [['import', imp], ['mapping', mp], ['select', select],
@@ -299,7 +318,8 @@ test('所有业务页无参数 onLoad 均不抛异常、渲染数据落地（工
     'result', 'about', 'scoreview']) {
     const page = loadPage(name);
     assert.doesNotThrow(() => page.onLoad({}), name + '.onLoad 抛异常');
-    assert.ok(page.data.branding, name + ' 的 branding 未落地');
+    const displayText = name === 'index' ? page.data.text : page.data.branding;
+    assert.ok(displayText, name + ' 的界面文案未落地');
   }
   const spike = loadPage('spike');
   assert.doesNotThrow(() => spike.onLoad(), 'spike 探测页在无能力宿主也必须可打开');
@@ -379,18 +399,20 @@ test('.dolcechoir 合唱工程导入：已确认映射直接进选曲练唱，�
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   assert.equal(imp.data.errorText, '', '工程解包不应报错：' + imp.data.errorText);
-  assert.ok(lastUrl(host.nav, 'redirect', '/pages/select/select?imported=1'),
+  const url = lastUrl(host.nav, 'redirect', '/pages/select/select');
+  assert.ok(url,
     '已确认映射的工程应直接进选曲，不再走映射页');
 
   // 选曲页：导入曲不显示「待确认」
   const select = loadPage('select');
-  select.onLoad();
+  select.onLoad(Object.fromEntries(queryOf(url)));
   select.onShow();
   assert.equal(select.data.importedSongs.length, 1);
   assert.equal(select.data.importedSongs[0].pending, false, '工程自带映射，pending 应为 false');
 
   // 练唱页直接可用：计划音高与工程映射一致（satb 恒等映射，女高 C5=72）
   const id = select.data.importedSongs[0].id;
+  assert.equal(select.data.selectedSongId, id, '打开合唱工程后默认选中工程里的谱');
   const practice = loadPage('practice');
   practice.onLoad({ songId: id, role: 'S' });
   assert.ok(practice.data.scoreRows.length > 0);

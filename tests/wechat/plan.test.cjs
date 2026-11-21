@@ -4,25 +4,34 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 
-const { DEMO_SONG } = require('../../miniprogram/data/songs.js');
-const { noteNameToMidi, beatsToSeconds, midiToJianpu, buildPlan, firstPitchOf } = require('../../miniprogram/utils/plan.js');
+const { getDemoSong } = require('../../miniprogram/data/songs.js');
+const { buildImportedPlan } = require('../../miniprogram/utils/songplan.js');
+const { midiToJianpu } = require('../../miniprogram/utils/notedisplay.js');
+const { midiPitch, TempoClock } = require('../../miniprogram/vendor/performance.js');
 
 test('音名→MIDI：手工预期（C4=60 为中音 do）', () => {
-  assert.equal(noteNameToMidi('C5'), 72);
-  assert.equal(noteNameToMidi('G4'), 67);
-  assert.equal(noteNameToMidi('E4'), 64);
-  assert.equal(noteNameToMidi('B3'), 59);
-  assert.equal(noteNameToMidi('C3'), 48);
-  assert.equal(noteNameToMidi('G2'), 43);
+  assert.equal(midiPitch({ step: 'C', octave: 5, alter: 0 }), 72);
+  assert.equal(midiPitch({ step: 'G', octave: 4, alter: 0 }), 67);
+  assert.equal(midiPitch({ step: 'E', octave: 4, alter: 0 }), 64);
+  assert.equal(midiPitch({ step: 'B', octave: 3, alter: 0 }), 59);
+  assert.equal(midiPitch({ step: 'C', octave: 3, alter: 0 }), 48);
+  assert.equal(midiPitch({ step: 'G', octave: 2, alter: 0 }), 43);
+});
+
+test('小程序内置谱与网页使用同一份 MusicXML', () => {
+  const publicXml = readFileSync(path.join(__dirname, '../../public/choir/demo.musicxml'), 'utf8');
+  assert.equal(getDemoSong().xml, publicXml);
 });
 
 test('拍→秒：90→72 BPM 分段积分，全长 12 秒', () => {
-  const tempos = DEMO_SONG.tempos;
-  assert.ok(Math.abs(beatsToSeconds(8, tempos) - 8 * 60 / 90) < 1e-9);
-  assert.ok(Math.abs(beatsToSeconds(16, tempos) - (8 * 60 / 90 + 8 * 60 / 72)) < 1e-9);
   for (const role of ['S', 'A', 'T', 'B']) {
-    const plan = buildPlan(DEMO_SONG, role);
+    const plan = buildImportedPlan(getDemoSong(), role);
+    const clock = new TempoClock(plan.tempos);
+    assert.ok(Math.abs(clock.secondsAt(8) - 8 * 60 / 90) < 1e-9);
+    assert.ok(Math.abs(clock.secondsAt(16) - (8 * 60 / 90 + 8 * 60 / 72)) < 1e-9);
     assert.ok(Math.abs(plan.durationSeconds - 12) < 1e-9, `${role} duration ${plan.durationSeconds}`);
     assert.equal(plan.notes.length, 13); // 12 个四分 + 1 个全音符
     assert.equal(plan.notes[12].beats, 4);
@@ -37,14 +46,10 @@ test('四声部旋律与手工读谱一致', () => {
     B: [48, 53, 48, 48, 53, 48, 43, 48, 50, 48, 50, 43, 48],
   };
   for (const role of ['S', 'A', 'T', 'B']) {
-    const plan = buildPlan(DEMO_SONG, role);
+    const plan = buildImportedPlan(getDemoSong(), role);
     assert.deepEqual(plan.notes.map((n) => n.pitch), expected[role]);
+    assert.equal(plan.firstPitch, expected[role][0]);
   }
-  // 各声部首音（起音）：S=C5(72) A=G4(67) T=E4(64) B=C3(48)
-  assert.equal(firstPitchOf(DEMO_SONG, 'S'), 72);
-  assert.equal(firstPitchOf(DEMO_SONG, 'A'), 67);
-  assert.equal(firstPitchOf(DEMO_SONG, 'T'), 64);
-  assert.equal(firstPitchOf(DEMO_SONG, 'B'), 48);
 });
 
 test('简谱数字与八度点（C 大调，C4 为中音 1）', () => {
@@ -57,7 +62,7 @@ test('简谱数字与八度点（C 大调，C4 为中音 1）', () => {
 });
 
 test('小节界线：变速点落在第 3 小节开头', () => {
-  const plan = buildPlan(DEMO_SONG, 'S');
+  const plan = buildImportedPlan(getDemoSong(), 'S');
   assert.equal(plan.measures.length, 4);
   assert.ok(Math.abs(plan.measures[2].startSeconds - 8 * 60 / 90) < 1e-9);
   assert.ok(Math.abs(plan.measures[3].endSeconds - 12) < 1e-9);

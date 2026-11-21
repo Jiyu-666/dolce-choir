@@ -1,6 +1,6 @@
 {
-  "builtAt": "2026-11-16T14:20:58.068Z",
-  "commit": "0df710a8",
+  "builtAt": "2026-11-21T08:58:29.115Z",
+  "commit": "0460dff1",
   "bundles": {
     "score": {
       "entry": "src/wechat/entries/score.ts",
@@ -17,5 +17,10 @@
       "bytes": 4483,
       "sha256": "232189526bbb6307efdac151fb3ce9fa0431ce7a3e33f76c813bd6b2bde7e7f4"
     }
+  },
+  "demo": {
+    "source": "public/choir/demo.musicxml",
+    "output": "miniprogram/data/demo-xml.js",
+    "sha256": "577a690dc0bd32165bd1371faad6b661e7b7b6a7894d586c69fde0cb08f7f32a"
   }
 }

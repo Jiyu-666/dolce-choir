@@ -5,8 +5,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { DEMO_SONG } = require('../../miniprogram/data/songs.js');
-const { buildPlan } = require('../../miniprogram/utils/plan.js');
+const { getDemoSong } = require('../../miniprogram/data/songs.js');
+const { buildImportedPlan } = require('../../miniprogram/utils/songplan.js');
 const {
   frequencyOfMidi, pitchCents, centsStatus, liveComparison, PracticeComparison,
 } = require('../../miniprogram/utils/comparison.js');
@@ -35,7 +35,7 @@ test('音分与状态：±50 音分、严格八度', () => {
 });
 
 test('实时判定：唱准/高八度/静音/休止区', () => {
-  const plan = buildPlan(DEMO_SONG, 'S');
+  const plan = buildImportedPlan(getDemoSong(), 'S');
   const first = plan.notes[0]; // C5 = 72
   const mid = (first.startSeconds + first.endSeconds) / 2;
   assert.equal(liveComparison(plan, pitchedFrame(frequencyOfMidi(72), 0), mid, SR).state, 'correct');
@@ -46,7 +46,7 @@ test('实时判定：唱准/高八度/静音/休止区', () => {
 });
 
 test('统计：全程唱准 → 覆盖率与音准均接近 100%，无问题小节', () => {
-  const plan = buildPlan(DEMO_SONG, 'S');
+  const plan = buildImportedPlan(getDemoSong(), 'S');
   const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
   for (let t = 0; t < plan.durationSeconds; t += FRAME) {
     const note = plan.notes.find((n) => n.startSeconds <= t && n.endSeconds > t);
@@ -60,7 +60,7 @@ test('统计：全程唱准 → 覆盖率与音准均接近 100%，无问题小�
 });
 
 test('统计：整体高八度 → 音准 0%，且明确区分于唱准', () => {
-  const plan = buildPlan(DEMO_SONG, 'A');
+  const plan = buildImportedPlan(getDemoSong(), 'A');
   const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
   for (let t = 0; t < plan.durationSeconds; t += FRAME) {
     const note = plan.notes.find((n) => n.startSeconds <= t && n.endSeconds > t);
@@ -72,7 +72,7 @@ test('统计：整体高八度 → 音准 0%，且明确区分于唱准', () => 
 });
 
 test('统计：只唱第一小节 → 覆盖率不足 50% 不给整段结论', () => {
-  const plan = buildPlan(DEMO_SONG, 'T');
+  const plan = buildImportedPlan(getDemoSong(), 'T');
   const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
   const firstMeasureEnd = plan.measures[0].endSeconds;
   for (let t = 0; t < plan.durationSeconds; t += FRAME) {
@@ -87,7 +87,7 @@ test('统计：只唱第一小节 → 覆盖率不足 50% 不给整段结论', (
 });
 
 test('统计：全程静音 → 覆盖率 0、无结论', () => {
-  const plan = buildPlan(DEMO_SONG, 'B');
+  const plan = buildImportedPlan(getDemoSong(), 'B');
   const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
   for (let t = 0; t < plan.durationSeconds; t += FRAME) cmp.add(silentFrame(t), t, true);
   const r = cmp.result();
@@ -96,7 +96,7 @@ test('统计：全程静音 → 覆盖率 0、无结论', () => {
 });
 
 test('统计：唱错一个音 → 对应小节进入问题小节', () => {
-  const plan = buildPlan(DEMO_SONG, 'S');
+  const plan = buildImportedPlan(getDemoSong(), 'S');
   const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
   for (let t = 0; t < plan.durationSeconds; t += FRAME) {
     const note = plan.notes.find((n) => n.startSeconds <= t && n.endSeconds > t);

@@ -10,8 +10,6 @@
  * plan 需提供：tempos[{t,bpm}]、durationBeats、durationSeconds、
  *              beatsPerMeasure、beatType、measures[]（可选）。
  */
-const { beatsToSeconds } = require('./plan.js');
-
 const FEED_INTERVAL_MS = 40;
 const LOOKAHEAD_SECONDS = 0.2;
 const BPM_MIN = 40;
@@ -41,36 +39,6 @@ function countInInfo(plan, fromSeconds) {
   // 复拍子按附点四分（3 个八分）为一拍；普通拍按四分音符时值折算
   const step = (compound ? 1.5 : 4 / beatType) * 60 / bpm;
   return { count, step, bpm, beats, beatType, compound };
-}
-
-/** 生成整曲的节拍点。{ seconds, down, beat, measure }。 */
-function buildClicks(plan) {
-  // vendor compilePerformance 已产出权威 clicks（含反复遍次、复拍子强弱），优先复用
-  if (Array.isArray(plan.clicks) && plan.clicks.length) {
-    const per = plan.beatsPerMeasure || 4;
-    return plan.clicks.map((c, i) => ({
-      seconds: c.seconds,
-      down: !!c.down,
-      beat: i % per,
-      measure: Math.floor(i / per) + 1,
-    }));
-  }
-  const durationBeats = plan.durationBeats !== undefined
-    ? plan.durationBeats
-    : Math.ceil(plan.durationSeconds / (60 / plan.tempos[0].bpm));
-  const per = plan.beatsPerMeasure || 4;
-  const out = [];
-  for (let beat = 0; beat < durationBeats; beat += 1) {
-    const seconds = beatsToSeconds(beat, plan.tempos);
-    if (seconds >= plan.durationSeconds + 1e-6) break;
-    out.push({
-      seconds,
-      down: beat % per === 0,
-      beat: beat % per,
-      measure: Math.floor(beat / per) + 1,
-    });
-  }
-  return out;
 }
 
 /** 把基准 BPM 换成速度倍率，并夹到 compilePerformance 允许的 [0.25, 3]。 */
@@ -131,7 +99,6 @@ module.exports = {
   BPM_MAX,
   isCompound,
   countInInfo,
-  buildClicks,
   speedForBpm,
   clampBpm,
   ClickFeed,

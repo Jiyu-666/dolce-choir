@@ -59,6 +59,28 @@
     margin-left: auto;
 }
 
+.practice-actions {
+    display: flex;
+    align-items: stretch;
+    gap: 16rpx;
+    margin-bottom: 16rpx;
+}
+
+.practice-part {
+    background: #f3e5de;
+    color: #71362b;
+    padding: 16rpx 22rpx;
+    border-radius: 16rpx;
+}
+
+.practice-button {
+    flex: 1;
+    margin: 0;
+    padding: 12rpx 16rpx;
+    border-radius: 16rpx;
+    font-size: 28rpx;
+}
+
 .notice {
     font-size: 26rpx;
     color: #8a5a20;

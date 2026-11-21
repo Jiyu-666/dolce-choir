@@ -66,6 +66,10 @@
             </view>
         </view>
         <view class="bpm-hint" wx:if="{{bpmAssumed}}">{{branding.practice.bpmAssumedHint}}</view>
+        <view class="settings-row" wx:if="{{micSupported}}">
+            <text class="settings-label">{{branding.practice.feedbackLabel}}</text>
+            <switch checked="{{!demoMode}}" bindchange="toggleFeedback" disabled="{{settingsLocked}}" color="#c0392b" />
+        </view>
         <view class="settings-row">
             <text class="settings-label">{{branding.practice.metronomeLabel}}</text>
             <switch
@@ -140,6 +144,6 @@
             wx:else
             class="btn-primary control-btn"
             bindtap="handleStart"
-        >{{demoMode ? branding.practice.demoButton : branding.practice.startButton}}</button>
+        >{{demoMode ? branding.practice.followButton : branding.practice.startButton}}</button>
     </view>
 </view>

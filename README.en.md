@@ -4,6 +4,8 @@
 
 [中文](README.md) | **English**
 
+**WeChat mini program development** · See the [mini program guide](docs/wechat/README.md) for the release scope, code structure and setup.
+
 > **Dolce** (悦谱) is an open-source editor and typesetter for **jianpu** (Chinese numbered musical notation) and
 > staff notation: write, recognize, typeset, play back and export scores — in the browser with nothing to install, or as a Windows / macOS desktop app.
 

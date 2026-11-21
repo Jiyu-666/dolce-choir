@@ -1,12 +1,10 @@
 /**
  * 四声部混排谱面的数据装配（纯逻辑，node 可测）。
  *
- * 不在小程序端另写演奏计划：内置示例曲走 utils/plan.js，导入曲走
- * vendor/performance.js 的 compilePerformance（经 utils/songplan.js）。
+ * 内置示例和导入曲都使用 vendor/performance.js 的演奏计划。
  * 四个声部用同一个 speed 构建，保证同拍共用横坐标列。
  */
-const { SONGS } = require('../data/songs.js');
-const { buildPlan } = require('./plan.js');
+const { getDemoSong } = require('../data/songs.js');
 const { noteDisplay } = require('./notedisplay.js');
 const { buildImportedPlan } = require('./songplan.js');
 const { getSong } = require('./songstore.js');
@@ -30,21 +28,10 @@ function scoreNotes(plan) {
  */
 function buildScoreData(songId, options) {
   const speed = (options && options.speed) || 1;
-  const id = songId || (SONGS[0] && SONGS[0].id);
-  let title;
-  let plans;
-  if (id && id.indexOf('imp-') === 0) {
-    const model = getSong(id);
-    if (!model) throw tagged('SCORE_NOT_FOUND', '未找到这首导入曲，可能已被删除');
-    if (!model.mapping) throw tagged('SCORE_MAPPING_REQUIRED', '这首导入曲尚未确认声部分配');
-    title = model.title;
-    plans = ROLES.map((role) => buildImportedPlan(model, role, speed));
-  } else {
-    const song = SONGS.find((s) => s.id === id) || SONGS[0];
-    if (!song) throw tagged('SCORE_NOT_FOUND', '没有可显示的曲目');
-    title = song.title;
-    plans = ROLES.map((role) => buildPlan(song, role, speed));
-  }
+  const model = songId && songId.indexOf('imp-') === 0 ? getSong(songId) : getDemoSong();
+  if (!model) throw tagged('SCORE_NOT_FOUND', '未找到这首导入曲，可能已被删除');
+  if (!model.mapping) throw tagged('SCORE_MAPPING_REQUIRED', '这首导入曲尚未确认声部分配');
+  const plans = ROLES.map((role) => buildImportedPlan(model, role, speed));
   const parts = (branding.select && branding.select.parts) || [];
   const roles = ROLES.map((role, i) => {
     const meta = parts.find((p) => p.id === role);
@@ -56,8 +43,8 @@ function buildScoreData(songId, options) {
   });
   const first = plans[0];
   return {
-    songId: id,
-    title,
+    songId: model.id,
+    title: model.title,
     roles,
     speed,
     measureCount: first.measureCount || (first.measures || []).length,

@@ -10,18 +10,17 @@ const fs = require('node:fs');
 const ROOT = path.join(__dirname, '..', '..');
 const MP = path.join(ROOT, 'miniprogram');
 const {
-  countInInfo, buildClicks, speedForBpm, clampBpm, ClickFeed,
+  countInInfo, speedForBpm, clampBpm, ClickFeed,
   LOOKAHEAD_SECONDS, BPM_MIN, BPM_MAX, isCompound,
 } = require(path.join(MP, 'utils', 'metronome.js'));
-const { buildPlan } = require(path.join(MP, 'utils', 'plan.js'));
-const { SONGS } = require(path.join(MP, 'data', 'songs.js'));
+const { getDemoSong } = require(path.join(MP, 'data', 'songs.js'));
 const { songFromMusicXml, confirmMapping } = require(path.join(MP, 'utils', 'songmodel.js'));
 const { buildImportedPlan } = require(path.join(MP, 'utils', 'songplan.js'));
 
-const DEMO = SONGS[0];
+const DEMO = getDemoSong();
 
 test('4/4 90BPM 预备拍：4 拍、每拍 2/3 秒（与 transport.countIn 一致）', () => {
-  const plan = buildPlan(DEMO, 'S');
+  const plan = buildImportedPlan(DEMO, 'S');
   const info = countInInfo(plan, 0);
   assert.equal(info.count, 4);
   assert.equal(info.compound, false);
@@ -40,8 +39,8 @@ test('复拍子 6/8：按三大拍预备，每拍为附点四分', () => {
 });
 
 test('BPM 倍率：120→60 时计划时长翻倍，tempos 与秒线同源', () => {
-  const p1 = buildPlan(DEMO, 'S', 1);
-  const p2 = buildPlan(DEMO, 'S', 0.5);
+  const p1 = buildImportedPlan(DEMO, 'S', 1);
+  const p2 = buildImportedPlan(DEMO, 'S', 0.5);
   assert.equal(p2.tempos[0].bpm, p1.tempos[0].bpm * 0.5);
   assert.ok(Math.abs(p2.durationSeconds - p1.durationSeconds * 2) < 1e-6);
   for (const n of p2.notes) {
@@ -70,18 +69,15 @@ test('导入曲变速：vendor 秒线与有效 BPM 同时缩放（不另写简�
   assert.ok(Math.abs(p2.clicks[0].seconds - p1.clicks[0].seconds * 2) < 1e-9);
 });
 
-test('buildClicks：强拍、小节号与分段变速秒线', () => {
-  const plan = buildPlan(DEMO, 'S');
-  const clicks = buildClicks(plan);
-  assert.ok(clicks.length > 0);
+test('示例曲节拍点：小节强拍与分段变速秒线', () => {
+  const { clicks } = buildImportedPlan(DEMO, 'S');
+  assert.equal(clicks.length, 16);
   assert.equal(clicks[0].seconds, 0);
   assert.equal(clicks[0].down, true);
   assert.equal(clicks[1].down, false);
   // 示例曲 90→72 BPM：跨段后秒线不能按首段 BPM 线性外推
-  const second = clicks.find((c) => c.seconds > 0);
-  assert.ok(Number.isFinite(second.seconds));
-  const vendorPlan = { clicks: [{ seconds: 0, down: true }, { seconds: 0.5, down: false }], beatsPerMeasure: 4 };
-  assert.deepEqual(buildClicks(vendorPlan).map((c) => c.seconds), [0, 0.5], '优先复用 vendor 权威 clicks');
+  assert.equal(clicks[8].down, true);
+  assert.ok(Math.abs(clicks[9].seconds - (8 * 60 / 90 + 60 / 72)) < 1e-9);
 });
 
 test('ClickFeed：200ms 前瞻只调度窗口内拍点，reset 不重放已过的拍', () => {

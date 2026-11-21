@@ -52,5 +52,17 @@ for (const { name, entry } of ENTRIES) {
   console.log(`vendor/${name}.js: ${(bytes / 1024).toFixed(1)} KiB`);
 }
 
+const demoSource = "public/choir/demo.musicxml";
+const demoXml = readFileSync(path.join(ROOT, demoSource), "utf8");
+const demoModule = "// Generated from public/choir/demo.musicxml by scripts/build-wechat-vendor.mjs.\n"
+  + `module.exports = ${JSON.stringify(demoXml)};\n`;
+const demoOutput = "miniprogram/data/demo-xml.js";
+writeFileSync(path.join(ROOT, demoOutput), demoModule);
+manifest.demo = {
+  source: demoSource,
+  output: demoOutput,
+  sha256: createHash("sha256").update(demoModule).digest("hex"),
+};
+
 writeFileSync(path.join(OUT, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 console.log("vendor/manifest.json written");

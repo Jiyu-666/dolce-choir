@@ -5,10 +5,6 @@
       {
         "type": "folder",
         "value": ".workbuddy"
-      },
-      {
-        "type": "file",
-        "value": "PROJECT-STATUS.md"
       }
     ],
     "include": []

@@ -172,7 +172,7 @@ Page({
         const unassigned = proj.issues.filter((i) => i.code === 'unassigned').length;
         const confirmed = confirmMapping(this.model, bindings);
         putSong(confirmed);
-        const target = '/pages/select/select?imported=1' + (unassigned ? '&unassigned=' + unassigned : '');
+        const target = '/pages/select/select?songId=' + confirmed.id + (unassigned ? '&unassigned=' + unassigned : '');
         wx.redirectTo({ url: target });
     },
 });

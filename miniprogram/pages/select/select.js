@@ -12,9 +12,10 @@ Page({
         selectedPartId: '',
     },
 
-    onLoad() {
+    onLoad(options) {
         const branding = app.globalData.branding;
         const first = SONGS[0];
+        this.requestedSongId = options && options.songId;
         this.setData({
             branding,
             songs: SONGS,
@@ -28,6 +29,8 @@ Page({
         // 导入/确认声部后返回时刷新导入曲列表
         let imported = [];
         try { imported = listSongs(); } catch (err) { imported = []; }
+        const requestedId = this.requestedSongId;
+        this.requestedSongId = undefined;
         this.setData({
             importedSongs: imported.map((m) => ({
                 id: m.id,
@@ -36,6 +39,8 @@ Page({
                     + (m.meta.bpmAssumed ? '（假定）' : ''),
                 pending: !m.mapping,
             })),
+            selectedSongId: imported.some((model) => model.id === requestedId)
+                ? requestedId : this.data.selectedSongId,
         });
     },
 

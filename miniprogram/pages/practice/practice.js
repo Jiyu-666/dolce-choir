@@ -1,6 +1,5 @@
 const app = getApp();
-const { SONGS } = require('../../data/songs.js');
-const { buildPlan } = require('../../utils/plan.js');
+const { getDemoSong } = require('../../data/songs.js');
 const { noteDisplay } = require('../../utils/notedisplay.js');
 const { buildImportedPlan } = require('../../utils/songplan.js');
 const { getSong, putSong } = require('../../utils/songstore.js');
@@ -16,7 +15,6 @@ const {
     BPM_MIN,
     BPM_MAX,
     countInInfo,
-    buildClicks,
     speedForBpm,
     clampBpm,
     ClickFeed,
@@ -82,42 +80,21 @@ Page({
         const micSupported = hasRecorder();
         const songId = options && options.songId;
 
-        // 导入曲（imp- 前缀）走 vendor 的 compilePerformance；内置示例曲走 data/songs.js
-        let songTitle;
-        let bpmDefault;
-        let bpmAssumed;
-        if (songId && songId.indexOf('imp-') === 0) {
-            const model = getSong(songId);
-            if (!model || !model.mapping) {
-                // 未确认声部的导入曲：先去映射页，不能静默练错声部
-                wx.redirectTo({ url: '/pages/mapping/mapping?id=' + songId });
-                return;
-            }
-            this.imported = true;
-            this.model = model;
-            this.songId = songId;
-            this.plan = buildImportedPlan(model, role, 1);
-            songTitle = model.title;
-            // 基准 BPM / 假定标记与练唱、节拍器、钢琴用同一份计划（WX-01 缺陷 2）。
-            // 旧版保存的 meta 可能带着错误速度，这里以计划为准并回写自愈。
-            bpmDefault = this.plan.bpmDefault;
-            bpmAssumed = this.plan.bpmAssumed;
-            if (model.meta.bpmDefault !== bpmDefault || model.meta.bpmAssumed !== bpmAssumed) {
-                this.model = {
-                    ...model,
-                    meta: { ...model.meta, bpmDefault, bpmAssumed },
-                };
-                try { putSong(this.model); } catch (err) { /* 存储失败不影响本次练唱 */ }
-            }
-        } else {
-            const song = SONGS.find((s) => s.id === songId) || SONGS[0];
-            this.imported = false;
-            this.song = song;
-            this.songId = song.id;
-            this.plan = buildPlan(song, role);
-            songTitle = song.title;
-            bpmDefault = song.tempos[0].bpm;
-            bpmAssumed = false;
+        const imported = songId && songId.indexOf('imp-') === 0;
+        const model = imported ? getSong(songId) : getDemoSong();
+        if (!model || !model.mapping) {
+            wx.redirectTo({ url: '/pages/mapping/mapping?id=' + songId });
+            return;
+        }
+        this.model = model;
+        this.songId = model.id;
+        this.plan = buildImportedPlan(model, role, 1);
+        const songTitle = model.title;
+        const { bpmDefault, bpmAssumed } = this.plan;
+        // 旧版保存的谱首速度可能有误，以共享计划为准回写（WX-01 缺陷 2）。
+        if (imported && (model.meta.bpmDefault !== bpmDefault || model.meta.bpmAssumed !== bpmAssumed)) {
+            this.model = { ...model, meta: { ...model.meta, bpmDefault, bpmAssumed } };
+            try { putSong(this.model); } catch (err) { /* 存储失败不影响本次练唱 */ }
         }
         this.role = role;
         this.bpmDefault = bpmDefault;
@@ -129,7 +106,7 @@ Page({
         this.piano = createPianoPlayer(this.engine);
         this.analyzer = new WindowedPitchAnalyzer(REQUEST_SAMPLE_RATE);
         this.recorder = null; // 懒创建：仅在用户点击「开始练唱」后初始化
-        this.clicks = buildClicks(this.plan);
+        this.clicks = this.plan.clicks;
         this.clickFeed = null;
         this.noteIndex = 0;
         this.attempt = 0;
@@ -229,13 +206,11 @@ Page({
     /** BPM 变化 → 重建整份计划（时间线、拍秒、节拍点），练唱与节拍器永远同源。 */
     rebuildPlan() {
         const speed = speedForBpm(this.bpmDefault, this.bpm);
-        this.plan = this.imported
-            ? buildImportedPlan(this.model, this.role, speed)
-            : buildPlan(this.song, this.role, speed);
+        this.plan = buildImportedPlan(this.model, this.role, speed);
         this.firstPitch = this.plan.firstPitch;
         this.beatsPerMeasure = this.plan.beatsPerMeasure;
         this.measureCount = this.plan.measureCount || this.plan.measures.length;
-        this.clicks = buildClicks(this.plan);
+        this.clicks = this.plan.clicks;
         this.setData({
             scoreRows: buildScoreRows(this.plan),
             measureCount: this.measureCount,
@@ -319,8 +294,13 @@ Page({
     /** 从练唱页打开同一首曲子的四声部混排总谱，并高亮当前声部。 */
     handleScore() {
         wx.navigateTo({
-            url: '/pages/scoreview/scoreview?songId=' + this.songId + '&role=' + this.role,
+            url: '/pages/scoreview/scoreview?songId=' + this.songId + '&role=' + this.role + '&fromPractice=1',
         });
+    },
+
+    toggleFeedback(event) {
+        if (this.data.settingsLocked || !this.data.micSupported) return;
+        this.setData({ demoMode: !event.detail.value });
     },
 
     handleCue() {
