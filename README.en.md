@@ -1,12 +1,73 @@
-> **Dolce Choir test branch**: adds SATB jianpu + staff groups, isolated piano MP3/MIDI exports, lightweight mobile practice and a real local sharing service. Singing feedback remains experimental; production cloud configuration and physical-phone acceptance are pending, so this is not a completed v1 release. See [local setup/deployment](docs/choir/RUNNING.md), [status](docs/choir/STATUS.md), [device acceptance](docs/choir/DEVICE-ACCEPTANCE.md) and [agent contract](AGENTS.md). Run this fork locally to use choir features; online/download links below belong to the upstream version. Original documentation and licenses follow.
-
-# Dolce
+# Red Choir
 
 [中文](README.md) | **English**
 
-**WeChat mini program development** · See the [mini program guide](docs/wechat/README.md) for the release scope, code structure and setup.
+> An open-source SATB choral rehearsal workbench and WeChat mini program for mixed jianpu + staff score preparation, isolated piano part tracks, and on-device voice-part practice. Scores and vocal audio stay strictly local; no recordings are uploaded.
 
-## Core functional modules
+![Red Choir SATB mixed jianpu + staff score preview: Farewell](docs/screenshot-choir.png)
+
+<sub>Live-rendered by Red Choir from a single `ScoreDoc` (*Farewell / 送别*, public-domain words & tune, CC0 SATB arrangement): four SATB groups with synchronized jianpu, staff notation, and aligned lyrics.</sub>
+
+## Built for Choir Rehearsal
+
+**1. Score Preparation & Explicit SATB Mapping (Desktop / Web)**
+- **Multi-format import & offline OMR**: Open MusicXML, 123 jianpu, ABC, JP-Word (`.jpwabc`), Fanqie / Shigeben text scores, Muse (`.jcx`), or run local offline recognition on staff PDFs/scans and jianpu images with side-by-side proofing.
+- **Explicit voice binding**: Enumerates source `part / staff / voice` lanes and binds Soprano (S), Alto (A), Tenor (T), and Bass (B) explicitly. Conflicting tempos, unsupported repeat jumps, or ambiguous chord splits fail closed for maintainer resolution rather than silently guessing melodies.
+- **Shared `PerformancePlan`**: Playback, solo audio export, and singing practice all consume one repeat-expanded timeline and piecewise `TempoClock`.
+
+**2. Mixed Notation & Isolated Part Tracks**
+- **Four-group SATB jianpu + staff layout**: Independently adjust staff height (mm), jianpu font size (pt), and layer/group gaps with measured ink clearances, exporting print-ready **PDF / PNG**.
+- **Isolated piano MP3 + MIDI bundle**: Renders four single-role piano **MP3 + MIDI** tracks locally from bundled piano samples into a ZIP archive with full license attribution.
+- **Projects & shareable practice packages**: Save editable `.dolcechoir` rehearsal projects or immutable `.dolcepractice` packages, with an optional Supabase backend for revocable anonymous practice links.
+
+**3. Mobile Web & WeChat Mini Program Practice**
+- **Focused part practice**: Choose a voice part for starting pitch → count-in transport, independent piano guide and metronome toggles, tempo scaling, and measure loops. Singing along without pitch scoring is always supported.
+- **On-device pitch feedback (experimental)**: Microphone audio is analyzed locally with MPM pitch detection; coverage and pitch accuracy are reported separately, and no audio or results are uploaded.
+- **WeChat mini program**: Lives in `miniprogram/` and shares the TypeScript score and performance core; see the [WeChat mini program guide](docs/wechat/README.md).
+
+## Four-Part SATB Example (123 Format)
+
+123 is a plain-text jianpu dialect of ABC notation supported natively by Red Choir. Paste this public-domain SATB excerpt of *Farewell (送别)* into the editor to preview jianpu, staff, or four-part mixed layout and hear all four voices:
+
+```text
+X:1
+T:送别（四声部合唱节选）
+T:Farewell (SATB Excerpt)
+C:词：李叔同 · 曲：J. P. Ordway（公有领域）
+C:四声部编配：Red Choir（CC0）
+K:1=D
+M:4/4
+Q:1/4=76
+%%score [1 2 3 4]
+V:1 name="女高" subname="S" clef=treble
+5 (3_ 5_) 1' - | 6 1' 5 - | 5 (1_ 2_) 3 (2_ 1_) | 2 - - - | $
+w:长亭_外，古道边，芳草_碧连_天。
+V:2 name="女低" subname="A" clef=treble
+3 1 3 - | 4 4 3 - | 3 1 1 6, | 7, - - - | $
+w:长亭外，古道边，芳草碧连天。
+V:3 name="男高" subname="T" clef=treble-8
+1' 5 1' - | 1' 6 1' - | 1' 5 5 4 | 5 - - - | $
+w:长亭外，古道边，芳草碧连天。
+V:4 name="男低" subname="B" clef=bass
+1, 1, 1, - | 4,, 4,, 1, - | 1, 3, 1, 2, | 5,, - - - | $
+w:长亭外，古道边，芳草碧连天。
+V:1
+5 (3_ 5_) 1'. 7_ | 6 1' 5 - | 5 (2_ 3_) 4. 7,_ | 1 - - - |]
+w:晚风_拂柳笛声残，夕阳_山外山。
+V:2
+3 1 3. 3_ | 4 4 3 - | 3 6, 2. 5,_ | 5, - - - |]
+w:晚风拂柳笛声残，夕阳山外山。
+V:3
+1' 5 1'. 5_ | 1' 6 1' - | 1' 4 5. 4_ | 3 - - - |]
+w:晚风拂柳笛声残，夕阳山外山。
+V:4
+1, 1, 1,. 3,_ | 4,, 4,, 1, - | 1, 2, 5,,. 5,,_ | 1, - - - |]
+w:晚风拂柳笛声残，夕阳山外山。
+```
+
+See the full 123 specification (Chinese) in [docs/格式/123格式.md](docs/格式/123格式.md).
+
+## Core Functional Modules
 
 | Module | Paths | Responsibility |
 | --- | --- | --- |
@@ -20,225 +81,52 @@
 | Desktop shell & native tools | `src-tauri/`, `native/`, `tools/` | Tauri 2 desktop wrapper and local text-measurement/OCR utilities |
 | Tests & verification | `tests/choir/`, `tests/wechat/`, `tests/browser/`, `tests/integration/`, `scripts/` | Music-semantics unit tests, mini-program host tests and static verifier, browser and sharing integration checks |
 
-> **Dolce** (悦谱) is an open-source editor and typesetter for **jianpu** (Chinese numbered musical notation) and
-> staff notation: write, recognize, typeset, play back and export scores — in the browser with nothing to install, or as a Windows / macOS desktop app.
+## Quick Start
 
-[![Release](https://img.shields.io/github/v/release/lodebar2026/dolce?display_name=tag)](https://github.com/lodebar2026/dolce/releases)
-[![Live demo](https://img.shields.io/badge/%F0%9F%8C%90%20Live%20demo-online-2b6cb0)](https://lodebar2026.github.io/dolce/en/)
-![Platform](https://img.shields.io/badge/platform-Web%20%7C%20macOS%20%7C%20Windows-555)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+Requires Node.js 22+:
 
-**What is jianpu?** Jianpu is the numbered notation widely used in China and across East Asia, especially for
-hymnals, choir books and folk songs. The digits `1`–`7` stand for the scale degrees do–ti, with `0` for a rest.
-Dots above or below a digit shift it by an octave, underlines halve the duration, and dashes extend it by a beat.
-Lyrics sit directly under the notes.
+```bash
+# Install dependencies
+npm ci
 
-## Quick start
+# Start local web dev server (standalone mobile demo at #/practice/demo)
+npm run dev
 
-| | Where | Notes |
-| :-: | --- | --- |
-| 🌐 | **[Live demo](https://lodebar2026.github.io/dolce/en/)** | Runs in the browser, nothing to install |
-| 🍎 | **[macOS download](https://github.com/lodebar2026/dolce/releases/latest)** (`.dmg`, Apple Silicon) | If macOS says the app "is damaged", see [below](#install) |
-| 🪟 | **[Windows download](https://github.com/lodebar2026/dolce/releases/latest)** (`x64-setup.exe`) | Installer for Windows 10/11 x64 |
+# Type-check, run web unit tests, and build
+npm run typecheck
+npm test
+npm run build
 
-The interface is available in **English and Chinese**: it follows your browser language and can be switched any time in **Settings → Other → Language**. English landing page: <https://lodebar2026.github.io/dolce/en/>.
-
-![A recognized staff-notation hymn side by side with its source image](docs/screenshot-en.png)
-
-<sub>A four-part hymn (<i>Holy, Holy, Holy</i>, public-domain score from the Open Hymnal Project) right after staff recognition, in <b>Side by side</b>: the source image on the left, the engraved score on the right; selecting a note boxes it on both.</sub>
-
-## Features
-
-**Editing**
-- **Source on the left, live score on the right.** The score is re-typeset as you type. Five text formats are
-  supported, each with syntax highlighting and diagnostics:
-  - **123**, the project's own jianpu format (see below)
-  - **JP-Word `.jpwabc`**
-  - **Plain-text jianpu scripts**: the *Fanqie* (番茄简谱) script language and the *Shigeben* (诗歌本) text score,
-    which the Shigeben app calls a "dynamic score"
-  - **ABC notation**
-  - **jianpu-ly `.jly`**, upstream jianpu-ly's text scores, which it typesets as LilyPond
-  - **Muse `.jcx`**, the script format of the Muse score editor (an ABC dialect)
-- **Visual editing.** Select, insert and change notes and marks directly on the score: scale degree or note name, step / semitone / octave, accidentals,
-  duration, extension dashes, barlines, slurs and ties, fermatas, accents, and line and page breaks. You can use
-  the keyboard, a context menu or a symbol palette, in the jianpu, staff and mixed views alike. Every edit is
-  written back to the source text and shares one undo history with the code editor. Key bindings follow common
-  notation software (↑↓ diatonic step, Alt+↑↓ semitone, Ctrl/⌘+↑↓ octave).
-- **Measure operations.** Insert, append and delete measures, merge or split them, change key, time signature and
-  tempo, and set barline styles, endings (voltas) and jump marks.
-- Lyric entry syllable by syllable (Space moves to the next note; typed Chinese characters are spread one per
-  note), chord symbols, text and dynamics; tuplets; copy and paste (rewritten by scale degree across formats) and
-  `R` to repeat a selection; jump by measure or to a measure number; transpose the whole piece or a selection.
-- **Selection readout.** Shows the part, measure and beat, pitch name and scale degree, and duration of the
-  selected element.
-- **Parts panel (choral scores).** Add, remove, reorder and rename parts, set clefs and transposing instruments,
-  split a closed score into separate parts (by voice or by chord) or merge them back, copy lyrics between parts,
-  hide parts in the staff and mixed views; mute, solo (for part practice) and per-part volume for playback; choose
-  which part supplies the jianpu melody and lyrics.
-- **Two-way navigation.** Clicking a note or lyric jumps to its place in the source, and the reverse. Measures
-  whose beats don't add up to the time signature are outlined in red.
-- **Simplified ↔ Traditional Chinese conversion** covers lyrics, titles and credits and leaves the music code
-  untouched.
-- **English and Chinese interface**, including the in-app Help; switch without reloading.
-
-**Optical music recognition (local, offline)**
-- **Jianpu recognition.** Drop in a photo, screenshot or scanned PDF of a jianpu score and it is recognized into
-  123. The result includes notes, durations, lyrics aligned syllable by syllable, and the title, credits and key.
-  Four-part scores are split into their voices. Everything runs locally in the browser or desktop app, and
-  images are never uploaded.
-- **Edit while reviewing.** Notes can be edited directly on the source-image overlay; changed, deleted and inserted
-  notes are marked in place. Notes and syllables the recognizer is unsure about are **highlighted in yellow**, and
-  you can step through them one by one (`F8` also visits measures with wrong beats, each red box showing the difference).
-- **Fixing recognition, the score-scanner way.** Move dynamics, text, lyric syllables and slur ends with `Alt+←/→`
-  or by **dragging them onto another note** (a whole run of offset lyrics is one step); re-read pitches in place after
-  correcting a misread **clef or key**; `Shift+G` selects a beamed group to add or remove a beam level; `Alt`+click the
-  source image to **add a missed note or barline**; right-click a staff in the staff overlay to **merge or split systems**,
-  with your edits put back note by note after the rebuild.
-- **Side by side.** Back in the typeset view, an optional "source snippet" window shows the original line of the
-  selected note, or a **side-by-side** panel shows the whole source page with selection linked both ways; the source
-  pane can be hidden so the image and the score split the screen.
-- **Source pages.** Before or after recognition, reorder, add, remove, rotate (90°) and crop the source images,
-  then recognize the whole piece again. If recognition fails, the start page offers "rotate / crop and retry".
-- **Source-image review.** Recognized symbols are overlaid on the binarized source image at their original
-  positions, so you can check note by note. Clicking a symbol jumps to its source text, and you can play the
-  score back in this view.
-- **Staff-notation recognition.** Staff PDFs with an intact text layer, as well as scanned or photographed staff
-  images and PDFs, are recognized into MusicXML, which opens in the staff and mixed views and can be edited on the
-  score. The source is shown as **ABC** by default (grand staves, chords and multiple voices included; anything ABC
-  can't hold switches to 123 etc. with a notice), and the format menu above the source switches between ABC, 123, the
-  jianpu formats and the MusicXML original at any time without re-recognizing; compare-with-original keeps working in
-  every format. Dropped images are routed to jianpu or staff recognition automatically (by looking for five-line staves),
-  or you can choose explicitly. If staves are assigned to the wrong parts, fix the mapping in the parts panel and
-  the score is rebuilt without re-recognizing.
-- **Lyrics cross-check.** The command-line recognizer (`omr-cli.mjs image --lyrics lyrics.txt`) can take the
-  song's lyric text as a reference. Look-alike characters are corrected from it and dropped characters filled
-  back in; anything else that disagrees (edition wording, extra or missing syllables, likely missed slurs, repeat
-  order) is listed for review rather than changed.
-- **Hymnal splitting.** `omr-cli.mjs split book.pdf -o songs/` turns a paged jianpu hymnal (scanned PDF or a
-  folder of page images) into one `number title.jpg` per song: pages holding several songs are cut at the titles,
-  songs running over pages are joined into one image with page numbers removed and system spacing kept even, and
-  the result is checked against the book's own table of contents for missing or duplicate numbers.
-
-**Typesetting**
-- **Four views:**
-  - *Projection*: repeats and verses are unrolled pass by pass, one verse per slide, for projection. In 123 files a `%%sing` order can pin down, pass by pass and line by line, which sections appear and with which verse.
-  - *Jianpu*: laid out as printed, with verses stacked under the notes, for print.
-  - *Staff*: Western staff notation.
-  - *Mixed*: staff notation with a jianpu layer on top.
-- **Phrase-aware re-layout.** Lines are re-broken using lyric punctuation and musical cues (fermatas, final
-  barlines, long notes, rests, slurs), or with a fixed number of bars per line (pickup bar not counted, existing
-  page breaks kept). The original line breaks can be restored with one click.
-- **Paper and styling.** Paper size, orientation, margins and header fonts are all adjustable. `.ss` style sheets
-  keep fonts, colors and layout consistent across a whole songbook.
-
-**Playback**
-- The score plays at its marked tempo, with a cursor that follows along. You can pause, drag the progress bar,
-  click a note to continue from there, set the speed from ×0.5 to ×2, and adjust per-voice volume.
-- Loop the selected passage (or the whole piece), and turn on a metronome that clicks every beat.
-
-**Save, Save As and Export**
-- **Save** writes back to the original format.
-- **Save As** converts between 123, JPWABC, ABC, Muse `.jcx` and the plain-text formats. Anything the target format can't hold
-  is listed before you confirm.
-- A recognized score is saved as a **recognition project** (`.dolce`): the source images, the recognition result
-  and the score being edited, all in one file. Reopen it to carry on proofreading against the source image without
-  recognizing again.
-- **Autosave.** Unsaved changes are kept as a local draft after a few seconds; after an unexpected close or reload
-  you are offered to restore it. With unsaved changes, opening another file, loading the sample, recognizing a new image
-  or closing the window asks first.
-- **Export** depends on the view:
-  - Score image as laid out: **vector PPTX** in the Projection view; every other view (Jianpu, Staff / Mixed, recognition proofing) gives **PNG** on long-image paper or **PDF** on paged paper.
-  - Also **MIDI**, **MusicXML** and (outside Staff / Mixed) **jianpu-ly text** (`.jly`).
-  - Exported MIDI carries the lyrics, verse by verse in singing order, so it can go straight into a
-    singing-voice synthesizer (e.g. X Studio).
-
-## The 123 format
-
-123 is the project's **primary jianpu format**: a **jianpu dialect of ABC notation**.
-
-- **Borrowed from ABC:** the header fields (`X:` `T:` `K:` `M:` `w:` …), repeats, endings, multiple voices and
-  play order.
-- **Replaced:** the note body uses jianpu digits instead of ABC letters.
-- **Why it works well:** it is plain UTF-8 text that is easy to write by hand, and it holds scores converted from
-  MusicXML, ABC, the plain-text formats and OMR without loss.
-
-```
-X:1
-T:Amazing Grace
-C:Words John Newton
-K:1=F
-M:3/4
-Q:1/4=76
-5, | 1 - 3_ 1_ | 3 - 2 | 1 - 6, | 5, - $
-w:A-ma-zing_ grace, how sweet the sound
-5, | 1 - 3_ 1_ | 3 - 2 | 5 - - | 5 - |]
-w:That saved a_ wretch like me!_
+# Run WeChat mini-program tests & static checks (import miniprogram/ in WeChat DevTools)
+npm test --prefix miniprogram
+npm run verify --prefix miniprogram
 ```
 
-In the lyrics, CJK characters take one note each and need no spaces. Latin words are split into syllables with `-`
-(`A-ma-zing`), and `_` holds a syllable over the next note.
+Rebuild the WeChat vendor bundles whenever shared TypeScript core modules or the built-in demo score change:
 
-- Full specification (in Chinese): [docs/格式/123格式.md](docs/格式/123格式.md)
-- In the app, **Help → 123 format** walks through each construct with live-rendered examples.
+```bash
+node scripts/build-wechat-vendor.mjs
+```
 
-## Supported formats
+Documentation pointers:
+- Choir web & desktop: [Setup & Deployment](docs/choir/RUNNING.md) · [Data Contracts](docs/choir/CONTRACTS.md) · [Status](docs/choir/STATUS.md) · [Device Acceptance](docs/choir/DEVICE-ACCEPTANCE.md)
+- WeChat mini program: [Overview](docs/wechat/README.md) · [Plan](docs/wechat/PLAN.md) · [Architecture](docs/wechat/ARCHITECTURE.md) · [Status](docs/wechat/STATUS.md) · [Running](docs/wechat/RUNNING.md)
+- Core engine architecture (Chinese): [docs/架构.md](docs/架构.md) · [docs/模块/](docs/模块/)
 
-| Format | Extensions | Open | Edit | Save / Save As | Notes |
-| --- | --- | :-: | :-: | :-: | --- |
-| 123 | `.123` | ✅ | ✅ | ✅ | Primary jianpu format |
-| JP-Word | `.jpwabc` | ✅ | ✅ | ✅ | Opens and saves files JP-Word can read |
-| Plain-text jianpu | `.jps` `.pu` `.fq` `.txt` | ✅ | ✅ | ✅ | Fanqie and Shigeben dialects, detected automatically |
-| ABC | `.abc` | ✅ | ✅ | ✅ | Voices, repeats, endings, chords, ornaments… |
-| MusicXML | `.xml` `.musicxml` | ✅ | ✅ (directly on the score) | ✅ | Notes, measures, lyrics and titles can be edited on the score in every view; opened as ABC source by default (Settings can pick 123 etc. or keep MusicXML), and the format menu switches back to the original |
-| Image / PDF | `.png` `.jpg` `.webp` `.pdf` | OMR | — | — | Jianpu images and scanned PDFs; staff PDFs, scanned or photographed staff notation |
-| jianpu-ly | `.jly` | ✅ | ✅ | ✅ (Save; use Export to write `.jly`, Save As does not offer it) | Upstream [jianpu-ly](https://github.com/ssb22/jianpu-ly) text scores: opened and edited as jianpu — notes, durations, octaves, accidentals, marks, lyrics and line breaks can be changed on the score (measures and chord names in the source pane); export hands the file to the upstream preprocessor for LilyPond (`.ly`) |
-| Muse jianpu | `.jcx` | ✅ | ✅ | ✅ | Muse score editor scripts (an ABC dialect): reads files from old and new Muse versions (GBK / BIG5 / UTF-8) and saves GBK files that both can open, so recognition can output Muse jianpu directly (click-to-compare with the source image still works) and the checked score can be handed to Muse. Only jianpu and staff tracks are read |
-| Recognition project | `.dolce` | ✅ | ✅ | ✅ | Source images + recognition result + the score being edited; reopens without recognizing again |
+## Current Status & Scope
 
-## Install
+- **Web choir workflow**: SATB mapping, mixed PDF/PNG export, isolated piano MP3/MIDI export, 360px mobile practice UI, and local Supabase sharing E2E pass automated checks. Production cloud setup and physical-phone / human singing validation remain pending ([STATUS.md](docs/choir/STATUS.md)).
+- **WeChat mini program**: Shared performance planning, MusicXML / `.dolcechoir` / scanned jianpu PDF import, SATB preview, and practice flow are connected; vector staff PDF recognition/proofing, high-fidelity PDF score export, and physical WeChat device checks are in progress ([docs/wechat/STATUS.md](docs/wechat/STATUS.md)).
 
-- **Web** (no install): <https://lodebar2026.github.io/dolce/en/>
-- **macOS** (Apple Silicon, `Dolce_<version>_aarch64.dmg`) and **Windows** (x64,
-  `Dolce_<version>_x64-setup.exe`): [latest release](https://github.com/lodebar2026/dolce/releases/latest)
-- **"Dolce is damaged" on macOS?** The app is not signed with an Apple developer certificate. Move it to
-  Applications, then run this once in Terminal:
+## Acknowledgements & License
 
-  ```
-  xattr -cr /Applications/Dolce.app
-  ```
+Licensed under the **MIT License** (see [LICENSE](LICENSE)). Built upon the open-source project **[Dolce (悦谱)](https://github.com/lodebar2026/dolce)** (MIT License, Copyright (c) 2026 lodebar2026), with thanks to the upstream author and the following projects and assets:
 
-  More details (in Chinese) are in [docs/macOS-打不开.md](docs/macOS-打不开.md).
+- **[Dolce](https://github.com/lodebar2026/dolce)** (MIT) — core score model, 123 / multi-format parsers, offline OMR, and engraving engines
+- **[Bravura / SMuFL](https://github.com/steinbergmedia/bravura)** (Steinberg, SIL OFL 1.1) — music font and glyph metadata (not covered by MIT; see [LICENSE](LICENSE))
+- **FluidR3 GM Piano Samples** (Frank Wen / midi-js-soundfonts, CC BY 3.0) — bundled offline piano samples
+- **[Pitchy](https://github.com/ianprime0509/pitchy)** (0BSD) — MPM fundamental-frequency detection
+- **[lamejs](https://github.com/zhuker/lamejs)** (LGPL-3.0) — local browser MP3 encoder worker
+- **[fflate](https://github.com/101arrowz/fflate)** (MIT), **[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)** (Apache-2.0), **[onnxruntime-web](https://github.com/microsoft/onnxruntime)**, **[pdf.js](https://mozilla.github.io/pdf.js/)**, **[CodeMirror 6](https://codemirror.net/)**, **[Tauri 2](https://tauri.app/)**, **[Vite](https://vite.dev/)**, and **[TypeScript](https://www.typescriptlang.org/)**
 
-## Development
-
-The developer docs are in Chinese:
-- Tech stack, build commands, layering and module map: [docs/架构.md](docs/架构.md)
-- Requirements and per-module pages: [docs/](docs/)
-
-Regression scripts and test corpora are not part of this repository.
-
-## Acknowledgements
-
-- [open-fanqie](https://github.com/Linho1219/open-fanqie) (MIT): a third-party open-source parser and renderer
-  for Fanqie jianpu scripts. The script spec is at <https://fqdoc.linho.cc/>.
-- The [ABC notation standard](https://abcnotation.com/wiki/abc:standard:v2.1): the basis for the fields and
-  structure of the 123 format.
-- [Bravura / SMuFL](https://github.com/steinbergmedia/bravura) (Steinberg, SIL OFL): music font and glyph metadata.
-- [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) (Apache-2.0): recognition models for digits and lyrics
-  in OMR, run with [onnxruntime-web](https://github.com/microsoft/onnxruntime).
-- Editor, desktop shell and build: [CodeMirror 6](https://codemirror.net/), [Tauri 2](https://tauri.app/),
-  [Vite](https://vite.dev/) and [TypeScript](https://www.typescriptlang.org/).
-- Libraries:
-  - [opencc-js](https://github.com/nk2028/opencc-js): Simplified/Traditional conversion
-  - [pdf.js](https://mozilla.github.io/pdf.js/): PDF rasterization
-  - [jsPDF](https://github.com/parallax/jsPDF): PDF export
-  - [smplr](https://github.com/danigb/smplr): playback sampler
-  - [FluidR3 GM](https://github.com/gleitz/midi-js-soundfonts): the piano sound used for playback (CC BY 3.0)
-  - [fflate](https://github.com/101arrowz/fflate): PPTX packaging
-  - [opentype.js](https://opentype.js.org/): glyph outlines
-
-## License
-
-The code is licensed under MIT (see [LICENSE](LICENSE)). The bundled Bravura font is licensed under the SIL OFL
-(see `public/redist`), and the bundled piano sound (FluidR3 GM) under CC BY 3.0
-(see `public/redist/soundfont/LICENSE.txt`). Third-party dependencies are licensed under their own terms.
+Full dependency and WeChat package license inventories are maintained in [docs/choir/DEPENDENCIES.md](docs/choir/DEPENDENCIES.md) and [docs/wechat/LICENSES.md](docs/wechat/LICENSES.md).

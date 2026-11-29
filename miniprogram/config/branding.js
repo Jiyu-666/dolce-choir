@@ -3,10 +3,10 @@
  * 后续改名或调整文案只需修改本文件（app.json 的 navigationBarTitleText 同步改一处）。
  */
 module.exports = {
-  appName: '石榴籽练唱器',
-  appNameEn: 'Shiliuzi Choir Practice',
+  appName: 'Red Choir',
+  appNameEn: 'Red Choir',
   home: {
-    title: '石榴籽练唱器',
+    title: 'Red Choir',
     subtitle: '选一个声部，跟着谱面练唱。',
     startButton: '选曲练唱',
     importButton: '导入谱子',
@@ -17,7 +17,7 @@ module.exports = {
   },
   en: {
     home: {
-      title: 'Shiliuzi Choir Practice',
+      title: 'Red Choir',
       subtitle: 'Choose a voice part and sing along with the score.',
       startButton: 'Choose a song',
       importButton: 'Import a score',
@@ -187,7 +187,7 @@ module.exports = {
   },
   about: {
     title: '关于与开源许可',
-    intro: '石榴籽练唱器是 Dolce 合唱练唱项目的微信小程序适配版，面向合唱团分声部练习。歌声只在你的手机上分析，不上传录音或成绩。',
+    intro: 'Red Choir 是面向合唱团日常分声部练习的微信小程序（基于开源项目 Dolce 二次开发）。歌声只在你的手机上分析，不上传录音或成绩。',
     upstreamTitle: '来源说明',
     upstream: [
       '上游项目：悦谱 Dolce（lodebar2026/dolce），MIT License，Copyright (c) 2026 lodebar2026。',
