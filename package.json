@@ -3,11 +3,11 @@
   "private": true,
   "version": "0.8.6",
   "type": "module",
-  "description": "开源简谱编辑与排版器：123 简谱格式、谱面可视化编辑、.jpwabc 与文本谱（番茄简谱 / 诗歌本动态谱）、ABC、MusicXML；本地识谱（简谱图片/PDF、五线谱 PDF）、简谱·五线谱混排、试听与 PPTX/MIDI/MusicXML/PDF/PNG 导出 · An open-source jianpu (numbered musical notation) editor & typesetter.",
-  "homepage": "https://lodebar2026.github.io/dolce/",
+  "description": "Red Choir：面向合唱团日常排练的四声部（SATB）简谱＋五线谱混排制谱、分声部钢琴伴奏导出与手机/微信小程序练唱工具 · SATB choral rehearsal workbench & WeChat mini program (built on Dolce, MIT).",
+  "homepage": "https://github.com/Jiyu-666/red-choir",
   "repository": {
     "type": "git",
-    "url": "https://github.com/lodebar2026/dolce.git"
+    "url": "https://github.com/Jiyu-666/red-choir.git"
   },
   "author": "lodebar2026",
   "license": "MIT",

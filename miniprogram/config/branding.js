@@ -191,8 +191,7 @@ module.exports = {
     upstreamTitle: '来源说明',
     upstream: [
       '上游项目：悦谱 Dolce（lodebar2026/dolce），MIT License，Copyright (c) 2026 lodebar2026。',
-      '合唱扩展：Jiyu-666/dolce-choir（feat/choir-v1），同上游 MIT。',
-      '微信适配：feat/wechat-miniprogram 分支，同上游 MIT。',
+      '本项目仓库：Jiyu-666/red-choir（Red Choir），同上游 MIT。',
     ],
     licenseTitle: '开源许可',
     licenses: [

@@ -21,7 +21,7 @@ jobs:
       - run: npm run test:build-config
       - run: npm run build
         env:
-          BASE_PATH: /dolce-choir/
+          BASE_PATH: /red-choir/
       - run: npx playwright install --with-deps chromium
       - run: npm run test:pages
       - run: npm run test:browser

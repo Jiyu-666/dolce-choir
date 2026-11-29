@@ -18,7 +18,7 @@ function soloPitches(bytes){
   }
   assert.deepEqual(programs,[0],'Solo is not GM piano');return pitches;
 }
-const base='/dolce-choir/',origin='http://127.0.0.1:1422',url=origin+base;
+const base='/red-choir/',origin='http://127.0.0.1:1422',url=origin+base;
 const server=await preview({configFile:false,base,build:{outDir:'out/dist'},preview:{host:'127.0.0.1',port:1422,strictPort:true}});
 const served=[];server.httpServer.prependListener('request',request=>served.push(request.url));
 let browser;
