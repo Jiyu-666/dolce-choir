@@ -3,7 +3,7 @@
 Read `docs/choir/{PLAN,CONTRACTS,STATUS,ACCEPTANCE}.md`, `CLAUDE.md`, and the relevant upstream module documentation before editing. Inspect branch, commit and dirty files; never overwrite another person's edits.
 
 ## Scope and sequence
-The T00–T13 sequence covers the web and desktop choir work. For WeChat, use `docs/wechat/PLAN.md` for the current scope and `docs/wechat/STATUS.md` for evidence. `docs/wechat/archive/` records the previous adaptation.
+The T00–T13 sequence covers the web and desktop choir work. For WeChat, use `docs/wechat/PLAN.md` for the current scope and `docs/wechat/STATUS.md` for evidence. Earlier WeChat handoff records remain in Git history (`0460dff1`).
 
 T00 fork → T01 public checks → T02 voice normalization → T03 setup/project → T04 performance time → T05 mixed layout → T06 MP3/MIDI → T07 practice transport → T08 microphone → T09 comparison → T10 mobile → T11 sharing → T12 deployment → T13 physical-device acceptance.
 Missing cloud credentials or physical devices block only dependent verification. Do useful independent work; never claim unavailable verification passed.

@@ -198,7 +198,7 @@ else if (appNameMatch[1] !== appJson.window?.navigationBarTitleText) {
 
 const projectConfig = jsonOf.get(path.join(MP, 'project.config.json')) || {};
 if (projectConfig.appid === 'touristappid' || !projectConfig.appid) {
-  warn('工程配置', 'project.config.json 仍是 touristappid；WorkBuddy 预览可用，但微信开发者工具打开与真机预览需要真实 AppID');
+  warn('工程配置', 'project.config.json 仍是 touristappid；仅用于本地游客调试，真机预览、上传与提审需要真实 AppID');
 }
 
 // 微信开发者工具 CLI 只按官方默认位置判断存在性，不启动任何进程（Skill 约定）

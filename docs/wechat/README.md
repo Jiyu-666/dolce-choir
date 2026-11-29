@@ -9,6 +9,5 @@
 | 当前做到了哪一步 | [STATUS.md](STATUS.md) |
 | 开发者工具导入与测试 | [RUNNING.md](RUNNING.md) |
 | 设备能力记录和第三方许可 | [SPIKE-RESULTS.md](SPIKE-RESULTS.md) · [LICENSES.md](LICENSES.md) |
-| 旧版交付与迁移记录 | [archive/](archive/README.md) |
 
-小程序运行目录是 `miniprogram/`。网页版及桌面版从仓库根目录构建，共享 TypeScript 音乐核心在 `src/`。代码复用边界及上游来源见 [架构说明](ARCHITECTURE.md)。
+小程序运行目录是 `miniprogram/`。网页版及桌面版从仓库根目录构建，共享 TypeScript 音乐核心在 `src/`。代码复用边界及上游来源见 [架构说明](ARCHITECTURE.md)。早期多轮交接记录保留于 Git 历史（提交 `0460dff1`）。

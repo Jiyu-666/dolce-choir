@@ -6,6 +6,20 @@
 
 **WeChat mini program development** · See the [mini program guide](docs/wechat/README.md) for the release scope, code structure and setup.
 
+## Core functional modules
+
+| Module | Paths | Responsibility |
+| --- | --- | --- |
+| Web choir & practice | `src/choir/`, `public/choir/` | SATB role mapping, shared `PerformancePlan`, solo piano MP3/MIDI export, mobile practice and pitch/rhythm comparison |
+| WeChat mini program | `miniprogram/`, `src/wechat/` | Native mini-program pages and runtime adapters sharing TS core via `scripts/build-wechat-vendor.mjs` |
+| Score model & timing | `src/model/`, `src/score/` | Authoritative `ScoreDoc`, MusicXML read/write, repeat expansion and piecewise `TempoClock` |
+| OMR recognition engines | `src/staffomr/`, `src/outlineomr/`, `src/rasteromr/`, `src/omr/`, `src/omrkit/` | Vector/outlined/raster staff PDF recognition and numbered-notation image OMR |
+| Engraving & mixed layout | `src/mixed/`, `src/layout/`, `src/pdflayout/`, `src/jianpu/`, `src/engrave/` | Staff, jianpu and SATB mixed layout, SVG rendering and PDF/PNG/PPTX export |
+| Editor & notation formats | `src/editor/`, `src/abcfamily/`, `src/fanqie/`, `src/jpword/`, `src/jly/`, `src/convert/` | 123 / ABC / JP-Word / text-score / jianpu-ly editing and conversion |
+| Sharing backend | `supabase/` | Practice-package anonymous link resolution, auth checks and revocation (Edge Function + migrations) |
+| Desktop shell & native tools | `src-tauri/`, `native/`, `tools/` | Tauri 2 desktop wrapper and local text-measurement/OCR utilities |
+| Tests & verification | `tests/choir/`, `tests/wechat/`, `tests/browser/`, `tests/integration/`, `scripts/` | Music-semantics unit tests, mini-program host tests and static verifier, browser and sharing integration checks |
+
 > **Dolce** (悦谱) is an open-source editor and typesetter for **jianpu** (Chinese numbered musical notation) and
 > staff notation: write, recognize, typeset, play back and export scores — in the browser with nothing to install, or as a Windows / macOS desktop app.
 

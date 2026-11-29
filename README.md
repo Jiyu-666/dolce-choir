@@ -6,6 +6,20 @@
 
 **微信小程序开发** · 石榴籽练唱器的首版范围、代码分层和运行方式见 [小程序开发入口](docs/wechat/README.md)。
 
+## 核心功能模块
+
+| 模块 | 路径 | 职责 |
+| --- | --- | --- |
+| 合唱网页端与练唱 | `src/choir/`、`public/choir/` | SATB 声部映射、统一演奏计划、钢琴 MP3/MIDI 导出、手机练唱与音准对比 |
+| 微信小程序（石榴籽练唱器） | `miniprogram/`、`src/wechat/` | 原生小程序页面与适配层，通过 `scripts/build-wechat-vendor.mjs` 复用共享 TS 核心 |
+| 乐谱模型与演奏时钟 | `src/model/`、`src/score/` | `ScoreDoc` 统一模型、MusicXML 读写、反复展开与拍秒时钟 `TempoClock` |
+| 识谱引擎（OMR） | `src/staffomr/`、`src/outlineomr/`、`src/rasteromr/`、`src/omr/`、`src/omrkit/` | 五线谱矢量/转曲/位图 PDF 识别与简谱图像识别 |
+| 排版与混排渲染 | `src/mixed/`、`src/layout/`、`src/pdflayout/`、`src/jianpu/`、`src/engrave/` | 五线谱、简谱与四声部混排布局、SVG 渲染及 PDF/PNG/PPTX 导出 |
+| 编辑器与多格式解析 | `src/editor/`、`src/abcfamily/`、`src/fanqie/`、`src/jpword/`、`src/jly/`、`src/convert/` | 123 / ABC / JP-Word / 文本谱 / jianpu-ly 源码编辑与互转 |
+| 分享后端 | `supabase/` | 合唱练习包匿名链接分发、权限校验与撤回服务（Edge Function + 迁移） |
+| 桌面外壳与原生辅助 | `src-tauri/`、`native/`、`tools/` | Tauri 2 桌面应用封装与本地度量/OCR 辅助工具 |
+| 测试与校验 | `tests/choir/`、`tests/wechat/`、`tests/browser/`、`tests/integration/`、`scripts/` | 音乐语义单测、小程序模拟宿主测试与静态自检、浏览器及分享集成测试 |
+
 > 开源的简谱与五线谱编辑、识谱与排版工具：写谱、识谱、排版、试听、导出，浏览器即开即用，也有 Windows / macOS 桌面版；界面中英双语。
 
 [![Release](https://img.shields.io/github/v/release/lodebar2026/dolce?display_name=tag)](https://github.com/lodebar2026/dolce/releases)
