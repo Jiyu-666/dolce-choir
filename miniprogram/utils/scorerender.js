@@ -12,6 +12,7 @@ const {
   ledgerLinesAbove,
   ledgerLinesBelow,
   visibleRange,
+  getScoreCoreSync,
 } = require('./scorelayout.js');
 
 const COLORS = {
@@ -215,4 +216,264 @@ function renderVisible(ctx, score, scrollTop, viewportHeight, options) {
   };
 }
 
-module.exports = { COLORS, renderSystem, renderVisible };
+function matOf(item) {
+  const a = item.matrix && item.matrix.mat ? item.matrix.mat : [1, 0, 0, 0, 1, 0];
+  return [a[0], a[3], a[1], a[4], a[2], a[5]];
+}
+
+function concatMat(m, n) {
+  return [
+    m[0] * n[0] + m[2] * n[1],
+    m[1] * n[0] + m[3] * n[1],
+    m[0] * n[2] + m[2] * n[3],
+    m[1] * n[2] + m[3] * n[3],
+    m[0] * n[4] + m[2] * n[5] + m[4],
+    m[1] * n[4] + m[3] * n[5] + m[5],
+  ];
+}
+
+function applyX(m, x, y) {
+  return m[0] * x + m[2] * y + m[4];
+}
+
+function applyY(m, x, y) {
+  return m[1] * x + m[3] * y + m[5];
+}
+
+function scaleOfMat(m) {
+  return Math.hypot(m[0], m[1]) || 1;
+}
+
+function argbCss(argb, fallback) {
+  if (typeof argb !== 'number') return fallback || COLORS.ink;
+  const a = (argb >>> 24) & 0xff;
+  const r = (argb >>> 16) & 0xff;
+  const g = (argb >>> 8) & 0xff;
+  const b = argb & 0xff;
+  if (a === 0xff) return `rgb(${r},${g},${b})`;
+  return `rgba(${r},${g},${b},${(a / 255).toFixed(3)})`;
+}
+
+function isHighlightedChoirLabel(text, highlightRole) {
+  if (!highlightRole || !text) return false;
+  return text === highlightRole || text.indexOf(highlightRole + ' · ') === 0;
+}
+
+/**
+ * 将布局页面树（PageItem）直接绘制到 Canvas 2D（零 wx.loadFontFace 依赖）：
+ * SMuFL 记号走 Bravura/BravuraText 预提取轮廓 M/L/C/Z，其余线条/曲线/文本原样绘制。
+ */
+function renderPageToCanvas(ctx, page, options) {
+  const opts = options || {};
+  const core = opts.core || getScoreCoreSync();
+  if (!core) throw new Error('排版分包尚未加载，无法渲染五线谱页');
+  if (!page || !page.root) {
+    return { lines: 0, paths: 0, smuflGlyphs: 0, texts: 0, systemsDrawn: 0, systemsSkipped: 0 };
+  }
+
+  const displayScale = Number.isFinite(opts.displayScale) ? opts.displayScale : 1;
+  const ptPerUnit = (page.geometry && page.geometry.ptPerUnit) || 1;
+  const k = ptPerUnit * displayScale;
+  const offX = opts.offsetX || 0;
+  const offY = opts.offsetY || 0;
+  const baseMat = [k, 0, 0, k, offX, offY];
+
+  const hasCull = Number.isFinite(opts.cullTop) && Number.isFinite(opts.cullBottom);
+  const cullTop = hasCull ? opts.cullTop : -Infinity;
+  const cullBottom = hasCull ? opts.cullBottom : Infinity;
+  const cullMargin = Number.isFinite(opts.cullMargin) ? opts.cullMargin : 90;
+
+  const stats = {
+    lines: 0,
+    paths: 0,
+    smuflGlyphs: 0,
+    texts: 0,
+    systemsDrawn: 0,
+    systemsSkipped: 0,
+  };
+
+  const visitor = {
+    descend(it, parent) {
+      return concatMat(parent, matOf(it));
+    },
+    descendChildren(it, m) {
+      if (hasCull && it.classes && it.classes.has('staff-system') && it.data) {
+        const yTop = applyY(m, 0, it.data.top) - cullMargin;
+        const yBot = applyY(m, 0, it.data.bottom) + cullMargin;
+        if (yBot < cullTop || yTop > cullBottom) {
+          stats.systemsSkipped += 1;
+          return false;
+        }
+        stats.systemsDrawn += 1;
+      }
+      return true;
+    },
+    line(it, m) {
+      const x1 = applyX(m, it.p0.x, it.p0.y);
+      const y1 = applyY(m, it.p0.x, it.p0.y);
+      const x2 = applyX(m, it.p1.x, it.p1.y);
+      const y2 = applyY(m, it.p1.x, it.p1.y);
+      ctx.strokeStyle = argbCss(it.strokeColor, COLORS.ink);
+      ctx.lineWidth = Math.max(0.5, (it.strokeWidth || 1) * scaleOfMat(m));
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      stats.lines += 1;
+    },
+    path(it, m) {
+      const segs = it.segs || [];
+      if (!segs.length) return;
+      ctx.beginPath();
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        const pts = seg.pts || [];
+        if (seg.op === 'M' && pts.length >= 2) {
+          ctx.moveTo(applyX(m, pts[0], pts[1]), applyY(m, pts[0], pts[1]));
+        } else if (seg.op === 'L' && pts.length >= 2) {
+          ctx.lineTo(applyX(m, pts[0], pts[1]), applyY(m, pts[0], pts[1]));
+        } else if (seg.op === 'C' && pts.length >= 6) {
+          if (typeof ctx.bezierCurveTo === 'function') {
+            ctx.bezierCurveTo(
+              applyX(m, pts[0], pts[1]),
+              applyY(m, pts[0], pts[1]),
+              applyX(m, pts[2], pts[3]),
+              applyY(m, pts[2], pts[3]),
+              applyX(m, pts[4], pts[5]),
+              applyY(m, pts[4], pts[5]),
+            );
+          } else {
+            ctx.lineTo(applyX(m, pts[4], pts[5]), applyY(m, pts[4], pts[5]));
+          }
+        } else if (seg.op === 'Z') {
+          if (typeof ctx.closePath === 'function') ctx.closePath();
+        }
+      }
+      if (it.fill) {
+        ctx.fillStyle = argbCss(it.fillColor, COLORS.ink);
+        ctx.fill();
+      }
+      if (it.stroke) {
+        ctx.strokeStyle = argbCss(it.strokeColor, COLORS.ink);
+        ctx.lineWidth = Math.max(0.5, (it.strokeWidth || 1) * scaleOfMat(m));
+        ctx.stroke();
+      }
+      stats.paths += 1;
+    },
+    text(it, m) {
+      if (!it.text) return;
+      const family = (it.font && it.font.family) || 'sans-serif';
+      if (family === 'Bravura' || family === 'Bravura Text') {
+        const table = family === 'Bravura Text' ? core.SMUFL_TEXT_PATHS : core.SMUFL_PATHS;
+        const fontSize = (it.font && it.font.size) || 40;
+        const gScale = fontSize / 1000;
+        let penX = 0;
+        ctx.fillStyle = argbCss(it.color, COLORS.ink);
+        for (const ch of it.text) {
+          const outline = table[ch] || core.SMUFL_PATHS[ch] || core.SMUFL_TEXT_PATHS[ch];
+          if (outline && outline.d) {
+            ctx.beginPath();
+            core.traceSvgPath(outline.d, {
+              moveTo(gx, gy) {
+                const lx = penX + gx * gScale;
+                const ly = gy * gScale;
+                ctx.moveTo(applyX(m, lx, ly), applyY(m, lx, ly));
+              },
+              lineTo(gx, gy) {
+                const lx = penX + gx * gScale;
+                const ly = gy * gScale;
+                ctx.lineTo(applyX(m, lx, ly), applyY(m, lx, ly));
+              },
+              bezierCurveTo(x1, y1, x2, y2, x, y) {
+                const lx1 = penX + x1 * gScale, ly1 = y1 * gScale;
+                const lx2 = penX + x2 * gScale, ly2 = y2 * gScale;
+                const lx = penX + x * gScale, ly = y * gScale;
+                if (typeof ctx.bezierCurveTo === 'function') {
+                  ctx.bezierCurveTo(
+                    applyX(m, lx1, ly1),
+                    applyY(m, lx1, ly1),
+                    applyX(m, lx2, ly2),
+                    applyY(m, lx2, ly2),
+                    applyX(m, lx, ly),
+                    applyY(m, lx, ly),
+                  );
+                } else {
+                  ctx.lineTo(applyX(m, lx, ly), applyY(m, lx, ly));
+                }
+              },
+              closePath() {
+                if (typeof ctx.closePath === 'function') ctx.closePath();
+              },
+            });
+            ctx.fill();
+            stats.smuflGlyphs += 1;
+          }
+          penX += (outline ? outline.adv : 500) * gScale;
+        }
+        return;
+      }
+
+      const fontSizePt = Math.max(6, ((it.font && it.font.size) || 10) * scaleOfMat(m));
+      const bold = !!(it.font && it.font.bold);
+      const italic = !!(it.font && it.font.italic);
+      const highlighted = isHighlightedChoirLabel(it.text, opts.highlightRole);
+      ctx.fillStyle = highlighted ? COLORS.highlight : argbCss(it.color, COLORS.ink);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSizePt.toFixed(2)}px sans-serif`;
+
+      const chars = [...it.text];
+      if (it.charXs && it.charXs.length === chars.length) {
+        for (let i = 0; i < chars.length; i++) {
+          ctx.fillText(chars[i], applyX(m, it.charXs[i], 0), applyY(m, it.charXs[i], 0));
+        }
+      } else {
+        ctx.fillText(it.text, applyX(m, 0, 0), applyY(m, 0, 0));
+      }
+      stats.texts += 1;
+    },
+  };
+
+  core.walkPageItem(page.root, baseMat, visitor);
+  return stats;
+}
+
+/**
+ * 全语义谱面可视区渲染：支持连续长谱滚动（±1 屏裁剪）与逐页分页浏览。
+ */
+function renderVisibleFull(ctx, fullLayout, scrollTop, viewportHeight, options) {
+  const opts = options || {};
+  const pages = fullLayout && fullLayout.pages ? fullLayout.pages : [];
+  const pageIndex = Math.max(0, Math.min(pages.length - 1, opts.pageIndex || 0));
+  const page = pages[pageIndex];
+  const width = opts.width || (page ? page.widthPt : 360);
+  const top = scrollTop || 0;
+  const pad = Number.isFinite(opts.paddingScreens) ? opts.paddingScreens : 1;
+
+  ctx.save();
+  if (typeof ctx.clearRect === 'function') ctx.clearRect(0, 0, width, viewportHeight);
+  ctx.translate(0, -top);
+
+  const stat = page
+    ? renderPageToCanvas(ctx, page, {
+        ...opts,
+        cullTop: top - pad * viewportHeight,
+        cullBottom: top + (1 + pad) * viewportHeight,
+      })
+    : { lines: 0, paths: 0, smuflGlyphs: 0, texts: 0, systemsDrawn: 0, systemsSkipped: 0 };
+
+  ctx.restore();
+  return {
+    pageNo: page ? page.pageNo : 0,
+    pageCount: pages.length,
+    ...stat,
+  };
+}
+
+module.exports = {
+  COLORS,
+  renderSystem,
+  renderVisible,
+  renderPageToCanvas,
+  renderVisibleFull,
+};

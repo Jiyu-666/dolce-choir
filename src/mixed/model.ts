@@ -3643,6 +3643,7 @@ export function tiedEnds(
   obj: Tied,
   forceNota?: Notation,
 ): ArcEnds | null {
+  if (!sys.measures.length) return null;
   const begin = sys.beginTick();
   const end = sys.endTick();
   if (fGe(obj.startTick, end)) return null;
@@ -3651,15 +3652,17 @@ export function tiedEnds(
   const hasPrev = fLt(obj.startTick, begin);
   const hasNext = fGe(obj.endTick, end);
 
-  const chl = obj.startChord();
-  const chr = obj.endChord();
+  const chl = obj.startNote?.chord ?? null;
+  const chr = obj.endNote?.chord ?? null;
+  const refChT = chl ?? chr;
+  if (!refChT || !refChT.notes.length) return null;
   let ntl = obj.startNote;
   let ntr = obj.endNote;
 
   if (hasPrev) { ntl = null; }
-  else if (hasNext) { ntr = null; }
+  if (hasNext) { ntr = null; }
 
-  let nota = chl.notes[0].partStaff().getNotation(chl.tick());
+  let nota = refChT.notes[0].partStaff().getNotation(hasPrev && hasNext ? begin : refChT.tick());
   if (forceNota !== undefined) nota = forceNota;
 
   let above = obj.above;
@@ -3668,21 +3671,24 @@ export function tiedEnds(
   if (nota === Notation.JianPu || nota === Notation.Mixed) {
     above = true;
     // 简谱弧跨系统两截都画（同另两条简谱路），敞口那端在下面补
-    if (chr.voice > 1 && hasPrev) return null;
-    const [pl, pr] = slurTiedPosForJp(eng, hasPrev ? null : chl, hasNext ? null : chr);
+    if (chr && chr.voice > 1 && hasPrev) return null;
+    const jpL = hasPrev && hasNext ? refChT : (hasPrev ? null : chl);
+    const jpR = hasPrev && hasNext ? refChT : (hasNext ? null : chr);
+    const [pl, pr] = slurTiedPosForJp(eng, jpL, jpR);
     plx = pl.x; ply = pl.y;
     prx = pr.x; pry = pr.y;
   } else {
-    if (ntl) {
+    if (ntl && chl) {
       const rx = ntl.rightXForTie(eng.meta) + 3;
       plx = rx + chl.measure.xpos();
     }
-    if (ntr) {
+    if (ntr && chr) {
       prx = ntr.x - 3 + chr.measure.xpos();
     }
 
-    const nt = ntl ?? ntr!;
-    const ch = ntl ? chl : chr;
+    const nt = ntl ?? ntr ?? obj.startNote ?? obj.endNote;
+    if (!nt) return null;
+    const ch = ntl && chl ? chl : ntr && chr ? chr : refChT;
     const stfY = ch.measure.staffY(nt.staff);
     ply = pry = nt.cy() + stfY;
 
@@ -3691,21 +3697,21 @@ export function tiedEnds(
       pry = ply;
       let xOffLeft = false;
       const four = new Fraction(4);
-      if (fLt(chl.noteType, four)) {
+      if (chl && fLt(chl.noteType, four)) {
         xOffLeft = chl.stemUp !== above;
       } else {
         xOffLeft = true;
       }
-      if (ntl && xOffLeft) {
+      if (ntl && chl && xOffLeft) {
         plx = ntl.cx(eng.meta) + chl.measure.xpos();
       }
       let xOffRight = false;
-      if (fLt(chr.noteType, four)) {
+      if (chr && fLt(chr.noteType, four)) {
         if (chr.stemUp) xOffRight = true;
       } else {
         xOffRight = true;
       }
-      if (ntr && xOffRight) {
+      if (ntr && chr && xOffRight) {
         prx = ntr.cx(eng.meta) + chr.measure.xpos();
       }
     }
@@ -3727,6 +3733,7 @@ export function slurEnds(
   slur: Slur,
   forceNota?: Notation,
 ): ArcEnds | null {
+  if (!sys.measures.length) return null;
   const begin = sys.beginTick();
   const end = sys.endTick();
   if (fGe(slur.startTick, end)) return null;
@@ -3736,12 +3743,31 @@ export function slurEnds(
   const hasPrev = fLt(slur.startTick, begin);
   const hasNext = fGe(slur.endTick, end);
 
-  let chl = hasPrev ? null : slur.startChord();
-  let chr = hasNext ? null : slur.endChord();
+  let chl = hasPrev ? null : (slur.startNote?.chord ?? null);
+  let chr = hasNext ? null : (slur.endNote?.chord ?? null);
 
-  const refCh = chl ?? chr!;
-  let nota = refCh.notes[0].partStaff().getNotation(refCh.tick());
+  const refCh = chl ?? chr ?? slur.startNote?.chord ?? slur.endNote?.chord ?? null;
+  if (!refCh || !refCh.notes.length) return null;
+  let nota = refCh.notes[0].partStaff().getNotation(hasPrev && hasNext ? begin : refCh.tick());
   if (forceNota !== undefined) nota = forceNota;
+
+  const findMidSpanChords = (jpOnly: boolean): [ChordLayout | null, ChordLayout | null] => {
+    const part = refCh.measure.part;
+    const stf = slur.startNote!.staff;
+    let first: ChordLayout | null = null;
+    let last: ChordLayout | null = null;
+    for (const mif of sys.measures) {
+      const md = part.measures[mif.index];
+      if (!md) continue;
+      for (const ch of md.chords) {
+        if (ch.rest || !ch.notes.length || ch.notes[0]!.staff !== stf) continue;
+        if (jpOnly && !ch.notes.some((n) => n.jpMelody)) continue;
+        if (!first) first = ch;
+        last = ch;
+      }
+    }
+    return [first, last];
+  };
 
   let above = slur.above;
   let plx = 0, ply = 0, prx = 0, pry = 0;
@@ -3749,7 +3775,10 @@ export function slurEnds(
   if (nota === Notation.JianPu) {
     above = true; // 简谱层 slur 一律朝上（render.cpp::drawSlur）
     // 简谱弧跨系统两截都画：起头那一系统画到系统末、收尾那一系统从系统开头起弧（敞口那端在下面补）
-    const [pl, pr] = slurTiedPosForJp(eng, chl, chr);
+    const jpEnds = (!chl && !chr)
+      ? (() => { const [ml, mr] = findMidSpanChords(true); return slurTiedPosForJp(eng, ml ?? refCh, mr ?? refCh); })()
+      : slurTiedPosForJp(eng, chl, chr);
+    const [pl, pr] = jpEnds;
     plx = pl.x; ply = pl.y;
     prx = pr.x; pry = pr.y;
     // **弧套弧**：套在它里面的延音线与更短的 slur 当障碍，按实际弧线判碰（engrave/arc.ts::arcClearShift），
@@ -3776,9 +3805,22 @@ export function slurEnds(
     ply += shift;
     pry += shift;
   } else {
-    const [pl, pr] = slurTiedPos(eng, chl, chr, above);
-    plx = pl.x; ply = pl.y;
-    prx = pr.x; pry = pr.y;
+    if (!chl && !chr) {
+      const [ml, mr] = findMidSpanChords(false);
+      if (ml && mr) {
+        const [pl, pr] = slurTiedPos(eng, ml, mr, above);
+        plx = pl.x; ply = pl.y;
+        prx = pr.x; pry = pr.y;
+      } else {
+        const stf = slur.startNote!.staff;
+        const stfY = (stf ? refCh.measure.part.measures[sys.firstMeasure]?.staffY(stf) : 0) ?? 0;
+        ply = pry = stfY + (above ? 0 : 40);
+      }
+    } else {
+      const [pl, pr] = slurTiedPos(eng, chl, chr, above);
+      plx = pl.x; ply = pl.y;
+      prx = pr.x; pry = pr.y;
+    }
     // 五线谱弧**看整个跨度**（用户定；简谱弧只看起止）：跨度里的符头、弧那一侧的符干尖都是障碍，
     // 弧线（抛物线近似）碰了就整条往外挪，留 `STAFF_ARC_GAP`（engrave/arc.ts::arcClearShift）
     const x0 = hasPrev ? sys.measures[0].dataPos : plx;

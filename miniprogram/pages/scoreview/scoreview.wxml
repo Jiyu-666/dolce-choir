@@ -1,15 +1,29 @@
 <view class="container" wx:if="{{branding}}">
     <view class="header">
         <text class="score-title">{{title || branding.scorePage.title}}</text>
-        <text class="score-badge">SATB</text>
+        <text class="score-badge">{{view === 'staff' ? ui.viewStaff : ui.viewMixed}}</text>
     </view>
 
     <view class="toolbar card">
-        <text class="toolbar-label">{{branding.scorePage.fontSizeLabel}}</text>
-        <button class="font-btn" data-delta="-4" bindtap="handleFontStep" disabled="{{fontSize <= fontMin}}">−</button>
-        <text class="font-value">{{fontSize}}</text>
-        <button class="font-btn" data-delta="4" bindtap="handleFontStep" disabled="{{fontSize >= fontMax}}">＋</button>
-        <text class="toolbar-info">{{systemCount}}{{branding.scorePage.systemInfo}}{{columnCount}}{{branding.scorePage.columnUnit}}</text>
+        <view class="view-switch">
+            <text class="toolbar-label">{{ui.viewModeLabel}}</text>
+            <button class="seg-btn {{view === 'staff' ? 'seg-active' : ''}}" data-view="staff" bindtap="handleViewChange">{{ui.viewStaff}}</button>
+            <button class="seg-btn {{view === 'mixed' ? 'seg-active' : ''}}" data-view="mixed" bindtap="handleViewChange">{{ui.viewMixed}}</button>
+            <button class="seg-btn" bindtap="handlePageModeToggle">{{pageMode === 'paged' ? ui.pageModeLabel : ui.scrollModeLabel}}</button>
+            <button class="seg-btn" wx:if="{{hasExtraParts}}" bindtap="handlePartScopeToggle">{{partScope === 'source' ? ui.partScopeSource : ui.partScopeChoir}}</button>
+        </view>
+        <view class="font-row">
+            <text class="toolbar-label">{{branding.scorePage.fontSizeLabel}}</text>
+            <button class="font-btn" data-delta="-4" bindtap="handleFontStep" disabled="{{fontSize <= fontMin}}">−</button>
+            <text class="font-value">{{fontSize}}</text>
+            <button class="font-btn" data-delta="4" bindtap="handleFontStep" disabled="{{fontSize >= fontMax}}">＋</button>
+            <text class="toolbar-info">{{systemCount}}{{branding.scorePage.systemInfo}}{{columnCount}}{{branding.scorePage.columnUnit}}</text>
+        </view>
+        <view class="page-nav" wx:if="{{pageMode === 'paged' && pageCount > 1}}">
+            <button class="seg-btn" data-delta="-1" bindtap="handlePageStep" disabled="{{pageIndex <= 0}}">{{ui.prevPage}}</button>
+            <text class="page-info">{{ui.pageInfoPrefix}}{{pageIndex + 1}}{{ui.pageInfoSep}}{{pageCount}}{{ui.pageInfoSuffix}}</text>
+            <button class="seg-btn" data-delta="1" bindtap="handlePageStep" disabled="{{pageIndex >= pageCount - 1}}">{{ui.nextPage}}</button>
+        </view>
     </view>
 
     <view class="practice-actions" wx:if="{{fromPractice || practiceParts.length}}">
@@ -20,12 +34,23 @@
         <button class="btn-primary practice-button" bindtap="handlePractice">
             {{fromPractice ? branding.scorePage.returnToPractice : branding.scorePage.startPractice}}
         </button>
+        <button class="btn-secondary export-button" bindtap="handleExportPdf" disabled="{{exporting || !measureCount}}">
+            {{exporting ? ui.exportingPdf : ui.exportPdf}}
+        </button>
+    </view>
+
+    <view class="export-bar" wx:if="{{exportNotice || exportedPdfPath}}">
+        <text class="export-notice">{{exportNotice}}</text>
+        <view class="export-ops" wx:if="{{exportedPdfPath}}">
+            <button class="seg-btn" bindtap="handleOpenPdf">{{ui.openPdf}}</button>
+            <button class="seg-btn" bindtap="handleSharePdf">{{ui.sharePdf}}</button>
+        </view>
     </view>
 
     <view class="notice" wx:if="{{notice}}">{{notice}}</view>
     <view class="legend">{{branding.scorePage.legend}}</view>
 
-    <!-- 真机路径：scroll-view 只提供滚动位置，canvas 固定覆盖视口并只画可视区 ±1 屏 -->
+    <!-- 真机路径：scroll-view 提供滚动位置，canvas 固定覆盖视口并只画可视区 ±1 屏 / 当前页 -->
     <view class="canvas-layer" wx:if="{{!fallback}}" style="height: {{viewportHeight}}px;">
         <scroll-view
             class="score-scroll"
@@ -46,7 +71,7 @@
     <!-- 预览宿主 / 老基础库兜底：文本四声部谱面，内容不缺失 -->
     <scroll-view class="fallback-scroll" scroll-y="true" wx:else style="height: {{viewportHeight}}px;">
         <view class="fallback-system" wx:for="{{fallbackSystems}}" wx:key="index" wx:for-item="sys">
-            <view class="fallback-sysno">第 {{sys.index}} 行</view>
+            <view class="fallback-sysno">{{ui.fallbackRowPrefix}}{{sys.index}}{{ui.fallbackRowSuffix}}</view>
             <view class="fallback-row" wx:for="{{sys.rows}}" wx:key="role" wx:for-item="row">
                 <text class="fallback-role">{{row.role}}</text>
                 <view class="fallback-cells">

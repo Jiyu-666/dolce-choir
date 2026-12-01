@@ -2,6 +2,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12rpx;
     margin: 8rpx 0 20rpx;
 }
 
@@ -21,16 +23,42 @@
 
 .toolbar {
     display: flex;
+    flex-direction: column;
+    gap: 14rpx;
+    padding: 20rpx 24rpx;
+    margin-bottom: 16rpx;
+}
+
+.view-switch,
+.font-row,
+.page-nav {
+    display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 16rpx;
-    padding: 20rpx 28rpx;
-    margin-bottom: 16rpx;
+    gap: 12rpx;
 }
 
 .toolbar-label {
     font-size: 26rpx;
     color: #a08d80;
+}
+
+button.seg-btn {
+    width: auto;
+    min-width: 88rpx;
+    height: 56rpx;
+    line-height: 56rpx;
+    padding: 0 18rpx;
+    margin: 0;
+    font-size: 24rpx;
+    background: #f3e5de;
+    color: #71362b;
+    border-radius: 14rpx;
+}
+
+button.seg-btn.seg-active {
+    background: #8c3a2b;
+    color: #ffffff;
 }
 
 button.font-btn {
@@ -57,6 +85,12 @@ button.font-btn {
     text-align: center;
 }
 
+.page-info {
+    font-size: 24rpx;
+    color: #71362b;
+    padding: 0 8rpx;
+}
+
 .toolbar-info {
     font-size: 24rpx;
     color: #a08d80;
@@ -66,7 +100,8 @@ button.font-btn {
 .practice-actions {
     display: flex;
     align-items: stretch;
-    gap: 16rpx;
+    flex-wrap: wrap;
+    gap: 14rpx;
     margin-bottom: 16rpx;
 }
 
@@ -79,11 +114,45 @@ button.font-btn {
 
 button.practice-button {
     width: auto;
-    flex: 1;
+    flex: 1 1 180rpx;
     margin: 0;
     padding: 12rpx 16rpx;
     border-radius: 16rpx;
     font-size: 28rpx;
+}
+
+button.export-button {
+    width: auto;
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 12rpx 22rpx;
+    border-radius: 16rpx;
+    font-size: 26rpx;
+    background: #f3e5de;
+    color: #7b241c;
+}
+
+.export-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12rpx;
+    background: #f7efe9;
+    border-radius: 16rpx;
+    padding: 12rpx 18rpx;
+    margin-bottom: 14rpx;
+}
+
+.export-notice {
+    font-size: 24rpx;
+    color: #71362b;
+    word-break: break-all;
+}
+
+.export-ops {
+    display: flex;
+    gap: 10rpx;
 }
 
 .notice {

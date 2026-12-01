@@ -328,6 +328,117 @@ function visibleRange(score, scrollTop, viewportHeight, paddingScreens) {
   return { from, to };
 }
 
+const LAYOUT_SUBPKG_REL = ['..', 'subpackages', 'score', 'layout.js'].join('/');
+let cachedScoreCore = null;
+let scoreCorePromise = null;
+
+function getScoreCoreSync() {
+  if (cachedScoreCore) return cachedScoreCore;
+  if (typeof wx === 'undefined' || typeof require.async !== 'function') {
+    try {
+      const dynamicRequire = require;
+      cachedScoreCore = dynamicRequire(LAYOUT_SUBPKG_REL);
+      return cachedScoreCore;
+    } catch (err) {
+      return null;
+    }
+  }
+  return null;
+}
+
+function loadScoreCore() {
+  const sync = getScoreCoreSync();
+  if (sync) return Promise.resolve(sync);
+  if (!scoreCorePromise) {
+    if (typeof require.async === 'function') {
+      scoreCorePromise = Promise.resolve(require.async('../subpackages/score/layout.js')).then((mod) => {
+        cachedScoreCore = mod;
+        return mod;
+      }).catch((err) => {
+        scoreCorePromise = null;
+        throw err;
+      });
+    } else {
+      return Promise.reject(new Error('无法加载五线谱排版分包'));
+    }
+  }
+  return scoreCorePromise;
+}
+
+function resolveDocArg(sourceOrDoc) {
+  if (!sourceOrDoc) throw new Error('缺少 ScoreDoc');
+  if (Array.isArray(sourceOrDoc.songs)) return sourceOrDoc;
+  if (sourceOrDoc.doc && Array.isArray(sourceOrDoc.doc.songs)) return sourceOrDoc.doc;
+  throw new Error('无效的 ScoreDoc');
+}
+
+function choirLayoutForFontSize(fontSize) {
+  const fsVal = Number.isFinite(fontSize) && fontSize > 0 ? fontSize : 28;
+  const k = Math.max(0.55, Math.min(2.0, fsVal / 28));
+  return {
+    staffMm: 7 * k,
+    jianpuPt: 12 * k,
+    layerGapMm: 2 * k,
+    groupGapMm: 4 * k,
+  };
+}
+
+function layoutFullScoreWithCore(core, sourceOrDoc, options) {
+  const opts = options || {};
+  const doc = resolveDocArg(sourceOrDoc);
+  const view = opts.view === 'staff' ? 'staff' : 'mixed';
+  const widthPt = Number.isFinite(opts.widthPt)
+    ? opts.widthPt
+    : Math.max(240, Number.isFinite(opts.viewportWidth) ? opts.viewportWidth : 360);
+  const heightPt = opts.heightPt !== undefined
+    ? opts.heightPt
+    : (opts.pageMode === 'paged' ? Math.max(360, opts.pageHeightPt || Math.round(widthPt * Math.SQRT2)) : null);
+  const choirLayout = opts.choirLayout || choirLayoutForFontSize(opts.fontSize);
+
+  const result = core.layoutChoirPages({
+    doc,
+    view,
+    widthPt,
+    heightPt,
+    marginsPt: opts.marginsPt,
+    override: opts.override !== undefined ? opts.override : true,
+    hideBarNumber: opts.hideBarNumber || false,
+    staffSizeMm: opts.staffSizeMm,
+    lyricPt: opts.lyricPt,
+    jianpuParts: opts.jianpuParts,
+    choirLayout,
+    hiddenParts: opts.hiddenParts,
+    measureCtx: opts.measureCtx || null,
+    snippet: opts.snippet || false,
+  });
+
+  return {
+    ...result,
+    fontSize: Number.isFinite(opts.fontSize) ? opts.fontSize : 28,
+    viewportWidth: widthPt,
+    pageMode: heightPt === null ? 'scroll' : 'paged',
+    contentHeight: result.heightPt,
+    violations: result.overlaps || [],
+  };
+}
+
+function layoutFullScore(sourceOrDoc, options) {
+  const core = getScoreCoreSync();
+  if (!core) throw new Error('排版分包尚未加载，请先调用 loadScoreCore()');
+  return layoutFullScoreWithCore(core, sourceOrDoc, options);
+}
+
+async function layoutFullScoreAsync(sourceOrDoc, options) {
+  const core = await loadScoreCore();
+  return layoutFullScoreWithCore(core, sourceOrDoc, options);
+}
+
+function checkPageOverlaps(placed, minGap) {
+  const core = getScoreCoreSync();
+  if (!core || typeof core.checkPageOverlaps !== 'function') return [];
+  return core.checkPageOverlaps(placed, minGap);
+}
+
 module.exports = {
   ROLES,
   STAFF_LINES,
@@ -346,4 +457,11 @@ module.exports = {
   columnIndexOf,
   layoutScore,
   visibleRange,
+  getScoreCoreSync,
+  loadScoreCore,
+  layoutFullScore,
+  layoutFullScoreAsync,
+  layoutFullScoreWithCore,
+  checkPageOverlaps,
+  choirLayoutForFontSize,
 };

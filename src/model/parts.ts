@@ -132,7 +132,7 @@ export function withVisibleParts(doc: ScoreDoc, hidden: ReadonlySet<number>): Sc
     ...doc,
     songs: doc.songs.map((s) => {
       const parts = s.parts.filter((_, i) => !hidden.has(i));
-      if (!parts.length || parts.length === s.parts.length) return s;
+      if (parts.length === s.parts.length) return s;
       const ids = new Set<number>();
       for (const p of parts) for (const m of p.measures) for (const e of m.elements) ids.add(e.id);
       return { ...s, parts, marks: s.marks.filter((mk) => ids.has(mk.start) && ids.has(mk.end)) };
