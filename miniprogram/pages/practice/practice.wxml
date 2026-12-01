@@ -8,26 +8,58 @@
     <!-- 能力提示：宿主缺少录音/音频接口时如实说明，页面其余部分照常可用 -->
     <view class="notice" wx:if="{{notice}}">{{notice}}</view>
 
-    <!-- 简谱区：按小节分组，当前音符高亮 -->
-    <scroll-view class="score card" scroll-y="true" enable-flex="true">
-        <view class="measure-row" wx:for="{{scoreRows}}" wx:key="measure" wx:for-item="row">
-            <text class="measure-no">{{row.measure}}</text>
+    <!-- 简谱区：按小节分组，含拍号、变速、休止与当前小节/拍点实时同步 -->
+    <view class="score-meta-bar" wx:if="{{scoreRows.length}}">
+        <text class="score-meta-item">{{branding.practice.measureLabel}} {{currentMeasure}}{{branding.practice.measureUnit}} · {{branding.practice.beatLabel}} {{currentBeat}}</text>
+        <text class="score-meta-item">♩={{currentBpm}} {{branding.practice.bpmUnit}}</text>
+        <text class="rest-badge" wx:if="{{inRest}}">{{branding.practice.restIndicator}}</text>
+    </view>
+    <view class="start-measure-bar" wx:if="{{startMeasureIndex > 0}}">
+        <text class="start-measure-text">{{branding.practice.startFromPrefix}}{{startMeasureNumber}}{{branding.practice.startFromSuffix}}</text>
+        <button class="reset-measure-btn" bindtap="handleResetStartMeasure" disabled="{{settingsLocked}}">{{branding.practice.resetStartMeasure}}</button>
+    </view>
+    <scroll-view
+        class="score card"
+        scroll-y="true"
+        enable-flex="true"
+        scroll-into-view="{{activeMeasureId}}"
+        scroll-with-animation="true"
+    >
+        <view
+            id="{{row.rowId}}"
+            class="measure-row {{activeMeasureIndex === row.measureIndex ? 'measure-active' : ''}} {{row.isRestMeasure ? 'measure-rest' : ''}}"
+            wx:for="{{scoreRows}}"
+            wx:key="rowId"
+            wx:for-item="row"
+            data-index="{{row.measureIndex}}"
+            bindtap="handleMeasureTap"
+        >
+            <view class="measure-meta">
+                <text class="measure-no">{{row.measure}}</text>
+                <text class="measure-timesig" wx:if="{{row.showTimeSig}}">{{row.timeSig}}</text>
+                <text class="measure-tempo" wx:if="{{row.showTempo}}">♩={{row.tempoBpm}}</text>
+            </view>
             <view class="measure-notes">
                 <view
                     wx:for="{{row.notes}}"
                     wx:key="key"
                     wx:for-item="note"
-                    class="note {{currentNoteKey === note.key ? 'note-active' : ''}}"
+                    class="note {{note.isRest ? 'note-rest' : ''}} {{(currentNoteKey === note.key || (note.isRest && activeRestKey === note.key)) ? 'note-active' : ''}}"
                 >
+                    <text class="accidental" wx:if="{{note.accidental}}">{{note.accidental}}</text>
                     <view class="note-head">
                         <view class="dots">
                             <view class="dot" wx:for="{{note.dotsAbove}}" wx:key="*this" wx:for-item="d"></view>
                         </view>
-                        <text class="digit">{{note.digit}}</text>
+                        <text class="digit {{note.isRest ? 'digit-rest' : ''}}">{{note.digit}}</text>
+                        <view class="beams" wx:if="{{note.beamLines && note.beamLines.length}}">
+                            <view class="beam-line" wx:for="{{note.beamLines}}" wx:key="*this" wx:for-item="b"></view>
+                        </view>
                         <view class="dots dots-below">
                             <view class="dot" wx:for="{{note.dotsBelow}}" wx:key="*this" wx:for-item="d"></view>
                         </view>
                     </view>
+                    <text class="aug-dot" wx:if="{{note.augDot}}">·</text>
                     <text class="dash" wx:for="{{note.dashes}}" wx:key="*this" wx:for-item="d">-</text>
                 </view>
             </view>

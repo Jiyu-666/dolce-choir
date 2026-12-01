@@ -148,9 +148,14 @@ class PracticeComparison {
         }
       }
       const gapSeconds = Math.max(0, c.eligible - judged - silent - uncertain);
-      let bpm = plan.tempos[0].bpm;
-      for (const tempo of plan.tempos) if (tempo.t <= note.startBeat) bpm = tempo.bpm;
-      const tolerance = Math.max(0.12, 0.2 * 60 / (bpm * plan.speed));
+      const tempos = Array.isArray(plan.tempos) ? plan.tempos : [];
+      let bpm = (tempos[0] && Number.isFinite(tempos[0].bpm) && tempos[0].bpm > 0) ? tempos[0].bpm : 90;
+      for (const tempo of tempos) {
+        if (tempo && Number.isFinite(tempo.t) && tempo.t <= note.startBeat + 1e-9 && Number.isFinite(tempo.bpm) && tempo.bpm > 0) {
+          bpm = tempo.bpm;
+        }
+      }
+      const tolerance = Math.max(0.12, 0.2 * 60 / bpm);
       const limit = Math.min(0.5, Math.max(0.24, tolerance * 2));
       const previous = plan.notes[ni - 1], next = plan.notes[ni + 1];
       const low = Math.max(0, note.startSeconds - limit, previous ? (previous.startSeconds + note.startSeconds) / 2 : 0);

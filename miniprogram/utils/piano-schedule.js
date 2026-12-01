@@ -19,6 +19,19 @@ function envelope(age, duration) {
  * 采样位置与包络连续、不重新触发起音。
  */
 function noteWindow(note, from, to, bufferDuration) {
+  if (
+    !note
+    || note.rest
+    || note.pitch === null
+    || note.pitch === undefined
+    || !Number.isFinite(note.pitch)
+    || !Number.isFinite(note.startSeconds)
+    || !Number.isFinite(note.endSeconds)
+    || !Number.isFinite(bufferDuration)
+    || bufferDuration <= 0
+  ) {
+    return null;
+  }
   const start = Math.max(from, note.startSeconds);
   const end = Math.min(to, note.endSeconds + RELEASE, note.startSeconds + bufferDuration);
   if (end <= start) return null;
@@ -53,10 +66,10 @@ function gainPoints(win) {
   const releaseRel = win.duration + RELEASE - win.age;
   if (releaseRel <= win.playDuration) {
     points.push({ at: releaseRel, value: 0, ramp: 'linear' });
-  } else if (win.end > win.start + win.duration) {
+  } else if (win.playDuration > noteEndRel) {
     points.push({
       at: win.playDuration,
-      value: envelope(win.end - win.duration, win.duration) * win.gain,
+      value: envelope(win.age + win.playDuration, win.duration) * win.gain,
       ramp: 'linear',
     });
   }
@@ -82,8 +95,10 @@ function playbackRateFor(midi, sampleKey) {
 
 /** 本次演奏实际需要的采样键集合（裁剪后只解码用到的键，省内存）。 */
 function requiredSampleKeys(notes, keys) {
+  if (!Array.isArray(notes) || !notes.length) return [];
   const out = new Set();
   for (const note of notes) {
+    if (!note || note.rest || !Number.isFinite(note.pitch)) continue;
     const key = chooseSampleKey(note.pitch, keys);
     if (key !== null) out.add(key);
   }
@@ -92,10 +107,47 @@ function requiredSampleKeys(notes, keys) {
 
 /** 含释音尾的钢琴总时长。 */
 function pianoDuration(plan) {
-  return plan.notes.reduce(
-    (end, n) => Math.max(end, n.endSeconds + RELEASE),
-    plan.durationSeconds,
+  if (!plan) return 0;
+  const base = Number.isFinite(plan.durationSeconds) ? plan.durationSeconds : 0;
+  return (plan.notes || []).reduce(
+    (end, n) => (n && Number.isFinite(n.endSeconds) ? Math.max(end, n.endSeconds + RELEASE) : end),
+    base,
   );
+}
+
+/**
+ * 从已缩放的 PerformancePlan 生成纯钢琴调度事件（绝不凭空捏造休止期音高）。
+ */
+function buildPianoEvents(plan, baseAt) {
+  if (!plan || !Array.isArray(plan.notes) || !plan.notes.length) return [];
+  const base = baseAt === undefined ? 0 : baseAt;
+  if (typeof base !== 'number' || !Number.isFinite(base)) {
+    throw new TypeError('buildPianoEvents baseAt must be a finite number');
+  }
+  const events = [];
+  for (const note of plan.notes) {
+    if (!note || note.rest || !Number.isFinite(note.pitch)) continue;
+    if (!Number.isFinite(note.startSeconds) || !Number.isFinite(note.endSeconds)) continue;
+    events.push({
+      key: note.key,
+      pitch: note.pitch,
+      velocity: note.velocity === undefined ? 100 : note.velocity,
+      startSeconds: note.startSeconds,
+      endSeconds: note.endSeconds,
+      at: base + note.startSeconds,
+      measureIndex: note.measureIndex,
+      measure: note.measure,
+    });
+  }
+  return events;
+}
+
+/** 按统一时间基调度单个计划音符（休止/无效音符安全跳过）。 */
+function schedulePlanNote(scheduleFn, note, baseAt) {
+  if (typeof scheduleFn !== 'function') return null;
+  if (!note || note.rest || !Number.isFinite(note.pitch)) return null;
+  if (!Number.isFinite(baseAt)) return null;
+  return scheduleFn(note, baseAt);
 }
 
 module.exports = {
@@ -110,4 +162,6 @@ module.exports = {
   playbackRateFor,
   requiredSampleKeys,
   pianoDuration,
+  buildPianoEvents,
+  schedulePlanNote,
 };

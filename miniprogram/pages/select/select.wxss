@@ -45,10 +45,29 @@
     font-weight: 700;
 }
 
+.notice {
+    font-size: 24rpx;
+    line-height: 1.6;
+    color: #a93226;
+    background: #fdecea;
+    border: 2rpx solid #f5c6cb;
+    border-radius: 16rpx;
+    padding: 16rpx 20rpx;
+    margin-bottom: 20rpx;
+}
+
 .option-pending {
     font-size: 22rpx;
     color: #b9770e;
     background: #fef5e7;
+    border-radius: 16rpx;
+    padding: 4rpx 16rpx;
+}
+
+.option-blocked {
+    font-size: 22rpx;
+    color: #a93226;
+    background: #fdecea;
     border-radius: 16rpx;
     padding: 4rpx 16rpx;
 }

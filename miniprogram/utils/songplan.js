@@ -21,6 +21,8 @@ const { loadScoreDoc } = require('../vendor/score.js');
 const {
   compilePerformance,
   projectChoir,
+  tempoEventsOfDoc,
+  TempoClock,
   midiPitch,
   jianpuShape,
   nominalQuarters,
@@ -31,6 +33,46 @@ const {
 // 派生谱绝不缓存——同一份 XML 换声部分配后必须按当前映射重新投影，
 // 否则旧派生谱会让新分配仍唱旧旋律、还会放行对不上号的无效映射（WX-01 缺陷 1）。
 const docCache = new Map(); // revision -> 解析后的原谱 ScoreDoc
+
+/**
+ * 保留原谱中被 projectChoir 丢弃的未映射声部（例如 Piano 第 1 轨）上的数字速度标记。
+ * 绝不修改 cached source；仅把缺失的速度事件注入到当前新生成的 derived.parts[0]。
+ */
+function preserveSourceTempos(source, derived) {
+  const sourceSong = source && source.songs && source.songs[0];
+  const derivedSong = derived && derived.songs && derived.songs[0];
+  if (!sourceSong || !derivedSong || !derivedSong.parts || !derivedSong.parts.length) return;
+  const sourceTempos = tempoEventsOfDoc(sourceSong);
+  const derivedTempos = tempoEventsOfDoc(derivedSong);
+  const hasSameEvent = (list, ev) => list.some(
+    (t) => t.measure === ev.measure && Math.abs(t.beat - ev.beat) < 1e-6,
+  );
+  const targetPart = derivedSong.parts[0];
+  const divByMeasure = [];
+  let div = (targetPart.measures[0] && targetPart.measures[0].attrs && targetPart.measures[0].attrs.divisions) || 1;
+  for (let i = 0; i < targetPart.measures.length; i++) {
+    const m = targetPart.measures[i];
+    if (m.attrs && m.attrs.divisions) div = m.attrs.divisions;
+    divByMeasure.push(div);
+  }
+  for (const ev of sourceTempos) {
+    if (hasSameEvent(derivedTempos, ev)) continue;
+    const m = targetPart.measures[ev.measure];
+    if (!m) continue;
+    const rawOnset = ev.beat * divByMeasure[ev.measure];
+    const onset = Math.abs(rawOnset - Math.round(rawOnset)) < 1e-6 ? Math.round(rawOnset) : rawOnset;
+    if (!m.directions) m.directions = [];
+    m.directions.push({
+      type: 'sound',
+      staff: 1,
+      voice: 1,
+      onset,
+      afterElements: 0,
+      sound: { tempo: ev.bpm },
+    });
+    derivedTempos.push(ev);
+  }
+}
 
 function derivedDocOf(model) {
   if (!model.mapping) throw new Error('声部映射未确认');
@@ -44,7 +86,55 @@ function derivedDocOf(model) {
     const codes = proj.issues.map((i) => i.code).join(', ');
     throw new Error('声部映射无效：' + codes);
   }
+  preserveSourceTempos(source, proj.doc);
   return { source, derived: proj.doc, issues: proj.issues };
+}
+
+/** 查询给定拍位（或默认 0 拍）下的有效 BPM。 */
+function effectiveBpmAt(tempos, beat) {
+  if (!Array.isArray(tempos) || !tempos.length) return 90;
+  const target = Number.isFinite(beat) ? beat : 0;
+  let bpm = Number.isFinite(tempos[0].bpm) && tempos[0].bpm > 0 ? tempos[0].bpm : 90;
+  for (const t of tempos) {
+    if (t && Number.isFinite(t.t) && t.t <= target + 1e-9 && Number.isFinite(t.bpm) && t.bpm > 0) {
+      bpm = t.bpm;
+    }
+  }
+  return bpm;
+}
+
+/** 查询落在 [startBeat, endBeat) 区间内的速度事件（按拍位升序）。 */
+function tempoEventsInMeasure(tempos, startBeat, endBeat) {
+  if (!Array.isArray(tempos) || !tempos.length) return [];
+  const lo = Number.isFinite(startBeat) ? startBeat : 0;
+  const hi = Number.isFinite(endBeat) ? endBeat : Infinity;
+  return tempos.filter(
+    (t) => t && Number.isFinite(t.t) && t.t >= lo - 1e-9 && t.t < hi - 1e-9,
+  );
+}
+
+function findMeasureIndexByBeat(measures, beat) {
+  if (!measures.length) return 0;
+  let lo = 0;
+  let hi = measures.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (measures[mid].startBeat <= beat + 1e-9) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+function findMeasureIndexBySeconds(measures, seconds) {
+  if (!measures.length) return 0;
+  let lo = 0;
+  let hi = measures.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (measures[mid].startSeconds <= seconds + 1e-9) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
 }
 
 /** 元素 id → chord 索引（指定角色声部）。 */
@@ -70,18 +160,30 @@ function chordIndex(derived, role) {
  * @param role 'S'|'A'|'T'|'B'
  * @param speed 速度倍率（= 用户 BPM / 谱面基准 BPM），默认 1
  */
-function buildImportedPlan(model, role, speed) {
+function buildImportedPlan(model, role, speed, options) {
+  const opts = options || {};
   const { derived } = derivedDocOf(model);
-  const plan = compilePerformance(derived, model.revision, { role, speed: speed || 1 });
+  const compileOpts = { role, speed: speed || 1 };
+  if (opts.octave !== undefined) compileOpts.octave = opts.octave;
+  if (opts.fromOccurrence !== undefined) compileOpts.fromOccurrence = opts.fromOccurrence;
+  if (opts.toOccurrence !== undefined) compileOpts.toOccurrence = opts.toOccurrence;
+  const plan = compilePerformance(derived, model.revision, compileOpts);
   const chords = chordIndex(derived, role);
 
   // plan.measures[].measure 是 0 起内部序号；视图统一为 1 起显示号（与内置示例曲一致）
-  const measureOf = (beat) => {
-    for (const m of plan.measures) {
-      if (beat >= m.startBeat && beat < m.endBeat) return m.measure + 1;
-    }
-    return plan.measures.length ? plan.measures[plan.measures.length - 1].measure + 1 : 1;
-  };
+  const measures = plan.measures.map((m) => ({
+    measure: m.measure + 1,
+    occurrence: m.occurrence,
+    pass: m.pass,
+    startBeat: m.startBeat,
+    endBeat: m.endBeat,
+    startSeconds: m.startSeconds,
+    endSeconds: m.endSeconds,
+    beats: m.time.beats,
+    beatType: m.time.beatType,
+    time: { beats: m.time.beats, beatType: m.time.beatType },
+    assumedTempo: !!m.assumedTempo,
+  }));
 
   const notes = plan.notes.map((n) => {
     let degree = null;
@@ -93,6 +195,8 @@ function buildImportedPlan(model, role, speed) {
       const quarters = nominalQuarters(hit.chord, hit.divisions);
       shape = jianpuShape(quarters);
     }
+    const measureIndex = findMeasureIndexByBeat(measures, n.startBeat);
+    const measure = measures[measureIndex] ? measures[measureIndex].measure : 1;
     return {
       key: n.key,
       pitch: n.pitch,
@@ -100,9 +204,21 @@ function buildImportedPlan(model, role, speed) {
       beats: n.endBeat - n.startBeat,
       startSeconds: n.startSeconds,
       endSeconds: n.endSeconds,
-      measure: measureOf(n.startBeat),
+      measure,
+      measureIndex,
       degree,
       shape,
+    };
+  });
+
+  const rests = (plan.rests || []).map((r) => {
+    const measureIndex = findMeasureIndexBySeconds(measures, r.startSeconds);
+    const measure = measures[measureIndex] ? measures[measureIndex].measure : 1;
+    return {
+      startSeconds: r.startSeconds,
+      endSeconds: r.endSeconds,
+      measureIndex,
+      measure,
     };
   });
 
@@ -124,20 +240,18 @@ function buildImportedPlan(model, role, speed) {
     clicks: plan.clicks,
     durationSeconds: plan.durationSeconds,
     durationBeats: plan.durationBeats,
-    rests: plan.rests,
+    rests,
     firstPitch: notes.length ? notes[0].pitch : null,
     assumedInitialTempo: plan.assumedInitialTempo,
-    measures: plan.measures.map((m) => ({
-      measure: m.measure + 1,
-      startBeat: m.startBeat,
-      endBeat: m.endBeat,
-      startSeconds: m.startSeconds,
-      endSeconds: m.endSeconds,
-      beats: m.time.beats,
-      beatType: m.time.beatType,
-    })),
+    measures,
     notes,
   };
 }
 
-module.exports = { buildImportedPlan, derivedDocOf };
+module.exports = {
+  buildImportedPlan,
+  derivedDocOf,
+  effectiveBpmAt,
+  tempoEventsInMeasure,
+  TempoClock,
+};

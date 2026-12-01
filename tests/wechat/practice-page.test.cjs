@@ -8,6 +8,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const MINIPROGRAM = path.join(__dirname, '..', '..', 'miniprogram');
@@ -300,4 +301,728 @@ test('导入曲谱首 tempo=60：界面 BPM、调度倍率与总谱用同一份�
   const healed = storage.get('song:' + stale.id).model;
   assert.equal(healed.meta.bpmDefault, 60, '过期 meta 应被校正并持久化');
   assert.equal(healed.meta.bpmAssumed, false);
+});
+
+function loadPageModule(relPath, wxStub, appState) {
+  let captured = null;
+  const appObj = appState || { globalData: { branding, lastPractice: null } };
+  global.wx = new Proxy(wxStub || {}, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      return undefined;
+    },
+  });
+  global.getApp = () => appObj;
+  global.Page = (config) => { captured = config; };
+  const abs = path.join(MINIPROGRAM, relPath);
+  delete require.cache[require.resolve(abs)];
+  require(abs);
+  const page = Object.create(captured);
+  page.data = JSON.parse(JSON.stringify(captured.data));
+  page.setData = function setData(patch) {
+    Object.assign(this.data, patch);
+  };
+  return { page, appObj };
+}
+
+function buildMultiTempoIntroXml() {
+  const partList = [
+    '<score-part id="P_PIANO"><part-name>Piano</part-name></score-part>',
+    '<score-part id="P_S"><part-name>S</part-name></score-part>',
+    '<score-part id="P_A"><part-name>A</part-name></score-part>',
+    '<score-part id="P_T"><part-name>T</part-name></score-part>',
+    '<score-part id="P_B"><part-name>B</part-name></score-part>',
+  ];
+  const parts = [
+    { id: 'P_PIANO', isPiano: true, step: 'C', oct: 4 },
+    { id: 'P_S', isPiano: false, step: 'C', oct: 5 },
+    { id: 'P_A', isPiano: false, step: 'G', oct: 4 },
+    { id: 'P_T', isPiano: false, step: 'E', oct: 4 },
+    { id: 'P_B', isPiano: false, step: 'C', oct: 3 },
+  ];
+  const partsXml = parts.map((p) => {
+    const measures = [];
+    for (let m = 1; m <= 10; m++) {
+      const attrs = m === 1
+        ? '<attributes><divisions>2</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time></attributes>'
+        : (m === 5 ? '<attributes><time><beats>2</beats><beat-type>4</beat-type></time></attributes>' : '');
+      const beats = m >= 5 ? 2 : 4;
+      const dur = beats * 2;
+      const dir = p.isPiano
+        ? (m === 1 ? '<sound tempo="90"/>'
+          : m === 5 ? '<sound tempo="69"/>'
+            : m === 9 ? '<sound tempo="108"/>' : '')
+        : '';
+      if (!p.isPiano && m <= 4) {
+        measures.push(`<measure number="${m}">${attrs}${dir}<note><rest/><duration>${dur}</duration></note></measure>`);
+      } else {
+        const alter = (!p.isPiano && p.id === 'P_S' && m === 5) ? '<alter>1</alter>' : '';
+        measures.push(
+          `<measure number="${m}">${attrs}${dir}<note><pitch><step>${p.step}</step>${alter}<octave>${p.oct}</octave></pitch><duration>${dur}</duration></note></measure>`,
+        );
+      }
+    }
+    return `<part id="${p.id}">${measures.join('')}</part>`;
+  });
+  return `<score-partwise version="3.1"><work><work-title>Piano Intro Multi Tempo</work-title></work><part-list>${partList.join('')}</part-list>${partsXml.join('')}</score-partwise>`;
+}
+
+test('RELEASE 修复回归：planStartClock 有限、预备拍正数 1..count、节拍器精确对齐', async () => {
+  let clockNow = 10;
+  const tones = [];
+  const clicks = [];
+  const { page } = loadPracticePage({
+    setNavigationBarTitle: () => {},
+    redirectTo: () => {},
+    openSetting: () => {},
+  });
+  page.onLoad({ songId: 'demo', role: 'S' });
+  page.engine = {
+    available: true,
+    canDecodeSamples: false,
+    now: () => clockNow,
+    playTone: (midi, dur, at) => tones.push({ midi, dur, at }),
+    playClick: (at, down) => clicks.push({ at, down }),
+    close: () => {},
+  };
+  page.toggleMetronome();
+  await page.handleStart();
+
+  // t0 = 10.05; countStart = 10.05 + 0.6 + 0.18 + 0.3 = 11.13; step = 2/3; planStartClock = 11.13 + 4 * 2/3
+  const expectedCountStart = 10.05 + 0.6 + 0.18 + 0.3;
+  const expectedPlanStart = expectedCountStart + 4 * (2 / 3);
+  assert.ok(Number.isFinite(page.planStartClock), 'planStartClock 必须为有限数值');
+  assert.ok(Math.abs(page.planStartClock - expectedPlanStart) < 1e-9);
+  assert.equal(page.clickFeed.base, page.planStartClock);
+  assert.equal(tones.length, 1);
+  assert.equal(clicks.length, 4, '仅预备拍 4 拍立即排程（horizon=10.2 < planStartClock）');
+  assert.ok(Math.abs(clicks[0].at - expectedCountStart) < 1e-9);
+  assert.ok(Math.abs(clicks[3].at - (expectedCountStart + 3 * 2 / 3)) < 1e-9);
+
+  // tick()：起音期 leadinBeat=0 → 预备拍 1..4 递增 → 进入 practicing
+  clockNow = 10.2;
+  page.tick();
+  assert.equal(page.data.phase, 'leadin');
+  assert.equal(page.data.leadinBeat, 0, '起音期间预备拍号必须为 0');
+
+  for (let b = 1; b <= 4; b++) {
+    clockNow = expectedCountStart + (b - 0.5) * (2 / 3);
+    page.tick();
+    assert.equal(page.data.phase, 'leadin');
+    assert.equal(page.data.leadinBeat, b, `第 ${b} 拍必须正数显示 ${b}`);
+  }
+
+  clockNow = expectedPlanStart + 0.1;
+  page.feedAudio();
+  page.tick();
+  assert.equal(page.data.phase, 'practicing');
+  assert.ok(page.data.progress > 0 && page.data.progress < 100);
+  assert.equal(page.data.currentMeasure, 1);
+  assert.equal(page.data.currentBpm, 90);
+  assert.equal(page.data.currentNoteKey, page.plan.notes[0].key);
+  assert.ok(clicks.length >= 5, '进入练唱窗口后 ClickFeed 触发第 1 拍持续节拍');
+  assert.ok(Math.abs(clicks[4].at - expectedPlanStart) < 1e-9);
+
+  clockNow = expectedPlanStart + page.plan.durationSeconds + 0.01;
+  page.tick();
+  assert.equal(page.data.phase, 'ready', '演示模式结束后回到 ready');
+  page.clearTimers();
+});
+
+test('钢琴跟唱 + 节拍器 + 光标在「钢琴引子休止 + 曲中变速」上按 0.5x 与 1.5x 对齐', async () => {
+  const { songFromMusicXml, confirmMapping } = require(path.join(MINIPROGRAM, 'utils', 'songmodel.js'));
+  const { createPianoPlayer } = require(path.join(MINIPROGRAM, 'utils', 'piano.js'));
+  const xml = buildMultiTempoIntroXml();
+  const m0 = songFromMusicXml(xml, {});
+  const mapRole = { P_S: 'S', P_A: 'A', P_T: 'T', P_B: 'B' };
+  const bindings = ['P_S', 'P_A', 'P_T', 'P_B'].map((partId) => {
+    const lane = m0.lanes.find((l) => l.partId === partId);
+    return { ...lane, role: mapRole[partId], name: partId, confirmed: true };
+  });
+  const model = confirmMapping(m0, bindings);
+  const storage = new Map([['song:' + model.id, { fileBacked: false, model }]]);
+
+  for (const [reqBpm, speed] of [[45, 0.5], [135, 1.5]]) {
+    let clockNow = 2;
+    const scheduledBuffers = [];
+    const emittedClicks = [];
+    const { page } = loadPracticePage({
+      getStorageSync: (k) => (storage.has(k) ? storage.get(k) : null),
+      setStorageSync: (k, v) => storage.set(k, v),
+      setNavigationBarTitle: () => {},
+      redirectTo: () => {},
+      openSetting: () => {},
+    });
+    page.onLoad({ songId: model.id, role: 'S', bpm: String(reqBpm) });
+    assert.equal(page.data.bpm, reqBpm);
+    assert.equal(page.data.scoreRows.length, 10, '包含前 4 小节钢琴引子休止行');
+    assert.equal(page.data.scoreRows[0].isRestMeasure, true);
+    assert.equal(page.data.scoreRows[0].notes[0].digit, '0');
+    assert.equal(page.data.scoreRows[4].showTimeSig, true);
+    assert.equal(page.data.scoreRows[4].timeSig, '2/4');
+    assert.equal(page.data.scoreRows[4].showTempo, true);
+    assert.equal(page.data.scoreRows[4].tempoBpm, Math.round(69 * speed));
+    assert.equal(page.data.scoreRows[4].notes[0].accidental, '#');
+
+    page.engine = {
+      available: true,
+      canDecodeSamples: true,
+      now: () => clockNow,
+      decodeMp3Base64: async () => ({ duration: 4 }),
+      scheduleBuffer: (buf, opts) => {
+        scheduledBuffers.push(opts);
+        return { id: scheduledBuffers.length };
+      },
+      stopSource: () => {},
+      playTone: () => {},
+      playClick: (at, down) => emittedClicks.push({ at, down }),
+      close: () => {},
+    };
+    page.piano = createPianoPlayer(page.engine);
+    page.setData({ pianoAvailable: true });
+    page.toggleMetronome();
+    page.togglePiano();
+
+    await page.handleStart();
+    // 跳过预备拍并步进到第 5 小节中段与第 9 小节
+    const m5Start = page.plan.measures[4].startSeconds;
+    const m9Start = page.plan.measures[8].startSeconds;
+
+    clockNow = page.planStartClock + 0.5;
+    page.feedAudio();
+    page.tick();
+    assert.equal(page.data.inRest, true, '第 1 小节钢琴引子期处于休止状态');
+    assert.equal(page.data.currentNoteKey, '');
+    assert.equal(page.data.currentMeasure, 1);
+
+    // 推到全曲结束，检查所有钢琴音符与节拍点完全同源缩放
+    while (clockNow <= page.planStartClock + page.plan.durationSeconds + 0.25) {
+      page.feedAudio();
+      clockNow += 0.1;
+    }
+    clockNow = page.planStartClock + m5Start + 0.05;
+    page.tick();
+    assert.equal(page.data.inRest, false);
+    assert.equal(page.data.currentMeasure, 5);
+    assert.equal(page.data.currentBpm, Math.round(69 * speed));
+    assert.equal(page.data.activeMeasureId, 'm-4');
+    assert.equal(page.data.currentNoteKey, page.plan.notes[0].key);
+
+    clockNow = page.planStartClock + m9Start + 0.05;
+    page.tick();
+    assert.equal(page.data.currentMeasure, 9);
+    assert.equal(page.data.currentBpm, Math.round(108 * speed));
+
+    // scheduledBuffers[0] 是起音，[1] 是第 5 小节人声入口音符，[5] 是第 9 小节音符
+    assert.ok(Math.abs(scheduledBuffers[1].at - (page.planStartClock + m5Start)) < 1e-6);
+    assert.ok(Math.abs(scheduledBuffers[5].at - (page.planStartClock + m9Start)) < 1e-6);
+    // 对应的节拍器强拍也落在同一时刻
+    assert.ok(emittedClicks.some((c) => c.down && Math.abs(c.at - (page.planStartClock + m5Start)) < 1e-6));
+    assert.ok(emittedClicks.some((c) => c.down && Math.abs(c.at - (page.planStartClock + m9Start)) < 1e-6));
+
+    page.handleStop();
+    page.clearTimers();
+  }
+});
+
+test('从第 5 小节起唱（跨过变速与拍号边界）：预备拍与 ClickFeed 从第 5 小节精确起算', async () => {
+  const { songFromMusicXml, confirmMapping } = require(path.join(MINIPROGRAM, 'utils', 'songmodel.js'));
+  const xml = buildMultiTempoIntroXml();
+  const m0 = songFromMusicXml(xml, {});
+  const mapRole = { P_S: 'S', P_A: 'A', P_T: 'T', P_B: 'B' };
+  const bindings = ['P_S', 'P_A', 'P_T', 'P_B'].map((partId) => {
+    const lane = m0.lanes.find((l) => l.partId === partId);
+    return { ...lane, role: mapRole[partId], name: partId, confirmed: true };
+  });
+  const model = confirmMapping(m0, bindings);
+  const storage = new Map([['song:' + model.id, { fileBacked: false, model }]]);
+
+  let clockNow = 1;
+  const clicks = [];
+  const { page } = loadPracticePage({
+    getStorageSync: (k) => (storage.has(k) ? storage.get(k) : null),
+    setStorageSync: (k, v) => storage.set(k, v),
+    setNavigationBarTitle: () => {},
+  });
+  page.onLoad({ songId: model.id, role: 'S', bpm: '135', startMeasureIndex: '4' });
+  assert.equal(page.data.startMeasureIndex, 4);
+  assert.equal(page.data.startMeasureNumber, 5);
+  assert.deepEqual(page.data.countinBeats, [1, 2], '第 5 小节为 2/4 拍，预备拍 2 拍');
+
+  page.engine = {
+    available: true,
+    canDecodeSamples: false,
+    now: () => clockNow,
+    playTone: () => {},
+    playClick: (at, down) => clicks.push({ at, down }),
+    close: () => {},
+  };
+  page.toggleMetronome();
+  await page.handleStart();
+
+  const m5Start = page.plan.measures[4].startSeconds;
+  const countEnd = page.planStartClock + m5Start;
+  // 2 拍 2/4 预备拍按 69 * 1.5 = 103.5 BPM
+  assert.equal(clicks.length, 2);
+  assert.ok(Math.abs((clicks[1].at - clicks[0].at) - 60 / (69 * 1.5)) < 1e-7);
+
+  clockNow = countEnd + 0.05;
+  page.feedAudio();
+  page.tick();
+  assert.equal(page.data.phase, 'practicing');
+  assert.equal(page.data.currentMeasure, 5);
+  assert.ok(clicks.some((c) => c.down && Math.abs(c.at - countEnd) < 1e-7), '第 5 小节强拍紧接预备拍结尾');
+  page.handleStop();
+});
+
+test('BPM 跨页回环与结果页 1 起小节号映射：practice ↔ scoreview 与 practice → result → practice', async () => {
+  const navUrls = [];
+  const redirectUrls = [];
+  const handlers = {};
+  const manager = {
+    onFrameRecorded(fn) { handlers.frame = fn; },
+    onError(fn) { handlers.error = fn; },
+    onInterruptionBegin(fn) { handlers.interrupt = fn; },
+    onStop(fn) { handlers.stop = fn; },
+    start() {},
+    stop() {},
+  };
+  const sharedApp = { globalData: { branding, lastPractice: null } };
+  const wxBase = {
+    getRecorderManager: () => manager,
+    authorize: ({ success }) => success && success(),
+    setNavigationBarTitle: () => {},
+    openSetting: () => {},
+    navigateTo: ({ url }) => navUrls.push(url),
+    redirectTo: ({ url }) => redirectUrls.push(url),
+  };
+
+  const { page: practice } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxBase, sharedApp);
+  practice.onLoad({ songId: 'demo', role: 'T', bpm: '135' });
+  assert.equal(practice.data.bpm, 135);
+  assert.ok(Math.abs(practice.plan.durationSeconds - 12 / 1.5) < 1e-6);
+
+  practice.handleScore();
+  assert.ok(navUrls[0].includes('bpm=135'), '进入总谱保留当前 BPM');
+
+  await practice.handleStart();
+  practice.comparison = {
+    result: () => ({
+      coverage: 0.75,
+      pitchAccuracy: 0.6,
+      pitchConclusion: 0.6,
+      problemMeasures: [0, 2],
+      rhythm: { estimated: true },
+    }),
+  };
+  practice.handleStop();
+  assert.equal(redirectUrls[0], '/pages/result/result');
+  assert.equal(sharedApp.globalData.lastPractice.bpm, 135);
+  assert.deepEqual(sharedApp.globalData.lastPractice.measureNumbers, [1, 2, 3, 4]);
+
+  const { page: resultPage } = loadPageModule(path.join('pages', 'result', 'result.js'), wxBase, sharedApp);
+  resultPage.onLoad();
+  assert.deepEqual(resultPage.data.problemMeasures, [1, 3], '0 起索引必须映射为 1 起小节号，严禁第 0 小节');
+  assert.equal(resultPage.data.bpm, 135);
+  assert.equal(sharedApp.globalData.lastPractice, null, '结果页读取后立即清除全局暂存');
+
+  resultPage.handleRetry();
+  assert.ok(redirectUrls[1].includes('songId=demo-satb-warmup'));
+  assert.ok(redirectUrls[1].includes('role=T'));
+  assert.ok(redirectUrls[1].includes('bpm=135'), '重练必须带回 BPM');
+});
+
+test('歧义/过期/未确认映射/无效声部/缺失曲目在 select 与 practice 严格拦截', () => {
+  const { songFromMusicXml, confirmMapping } = require(path.join(MINIPROGRAM, 'utils', 'songmodel.js'));
+  const xml = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'choir', 'fixtures', 'satb.musicxml'), 'utf8',
+  );
+  const m0 = songFromMusicXml(xml, {});
+  const bindings = ['S', 'A', 'T', 'B'].map((role) => {
+    const lane = m0.lanes.find((l) => l.partId === role);
+    return { ...lane, role, name: role, confirmed: true };
+  });
+  const confirmed = confirmMapping(m0, bindings);
+  const ambiguousModel = { ...confirmed, id: 'imp-ambig01', hasAmbiguity: true };
+  const staleModel = { ...confirmed, id: 'imp-stale01', mapping: { ...confirmed.mapping, revision: '0'.repeat(64) } };
+  const unconfirmedModel = {
+    ...confirmed,
+    id: 'imp-unconf01',
+    mapping: {
+      ...confirmed.mapping,
+      bindings: confirmed.mapping.bindings.map((b, i) => (i === 0 ? { ...b, confirmed: false } : b)),
+    },
+  };
+  const storage = new Map([
+    ['songs:index', [ambiguousModel.id, staleModel.id, unconfirmedModel.id]],
+    ['song:' + ambiguousModel.id, { fileBacked: false, model: ambiguousModel }],
+    ['song:' + staleModel.id, { fileBacked: false, model: staleModel }],
+    ['song:' + unconfirmedModel.id, { fileBacked: false, model: unconfirmedModel }],
+  ]);
+
+  const navUrls = [];
+  const redirectUrls = [];
+  const wxStub = {
+    getStorageSync: (k) => (storage.has(k) ? storage.get(k) : null),
+    navigateTo: ({ url }) => navUrls.push(url),
+    redirectTo: ({ url }) => redirectUrls.push(url),
+    setNavigationBarTitle: () => {},
+  };
+
+  // select 拦截歧义与未确认/过期映射
+  const { page: sel } = loadPageModule(path.join('pages', 'select', 'select.js'), wxStub);
+  sel.onLoad();
+  sel.onShow();
+  assert.equal(sel.data.importedSongs.find((s) => s.id === ambiguousModel.id).ambiguous, true);
+  assert.equal(sel.data.importedSongs.find((s) => s.id === staleModel.id).pending, true);
+  assert.equal(sel.data.importedSongs.find((s) => s.id === unconfirmedModel.id).pending, true);
+
+  sel.handleSongTap({ currentTarget: { dataset: { id: ambiguousModel.id } } });
+  sel.handleScore();
+  sel.handleStart();
+  assert.equal(navUrls.length, 0, '歧义曲目禁止进入总谱或练唱');
+  assert.ok(sel.data.notice.length > 0);
+
+  sel.handleSongTap({ currentTarget: { dataset: { id: unconfirmedModel.id } } });
+  sel.handleStart();
+  assert.equal(navUrls[0], '/pages/mapping/mapping?id=' + unconfirmedModel.id);
+
+  // practice 拦截歧义、过期映射、无效声部与缺失曲目
+  const { page: pAmbig } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxStub);
+  pAmbig.onLoad({ songId: ambiguousModel.id, role: 'S' });
+  assert.equal(pAmbig.data.phase, 'unsupported');
+  assert.ok(pAmbig.data.notice.length > 0);
+  assert.equal(redirectUrls.length, 0);
+
+  const { page: pStale } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxStub);
+  pStale.onLoad({ songId: staleModel.id, role: 'S' });
+  assert.ok(redirectUrls[0].startsWith('/pages/mapping/mapping?id=' + staleModel.id));
+
+  const { page: pBadRole } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxStub);
+  assert.doesNotThrow(() => pBadRole.onLoad({ songId: 'demo', role: 'X' }));
+  assert.equal(pBadRole.data.phase, 'unsupported');
+  assert.ok(pBadRole.data.notice.length > 0);
+
+  const { page: pMissing } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxStub);
+  pMissing.onLoad({ songId: 'imp-not-exist', role: 'S' });
+  assert.equal(pMissing.data.phase, 'unsupported');
+  assert.ok(pMissing.data.notice.length > 0);
+  assert.equal(redirectUrls.length, 1, '缺失的 imp-* 不得误跳映射页');
+});
+
+test('纯休止声部（firstPitch === null）：跳过起音不发 8Hz，preview 安全拦截', async () => {
+  const { songFromMusicXml, confirmMapping } = require(path.join(MINIPROGRAM, 'utils', 'songmodel.js'));
+  const xml = `
+    <score-partwise version="3.1">
+      <part-list>
+        <score-part id="S"><part-name>S</part-name></score-part>
+        <score-part id="A"><part-name>A</part-name></score-part>
+        <score-part id="T"><part-name>T</part-name></score-part>
+        <score-part id="B"><part-name>B</part-name></score-part>
+      </part-list>
+      <part id="S"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><note><rest/><duration>4</duration></note></measure></part>
+      <part id="A"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration></note></measure></part>
+      <part id="T"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration></note></measure></part>
+      <part id="B"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note></measure></part>
+    </score-partwise>`;
+  const m0 = songFromMusicXml(xml, {});
+  const bindings = ['S', 'A', 'T', 'B'].map((role) => ({
+    ...m0.lanes.find((l) => l.partId === role), role, name: role, confirmed: true,
+  }));
+  const model = confirmMapping(m0, bindings);
+  const storage = new Map([['song:' + model.id, { fileBacked: false, model }]]);
+
+  const tones = [];
+  const clicks = [];
+  const { page } = loadPracticePage({
+    getStorageSync: (k) => (storage.has(k) ? storage.get(k) : null),
+    setNavigationBarTitle: () => {},
+  });
+  page.onLoad({ songId: model.id, role: 'S' });
+  assert.equal(page.firstPitch, null);
+  assert.equal(page.data.scoreRows.length, 0);
+
+  page.engine = {
+    available: true,
+    canDecodeSamples: false,
+    now: () => 0,
+    playTone: (midi) => tones.push(midi),
+    playClick: (at) => clicks.push(at),
+    close: () => {},
+  };
+  page.handleCue();
+  assert.equal(tones.length, 0, '纯休止声部不得对 null 音高发声');
+  await page.handlePreview();
+  assert.equal(page.data.previewing, false);
+  await page.handleStart();
+  assert.equal(tones.length, 0, '开始练习时跳过起音，直接预备拍');
+  assert.equal(clicks.length, 4);
+  page.handleStop();
+});
+
+test('离线隐私与异常清理：零网络调用，handleMicFailure 停止录音，onHide/onShow 正确复位', () => {
+  let stopped = 0;
+  const networkCalls = [];
+  const sharedApp = { globalData: { branding, lastPractice: { stale: true } } };
+  const { page } = loadPageModule(path.join('pages', 'practice', 'practice.js'), {
+    request: () => networkCalls.push('request'),
+    uploadFile: () => networkCalls.push('uploadFile'),
+    setNavigationBarTitle: () => {},
+  }, sharedApp);
+  page.onLoad({ songId: 'demo', role: 'S' });
+  page.recorder = { stop: () => { stopped += 1; } };
+  page.comparison = { dummy: true };
+  page.setData({ pianoOn: true });
+
+  page.handleMicFailure();
+  assert.equal(stopped, 1);
+  assert.equal(page.comparison, null);
+  assert.equal(page.data.phase, 'denied');
+
+  page.onHide();
+  assert.equal(sharedApp.globalData.lastPractice, null);
+  page.onShow();
+  assert.equal(page.data.pianoOn, false, '音频/采样不可用时 onShow 关闭 pianoOn');
+  assert.equal(networkCalls.length, 0);
+});
+
+test('英文 locale（en）：select / practice / result 渲染英文文案且无中文硬编码残留', () => {
+  const hasCjk = (str) => /[\u4e00-\u9fff]/.test(String(str || ''));
+  const sharedApp = {
+    globalData: {
+      branding,
+      lastPractice: {
+        result: { coverage: 0.9, pitchAccuracy: 0.85, pitchConclusion: 0.85, problemMeasures: [0], rhythm: { estimated: true } },
+        songTitle: 'Demo Song',
+        roleName: 'Soprano S',
+        songId: 'demo-satb-warmup',
+        role: 'S',
+        bpm: 90,
+        measureNumbers: [1, 2, 3, 4],
+      },
+    },
+  };
+  const titles = [];
+  const wxEn = {
+    getAppBaseInfo: () => ({ language: 'en' }),
+    setNavigationBarTitle: ({ title }) => titles.push(title),
+    getStorageSync: () => null,
+    redirectTo: () => {},
+  };
+
+  const { page: sel } = loadPageModule(path.join('pages', 'select', 'select.js'), wxEn, sharedApp);
+  sel.onLoad();
+  sel.onShow();
+  for (const k of ['title', 'songSection', 'partSection', 'startPractice', 'scoreEntry']) {
+    assert.equal(hasCjk(sel.data.branding.select[k]), false, `select.${k} 不得含中文`);
+  }
+  assert.equal(hasCjk(sel.data.parts[0].name), false);
+
+  const { page: prac } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxEn, sharedApp);
+  prac.onLoad({ songId: 'demo', role: 'S' });
+  for (const k of ['title', 'cueButton', 'startButton', 'settingsTitle', 'bpmLabel', 'measureLabel', 'restIndicator']) {
+    assert.equal(hasCjk(prac.data.branding.practice[k]), false, `practice.${k} 不得含中文`);
+  }
+  assert.equal(hasCjk(prac.data.roleName), false);
+  assert.equal(hasCjk(prac.data.notice), false);
+
+  const { page: res } = loadPageModule(path.join('pages', 'result', 'result.js'), wxEn, sharedApp);
+  res.onLoad();
+  for (const k of ['title', 'coverage', 'accuracy', 'problemMeasures', 'retryButton', 'measurePrefix']) {
+    assert.equal(hasCjk(res.data.branding.result[k]), false, `result.${k} 不得含中文`);
+  }
+  assert.equal(res.data.branding.result.measurePrefix, 'Measure ');
+  assert.deepEqual(res.data.problemMeasures, [1]);
+  assert.equal(hasCjk(titles[0]), false, 'select 导航栏标题不得含中文');
+  assert.ok(titles[1].endsWith(' · Soprano S'), 'practice 导航栏声部后缀应为英文');
+  assert.equal(hasCjk(titles[2]), false, 'result 导航栏标题不得含中文');
+});
+
+test('多休止小节高亮：第 2 个休止块激活 rest-<idx>-1 而非 -0', async () => {
+  const { songFromMusicXml, confirmMapping } = require(path.join(MINIPROGRAM, 'utils', 'songmodel.js'));
+  const xml = `
+    <score-partwise version="3.1">
+      <part-list>
+        <score-part id="S"><part-name>S</part-name></score-part>
+        <score-part id="A"><part-name>A</part-name></score-part>
+        <score-part id="T"><part-name>T</part-name></score-part>
+        <score-part id="B"><part-name>B</part-name></score-part>
+      </part-list>
+      <part id="S">
+        <measure number="1">
+          <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+          <sound tempo="60"/>
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration></note>
+          <note><rest/><duration>1</duration></note>
+          <note><pitch><step>D</step><octave>5</octave></pitch><duration>1</duration></note>
+          <note><rest/><duration>1</duration></note>
+        </measure>
+      </part>
+      <part id="A"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration></note></measure></part>
+      <part id="T"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration></note></measure></part>
+      <part id="B"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note></measure></part>
+    </score-partwise>`;
+  const m0 = songFromMusicXml(xml, {});
+  const bindings = ['S', 'A', 'T', 'B'].map((role) => ({
+    ...m0.lanes.find((l) => l.partId === role),
+    role,
+    name: role,
+    confirmed: true,
+  }));
+  const model = confirmMapping(m0, bindings);
+  const storage = new Map([['song:' + model.id, { fileBacked: false, model }]]);
+
+  let clockNow = 0;
+  const { page } = loadPracticePage({
+    getStorageSync: (k) => (storage.has(k) ? storage.get(k) : null),
+    setStorageSync: (k, v) => storage.set(k, v),
+    setNavigationBarTitle: () => {},
+  });
+  page.onLoad({ songId: model.id, role: 'S' });
+  const tokens = page.data.scoreRows[0].notes;
+  assert.equal(tokens.filter((t) => t.isRest).length, 2, '第 1 小节应有 2 个休止 token');
+  assert.equal(tokens.filter((t) => t.isRest)[0].key, 'rest-0-0');
+  assert.equal(tokens.filter((t) => t.isRest)[1].key, 'rest-0-1');
+
+  page.engine = { available: true, now: () => clockNow, playTone: () => {}, playClick: () => {}, close: () => {} };
+  await page.handleStart();
+
+  // 60 BPM 下：0..1s C5、1..2s rest-0-0、2..3s D5、3..4s rest-0-1
+  clockNow = page.planStartClock + 1.5;
+  page.tick();
+  assert.equal(page.data.phase, 'practicing');
+  assert.equal(page.data.inRest, true);
+  assert.equal(page.data.activeRestKey, 'rest-0-0');
+
+  clockNow = page.planStartClock + 2.5;
+  page.tick();
+  assert.equal(page.data.inRest, false);
+  assert.equal(page.data.activeRestKey, '');
+
+  clockNow = page.planStartClock + 3.5;
+  page.tick();
+  assert.equal(page.data.inRest, true);
+  assert.equal(page.data.activeRestKey, 'rest-0-1', '第 2 个休止块必须高亮 rest-0-1');
+
+  page.handleStop();
+  page.clearTimers();
+});
+
+test('微信 en_US / en_GB locale 在 select / practice / result 均命中英文文案', () => {
+  for (const lang of ['en_US', 'en_GB']) {
+    const sharedApp = {
+      globalData: {
+        branding,
+        lastPractice: {
+          result: { coverage: 0.8, pitchAccuracy: 0.9, pitchConclusion: 0.9, problemMeasures: [], rhythm: { estimated: false } },
+          songTitle: 'Demo Song',
+          roleName: 'Soprano S',
+          songId: 'demo-satb-warmup',
+          role: 'S',
+          bpm: 90,
+          measureNumbers: [1, 2, 3, 4],
+        },
+      },
+    };
+    const wxLocale = {
+      getAppBaseInfo: () => ({ language: lang }),
+      setNavigationBarTitle: () => {},
+      getStorageSync: () => null,
+      redirectTo: () => {},
+    };
+
+    const { page: sel } = loadPageModule(path.join('pages', 'select', 'select.js'), wxLocale, sharedApp);
+    sel.onLoad();
+    sel.onShow();
+    assert.equal(sel.data.branding.select.title, 'Select Song & Part', `${lang} select 应为英文`);
+
+    const { page: prac } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxLocale, sharedApp);
+    prac.onLoad({ songId: 'demo', role: 'S' });
+    assert.equal(prac.data.branding.practice.title, 'Practice', `${lang} practice 应为英文`);
+    assert.equal(prac.data.roleName, 'Soprano S');
+
+    const { page: res } = loadPageModule(path.join('pages', 'result', 'result.js'), wxLocale, sharedApp);
+    res.onLoad();
+    assert.equal(res.data.branding.result.title, 'Practice Summary', `${lang} result 应为英文`);
+  }
+});
+
+test('BPM 清空或非正数输入与非法 options.bpm 不得静默夹紧到 40', () => {
+  for (const badOpt of ['0', '-10', '', 'abc']) {
+    const { page } = loadPracticePage({ setNavigationBarTitle: () => {} });
+    page.onLoad({ songId: 'demo', role: 'S', bpm: badOpt });
+    assert.equal(page.bpm, 90, `options.bpm=${JSON.stringify(badOpt)} 应回退到 bpmDefault=90`);
+    assert.equal(page.data.bpm, 90);
+  }
+
+  const { page, calls } = loadPracticePage({ setNavigationBarTitle: () => {} });
+  page.onLoad({ songId: 'demo', role: 'S' });
+  page.handleBpmInput({ detail: { value: '120' } });
+  assert.equal(page.bpm, 120);
+  assert.equal(page.data.bpm, 120);
+  const planBefore = page.plan;
+  const callsBefore = calls.length;
+
+  for (const invalidVal of ['', '   ', '0', 0, '-10', 'abc', null, undefined]) {
+    page.handleBpmInput({ detail: { value: invalidVal } });
+    assert.equal(page.bpm, 120, `输入 ${JSON.stringify(invalidVal)} 不得改动 this.bpm`);
+    assert.equal(page.data.bpm, 120, `输入 ${JSON.stringify(invalidVal)} 必须恢复界面显示为 120`);
+    assert.equal(page.plan, planBefore, `无效输入 ${JSON.stringify(invalidVal)} 不得重建计划`);
+  }
+  assert.ok(calls.length > callsBefore, '无效输入应通过 setData 恢复输入框展示');
+});
+
+test('bindings 缺失 confirmed 字段（undefined）或缺失四声部时 select 与 practice 拦截', () => {
+  const { songFromMusicXml, confirmMapping } = require(path.join(MINIPROGRAM, 'utils', 'songmodel.js'));
+  const xml = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'choir', 'fixtures', 'satb.musicxml'), 'utf8',
+  );
+  const m0 = songFromMusicXml(xml, {});
+  const bindingsNoConfirmed = ['S', 'A', 'T', 'B'].map((role) => {
+    const lane = m0.lanes.find((l) => l.partId === role);
+    return { partId: lane.partId, staff: lane.staff, voice: lane.voice, role, name: role };
+  });
+  const confirmed = confirmMapping(m0, bindingsNoConfirmed);
+  const undefinedConfirmedModel = { ...confirmed, id: 'imp-undefconf' };
+  const emptyBindingsWithRev = {
+    ...confirmed,
+    id: 'imp-emptybind',
+    mapping: { version: 1, revision: confirmed.revision, bindings: [] },
+  };
+  // 保留 select-page.test.cjs 的旧格式兼容样本（无 model.revision 且 bindings: []）
+  const legacyNoRevEmpty = {
+    id: 'imp-legacyok',
+    title: '兼容样本',
+    mapping: { version: 1, revision: 'r', bindings: [] },
+    meta: { measureCount: 2, bpmDefault: 80, bpmAssumed: true },
+  };
+
+  const storage = new Map([
+    ['songs:index', [undefinedConfirmedModel.id, emptyBindingsWithRev.id, legacyNoRevEmpty.id]],
+    ['song:' + undefinedConfirmedModel.id, { fileBacked: false, model: undefinedConfirmedModel }],
+    ['song:' + emptyBindingsWithRev.id, { fileBacked: false, model: emptyBindingsWithRev }],
+    ['song:' + legacyNoRevEmpty.id, { fileBacked: false, model: legacyNoRevEmpty }],
+  ]);
+
+  const redirects = [];
+  const wxStub = {
+    getStorageSync: (k) => (storage.has(k) ? storage.get(k) : null),
+    redirectTo: ({ url }) => redirects.push(url),
+    setNavigationBarTitle: () => {},
+  };
+
+  const { page: sel } = loadPageModule(path.join('pages', 'select', 'select.js'), wxStub);
+  sel.onLoad();
+  sel.onShow();
+  assert.equal(sel.data.importedSongs.find((s) => s.id === undefinedConfirmedModel.id).pending, true);
+  assert.equal(sel.data.importedSongs.find((s) => s.id === emptyBindingsWithRev.id).pending, true);
+  assert.equal(sel.data.importedSongs.find((s) => s.id === legacyNoRevEmpty.id).pending, false);
+
+  const { page: pUndef } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxStub);
+  pUndef.onLoad({ songId: undefinedConfirmedModel.id, role: 'S' });
+  assert.equal(redirects[0], '/pages/mapping/mapping?id=' + undefinedConfirmedModel.id);
+
+  const { page: pEmptyRev } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxStub);
+  pEmptyRev.onLoad({ songId: emptyBindingsWithRev.id, role: 'S' });
+  assert.equal(redirects[1], '/pages/mapping/mapping?id=' + emptyBindingsWithRev.id);
 });

@@ -26,16 +26,26 @@ function isCompound(beats, beatType) {
  * 注意 plan.tempos 已含速度倍率（有效 BPM），故此处不再除 speed。
  */
 function countInInfo(plan, fromSeconds) {
-  const measures = plan.measures || [];
-  const measure = measures.find((m) => m.startSeconds <= fromSeconds && m.endSeconds > fromSeconds)
-    || measures[0];
-  const beats = measure ? (measure.beats || plan.beatsPerMeasure) : plan.beatsPerMeasure;
-  const beatType = (measure && measure.beatType) || plan.beatType || 4;
+  const pos = Number.isFinite(fromSeconds) && fromSeconds >= 0 ? fromSeconds : 0;
+  const measures = (plan && plan.measures) || [];
+  const measure = measures.find((m) => m.startSeconds <= pos && m.endSeconds > pos)
+    || (pos > 0 && measures.length && pos >= measures[measures.length - 1].endSeconds
+      ? measures[measures.length - 1]
+      : measures[0]);
+  const beats = (measure && (measure.beats || (measure.time && measure.time.beats)))
+    || (plan && plan.beatsPerMeasure) || 4;
+  const beatType = (measure && (measure.beatType || (measure.time && measure.time.beatType)))
+    || (plan && plan.beatType) || 4;
   const compound = isCompound(beats, beatType);
   const count = compound ? beats / 3 : beats;
-  let bpm = plan.tempos[0].bpm;
-  const startBeat = measure ? measure.startBeat : 0;
-  for (const t of plan.tempos) if (t.t <= startBeat) bpm = t.bpm;
+  const tempos = (plan && Array.isArray(plan.tempos)) ? plan.tempos : [];
+  let bpm = (tempos[0] && Number.isFinite(tempos[0].bpm) && tempos[0].bpm > 0) ? tempos[0].bpm : 90;
+  const startBeat = measure ? (measure.startBeat || 0) : 0;
+  for (const t of tempos) {
+    if (t && Number.isFinite(t.t) && t.t <= startBeat + 1e-9 && Number.isFinite(t.bpm) && t.bpm > 0) {
+      bpm = t.bpm;
+    }
+  }
   // 复拍子按附点四分（3 个八分）为一拍；普通拍按四分音符时值折算
   const step = (compound ? 1.5 : 4 / beatType) * 60 / bpm;
   return { count, step, bpm, beats, beatType, compound };
@@ -55,16 +65,53 @@ function clampBpm(bpm) {
 }
 
 /**
+ * 结合 [BPM_MIN, BPM_MAX] 与 compilePerformance 速度倍率 [0.25, 3] 的可达有效 BPM 范围。
+ */
+function effectiveBpmRange(bpmDefault) {
+  if (!(Number.isFinite(bpmDefault) && bpmDefault > 0)) {
+    return { min: BPM_MIN, max: BPM_MAX };
+  }
+  const min = Math.max(BPM_MIN, Math.ceil(bpmDefault * 0.25 - 1e-9));
+  const max = Math.min(BPM_MAX, Math.floor(bpmDefault * 3 + 1e-9));
+  if (min > max) {
+    const single = bpmDefault * 3 < BPM_MIN
+      ? Math.max(1, Math.round(bpmDefault * 3))
+      : Math.max(1, Math.round(bpmDefault * 0.25));
+    return { min: single, max: single };
+  }
+  return { min, max };
+}
+
+/** 把目标 BPM 夹到既在 UI 范围又可由 speedForBpm 精确达到的整数有效 BPM。 */
+function clampPracticeBpm(bpmDefault, bpm) {
+  const range = effectiveBpmRange(bpmDefault);
+  const raw = Number(bpm);
+  const base = Number.isFinite(raw) ? Math.round(raw) : Math.round(bpmDefault || 90);
+  const clamped = Math.max(range.min, Math.min(range.max, base));
+  if (!(Number.isFinite(bpmDefault) && bpmDefault > 0)) return clamped;
+  const speed = speedForBpm(bpmDefault, clamped);
+  return Math.max(range.min, Math.min(range.max, Math.round(bpmDefault * speed)));
+}
+
+/**
  * 前瞻调度器：把「计划秒」换算成音频绝对时刻并按时喂给 emit。
  * emit(atSeconds, click) 由 wx 音频层提供；now() 必须返回音频时钟秒。
  */
 class ClickFeed {
   constructor(clicks, options) {
-    this.clicks = clicks;
-    this.base = (options && options.base) || 0;
+    this.clicks = clicks || [];
+    if (options && options.base !== undefined) {
+      if (typeof options.base !== 'number' || !Number.isFinite(options.base)) {
+        throw new TypeError('ClickFeed base must be a finite number');
+      }
+      this.base = options.base;
+    } else {
+      this.base = 0;
+    }
     this.now = (options && options.now) || (() => 0);
     this.emit = (options && options.emit) || (() => {});
-    this.lookahead = (options && options.lookahead) || LOOKAHEAD_SECONDS;
+    this.lookahead = (options && Number.isFinite(options.lookahead) && options.lookahead > 0)
+      ? options.lookahead : LOOKAHEAD_SECONDS;
     this.index = 0;
   }
 
@@ -101,5 +148,7 @@ module.exports = {
   countInInfo,
   speedForBpm,
   clampBpm,
+  effectiveBpmRange,
+  clampPracticeBpm,
   ClickFeed,
 };

@@ -1,6 +1,8 @@
 <view class="container" wx:if="{{branding}}">
     <text class="page-title">{{branding.select.title}}</text>
 
+    <view class="notice" wx:if="{{notice}}">{{notice}}</view>
+
     <view class="section-label">{{branding.select.songSection}}</view>
     <view
         wx:for="{{songs}}"
@@ -29,7 +31,8 @@
                 <text class="option-title">{{item.title}}</text>
                 <text class="option-sub">{{item.subtitle}}</text>
             </view>
-            <text class="option-pending" wx:if="{{item.pending}}">{{branding.select.pendingMapping}}</text>
+            <text class="option-blocked" wx:if="{{item.ambiguous}}">{{branding.select.ambiguityBadge}}</text>
+            <text class="option-pending" wx:elif="{{item.pending}}">{{branding.select.pendingMapping}}</text>
             <text class="option-check" wx:elif="{{selectedSongId === item.id}}">✓</text>
         </view>
     </block>

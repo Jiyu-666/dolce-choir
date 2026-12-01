@@ -10,12 +10,13 @@ const fs = require('node:fs');
 const ROOT = path.join(__dirname, '..', '..');
 const MP = path.join(ROOT, 'miniprogram');
 const {
-  countInInfo, speedForBpm, clampBpm, ClickFeed,
+  countInInfo, speedForBpm, clampBpm, effectiveBpmRange, clampPracticeBpm, ClickFeed,
   LOOKAHEAD_SECONDS, BPM_MIN, BPM_MAX, isCompound,
 } = require(path.join(MP, 'utils', 'metronome.js'));
 const { getDemoSong } = require(path.join(MP, 'data', 'songs.js'));
 const { songFromMusicXml, confirmMapping } = require(path.join(MP, 'utils', 'songmodel.js'));
 const { buildImportedPlan } = require(path.join(MP, 'utils', 'songplan.js'));
+const { TempoClock } = require(path.join(MP, 'vendor', 'performance.js'));
 
 const DEMO = getDemoSong();
 
@@ -104,4 +105,114 @@ test('ClickFeed：200ms 前瞻只调度窗口内拍点，reset 不重放已过�
   assert.ok(feed.feed() >= 1);
   assert.ok(emitted.includes(11.5));
   assert.equal(feed.done, true);
+});
+
+test('ClickFeed 拒绝非有限 base（如 NaN），undefined 时默认 0', () => {
+  const defaultFeed = new ClickFeed([]);
+  assert.equal(defaultFeed.base, 0);
+  const undefFeed = new ClickFeed([], { base: undefined });
+  assert.equal(undefFeed.base, 0);
+  assert.throws(() => new ClickFeed([], { base: NaN }), TypeError);
+  assert.throws(() => new ClickFeed([], { base: Infinity }), TypeError);
+  assert.throws(() => new ClickFeed([], { base: '10' }), TypeError);
+});
+
+test('countInInfo 与 ClickFeed 跨曲中变速和拍号切换边界保持对齐（0.5x..1.5x）', () => {
+  const xml = `
+    <score-partwise version="3.1">
+      <part-list>
+        <score-part id="S"><part-name>S</part-name></score-part>
+        <score-part id="A"><part-name>A</part-name></score-part>
+        <score-part id="T"><part-name>T</part-name></score-part>
+        <score-part id="B"><part-name>B</part-name></score-part>
+      </part-list>
+      ${['S', 'A', 'T', 'B'].map((id) => `
+        <part id="${id}">
+          <measure number="1">
+            <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+            ${id === 'S' ? '<sound tempo="90"/>' : ''}
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>
+          </measure>
+          <measure number="2">
+            <attributes><time><beats>6</beats><beat-type>8</beat-type></time></attributes>
+            ${id === 'S' ? '<sound tempo="69"/>' : ''}
+            <note><pitch><step>D</step><octave>4</octave></pitch><duration>3</duration></note>
+          </measure>
+          <measure number="3">
+            <attributes><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+            ${id === 'S' ? '<sound tempo="108"/>' : ''}
+            <note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration></note>
+          </measure>
+        </part>`).join('')}
+    </score-partwise>`;
+  const m0 = songFromMusicXml(xml, {});
+  const bindings = ['S', 'A', 'T', 'B'].map((role) => {
+    const lane = m0.lanes.find((l) => l.partId === role);
+    return { ...lane, role, name: role, confirmed: true };
+  });
+  const model = confirmMapping(m0, bindings);
+
+  for (const speed of [0.5, 0.75, 1.25, 1.5]) {
+    const plan = buildImportedPlan(model, 'S', speed);
+    const m2Start = plan.measures[1].startSeconds;
+    const m3Start = plan.measures[2].startSeconds;
+    const ci1 = countInInfo(plan, 0);
+    const ci2 = countInInfo(plan, m2Start);
+    const ci3 = countInInfo(plan, m3Start);
+
+    assert.equal(ci1.count, 4);
+    assert.ok(Math.abs(ci1.step - (60 / (90 * speed))) < 1e-9);
+    assert.equal(ci2.count, 2);
+    assert.equal(ci2.compound, true);
+    assert.ok(Math.abs(ci2.step - (1.5 * 60 / (69 * speed))) < 1e-9);
+    assert.equal(ci3.count, 2);
+    assert.equal(ci3.compound, false);
+    assert.ok(Math.abs(ci3.step - (60 / (108 * speed))) < 1e-9);
+
+    // 边界保护：NaN fromSeconds 与空 tempos
+    assert.equal(countInInfo(plan, NaN).count, 4);
+    assert.equal(countInInfo({ tempos: [], beatsPerMeasure: 4, beatType: 4 }, 0).bpm, 90);
+
+    // ClickFeed 全程排程与 TempoClock 对齐
+    let now = 5;
+    const emitted = [];
+    const feed = new ClickFeed(plan.clicks, {
+      base: 5,
+      now: () => now,
+      emit: (at, click) => emitted.push({ at, down: click.down }),
+      lookahead: LOOKAHEAD_SECONDS,
+    });
+    while (!feed.done) {
+      feed.feed();
+      now += 0.1;
+    }
+    const clock = new TempoClock(plan.tempos, 1);
+    assert.equal(emitted.length, 4 + 2 + 2);
+    assert.ok(Math.abs(emitted[4].at - (5 + clock.secondsAt(4))) < 1e-9);
+    assert.ok(Math.abs(emitted[5].at - (5 + clock.secondsAt(5.5))) < 1e-9);
+    assert.ok(Math.abs(emitted[6].at - (5 + clock.secondsAt(7))) < 1e-9);
+
+    // 从第 2 小节起点 reset 后仅触发后续拍点
+    const resumed = [];
+    const feedFromM2 = new ClickFeed(plan.clicks, {
+      base: 20 - m2Start,
+      now: () => 20,
+      emit: (at) => resumed.push(at),
+      lookahead: 100,
+    });
+    feedFromM2.reset(m2Start);
+    feedFromM2.feed();
+    assert.equal(resumed.length, 4);
+    assert.ok(Math.abs(resumed[0] - 20) < 1e-9);
+  }
+});
+
+test('effectiveBpmRange 与 clampPracticeBpm 保证 UI BPM 与 speedForBpm([0.25,3]) 一致', () => {
+  assert.deepEqual(effectiveBpmRange(45), { min: 40, max: 135 });
+  assert.deepEqual(effectiveBpmRange(200), { min: 50, max: 208 });
+  assert.deepEqual(effectiveBpmRange(32), { min: 40, max: 96 });
+  assert.equal(clampPracticeBpm(45, 200), 135);
+  assert.equal(clampPracticeBpm(200, 40), 50);
+  assert.equal(clampPracticeBpm(82.5, 82.5), 83);
+  assert.equal(clampPracticeBpm(90, NaN), 90);
 });
