@@ -1,18 +1,16 @@
 /**
- * 声部映射自动建议：按 part/voice 结构为 S/A/T/B 建议来源 lane。
- * 纯逻辑、node 可测。输入为 ScoreDoc（vendor 解析产物）与 enumerateLanes 结果。
+ * 声部映射自动建议：按 part/staff/voice 结构为 S/A/T/B 建议来源 lane，
+ * 并识别钢琴伴奏轨（排除于人声候选之外）、分部轨道（divisi）与同拍多音和弦（polyphony）。
  *
- * 支持结构：
- *   4 个独立 part（每 part 一条 lane）→ part-name 关键词优先，否则按 part 顺序
- *   2 个 part 各 2 条 lane → part1 两条依次 S/A，part2 依次 T/B
- *   1 个 part 4 条 lane（2 谱表×2 声部 或 1 谱表×4 声部）→ 谱表/声部排序后依次 S/A/T/B
- * 其它结构 → 不猜，全部留空由用户手选（宁缺毋滥，不用「取最高音」代替判断）。
- *
- * 非连续 voice 编号按 lane 出现顺序排序，不按数字假设。
- * 同一 lane 不会建议给两个角色（避免隐式齐唱；齐唱须用户手选并显式允许）。
+ * 规则与边界：
+ * - 保留原有 4×1、2×2、1×4 与 3-part unsupported 行为；
+ * - 含 5 声部（如 SATB + 2 谱表钢琴）或 10–13 条含分部轨道的合唱谱：
+ *   1) 自动识别钢琴/伴奏声部（关键字或 2+ 谱表无歌词伴奏）并移入 excludedLanes；
+ *   2) 对剩余 4 个人声声部选取主声部轨道（优先 voice 1 / 出现顺序最前者），其余 voice 记入 divisiLanes；
+ *   3) 检测所选人声轨道上的同拍多音和弦，写入 polyphony 供映射页逐音选择或拆分 voice=2（绝不静默挑最高音）。
  */
 
-const { ROLES } = require('../vendor/performance.js');
+const { ROLES, chordSignature } = require('../vendor/performance.js');
 
 const ROLE_KEYWORDS = [
   { role: 'S', words: ['soprano', '女高', 'treble', 'descant'] },
@@ -21,7 +19,8 @@ const ROLE_KEYWORDS = [
   { role: 'B', words: ['bass', '男低'] },
 ];
 
-/** 单字母 part 名（S/A/T/B）也算关键词。 */
+const PIANO_KEYWORDS = ['piano', 'pno', 'accomp', 'keyboard', 'organ', '钢琴', '伴奏', '钢伴'];
+
 function roleOfPartName(name) {
   if (!name) return null;
   const lower = String(name).trim().toLowerCase();
@@ -32,21 +31,107 @@ function roleOfPartName(name) {
   return null;
 }
 
-/** lane 排序：先 staff 升序，再按 lane 在原谱出现的先后顺序（稳定序，非 voice 数字）。 */
+function isPianoName(name) {
+  if (!name) return false;
+  const lower = String(name).trim().toLowerCase();
+  return PIANO_KEYWORDS.some((w) => lower.includes(w));
+}
+
 function sortLanes(lanes) {
   return lanes.slice().sort((a, b) => (a.staff - b.staff) || (a._order - b._order));
 }
 
+function partStats(part) {
+  let maxStaff = part.staffCount || 1;
+  let lyricCount = 0;
+  let hasTreble = false;
+  let hasBass = false;
+  const pitches = [];
+  for (const m of part.measures || []) {
+    for (const c of (m.attrs && m.attrs.clefs) || []) {
+      if (c.sign === 'G') hasTreble = true;
+      if (c.sign === 'F') hasBass = true;
+    }
+    for (const e of m.elements || []) {
+      if (e.kind !== 'chord') continue;
+      if (e.staff > maxStaff) maxStaff = e.staff;
+      if (e.lyrics && e.lyrics.some((l) => l.text && l.text.length > 0)) lyricCount++;
+      if (!e.rest) {
+        for (const n of e.notes || []) {
+          if (n.pitch) {
+            const midi = (n.pitch.octave + 1) * 12 + ({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[n.pitch.step] || 0) + (n.pitch.alter || 0);
+            pitches.push(midi);
+          }
+        }
+      }
+    }
+  }
+  pitches.sort((a, b) => a - b);
+  return {
+    maxStaff,
+    lyricCount,
+    isGrandStaff: maxStaff >= 2 || (hasTreble && hasBass),
+    medianMidi: pitches.length ? pitches[pitches.length >> 1] : null,
+  };
+}
+
+function primaryLaneOfStaffGroup(lanesForStaff) {
+  if (!lanesForStaff.length) return null;
+  const v1 = lanesForStaff.find((l) => l.voice === 1);
+  return v1 || lanesForStaff[0];
+}
+
+function scanLanePolyphony(song, lane, role) {
+  const part = (song.parts || []).find((p) => p.id === lane.partId);
+  if (!part) return [];
+  const chords = [];
+  (part.measures || []).forEach((m, mi) => {
+    (m.elements || []).forEach((e, ei) => {
+      if (e.kind !== 'chord' || e.rest) return;
+      if (e.staff !== lane.staff || e.voice !== lane.voice) return;
+      if ((e.notes || []).length > 1) {
+        chords.push({
+          role,
+          partId: lane.partId,
+          measure: mi,
+          entry: ei,
+          signature: chordSignature(e),
+          notes: e.notes.map((n, ni) => ({
+            noteIndex: ni,
+            pitch: n.pitch || null,
+          })),
+        });
+      }
+    });
+  });
+  return chords;
+}
+
 /**
  * @param doc ScoreDoc
- * @returns { suggestions: {role, lane|null, reason}[], structure: string }
+ * @returns {{
+ *   suggestions: {role: string, lane: object|null, reason: string}[],
+ *   structure: string,
+ *   excludedLanes: object[],
+ *   divisiLanes: object[],
+ *   polyphony: object[],
+ *   hasAmbiguity: boolean
+ * }}
  */
 function suggestBindings(doc) {
   const song = doc && doc.songs && doc.songs[0];
   const empty = ROLES.map((role) => ({ role, lane: null, reason: '无法识别的声部结构，请手动选择来源' }));
-  if (!song) return { suggestions: empty, structure: 'unknown' };
+  if (!song) {
+    return {
+      suggestions: empty,
+      structure: 'unknown',
+      excludedLanes: [],
+      divisiLanes: [],
+      polyphony: [],
+      hasAmbiguity: true,
+    };
+  }
 
-  // 给 lane 附加出现顺序（parts → measures → elements 顺序即原谱顺序）
   const lanes = [];
   let order = 0;
   const seen = new Set();
@@ -65,58 +150,133 @@ function suggestBindings(doc) {
 
   const parts = song.parts;
   const lanesOfPart = (pid) => sortLanes(lanes.filter((l) => l.partId === pid));
-  const assign = (map) => {
-    // map: {role: lane}；校验无重复 lane
+
+  const statsByPart = new Map(parts.map((p) => [p.id, partStats(p)]));
+  const excludedPartIds = new Set();
+  for (const p of parts) {
+    const st = statsByPart.get(p.id);
+    if (isPianoName(p.name) || isPianoName(p.abbrev) || isPianoName(p.id)) {
+      excludedPartIds.add(p.id);
+    } else if (parts.length >= 3 && st && st.isGrandStaff && st.lyricCount === 0 && !roleOfPartName(p.name)) {
+      excludedPartIds.add(p.id);
+    }
+  }
+  let vocalParts = parts.filter((p) => !excludedPartIds.has(p.id));
+  if (vocalParts.length === 0) {
+    excludedPartIds.clear();
+    vocalParts = parts;
+  }
+
+  const excludedLanes = lanes.filter((l) => excludedPartIds.has(l.partId));
+  const divisiLanes = [];
+
+  const finalize = (map, structureTag) => {
     const used = new Set();
     const out = [];
+    const polyphony = [];
     for (const role of ROLES) {
       const lane = map[role] || null;
       if (lane) {
         const key = lane.partId + '|' + lane.staff + '|' + lane.voice;
-        if (used.has(key)) return { suggestions: empty, structure: 'conflict' };
+        if (used.has(key)) {
+          return {
+            suggestions: empty,
+            structure: 'conflict',
+            excludedLanes,
+            divisiLanes,
+            polyphony: [],
+            hasAmbiguity: true,
+          };
+        }
         used.add(key);
+        const chords = scanLanePolyphony(song, lane, role);
+        if (chords.length > 0) {
+          polyphony.push({ role, lane, count: chords.length, chords });
+        }
       }
-      out.push({ role, lane, reason: lane ? '按谱面声部结构建议' : '未找到可建议的来源，请手动选择' });
+      out.push({
+        role,
+        lane,
+        reason: lane ? '按谱面声部结构建议' : '未找到可建议的来源，请手动选择',
+      });
     }
-    return { suggestions: out, structure: 'ok' };
+    for (const vp of vocalParts) {
+      for (const l of lanesOfPart(vp.id)) {
+        const key = l.partId + '|' + l.staff + '|' + l.voice;
+        if (!used.has(key)) divisiLanes.push(l);
+      }
+    }
+    const hasAmbiguity = polyphony.length > 0 || out.some((s) => !s.lane);
+    return {
+      suggestions: out,
+      structure: structureTag || 'ok',
+      excludedLanes,
+      divisiLanes,
+      polyphony,
+      hasAmbiguity,
+    };
   };
 
-  // 结构一：4 个 part、每 part 恰好 1 条 lane
-  if (parts.length === 4 && parts.every((p) => lanesOfPart(p.id).length === 1)) {
+  if (vocalParts.length === 4 && vocalParts.every((p) => lanesOfPart(p.id).length >= 1)) {
+    const primaryOf = (p) => {
+      const ls = lanesOfPart(p.id);
+      return primaryLaneOfStaffGroup(ls.filter((l) => l.staff === ls[0].staff)) || ls[0];
+    };
     const byKeyword = {};
     let keywordHits = 0;
-    for (const p of parts) {
+    for (const p of vocalParts) {
       const role = roleOfPartName(p.name) || roleOfPartName(p.id);
-      if (role && !byKeyword[role]) { byKeyword[role] = lanesOfPart(p.id)[0]; keywordHits++; }
+      if (role && !byKeyword[role]) {
+        byKeyword[role] = primaryOf(p);
+        keywordHits++;
+      }
     }
     if (keywordHits >= 3) {
-      // 关键词基本可判：剩下的角色领剩下的 lane
-      const remainingLanes = parts.map((p) => lanesOfPart(p.id)[0]).filter((l) => !Object.values(byKeyword).includes(l));
+      const remaining = vocalParts.map(primaryOf).filter((l) => !Object.values(byKeyword).includes(l));
       const map = { ...byKeyword };
       for (const role of ROLES) {
-        if (!map[role] && remainingLanes.length) map[role] = remainingLanes.shift();
+        if (!map[role] && remaining.length) map[role] = remaining.shift();
       }
-      return assign(map);
+      return finalize(map, 'ok');
     }
     const map = {};
-    ROLES.forEach((role, i) => { map[role] = lanesOfPart(parts[i].id)[0]; });
-    return assign(map);
+    ROLES.forEach((role, i) => { map[role] = primaryOf(vocalParts[i]); });
+    return finalize(map, 'ok');
   }
 
-  // 结构二：2 个 part、每 part 恰好 2 条 lane
-  if (parts.length === 2 && parts.every((p) => lanesOfPart(p.id).length === 2)) {
-    const [l1, l2] = lanesOfPart(parts[0].id);
-    const [l3, l4] = lanesOfPart(parts[1].id);
-    return assign({ S: l1, A: l2, T: l3, B: l4 });
+  if (vocalParts.length === 2 && vocalParts.every((p) => lanesOfPart(p.id).length >= 2)) {
+    const pickTwo = (p) => {
+      const ls = lanesOfPart(p.id);
+      const staves = [...new Set(ls.map((l) => l.staff))];
+      if (staves.length >= 2) {
+        return [
+          primaryLaneOfStaffGroup(ls.filter((l) => l.staff === staves[0])),
+          primaryLaneOfStaffGroup(ls.filter((l) => l.staff === staves[1])),
+        ];
+      }
+      return [ls[0], ls[1]];
+    };
+    const [l1, l2] = pickTwo(vocalParts[0]);
+    const [l3, l4] = pickTwo(vocalParts[1]);
+    return finalize({ S: l1, A: l2, T: l3, B: l4 }, 'ok');
   }
 
-  // 结构三：1 个 part、恰好 4 条 lane
-  if (parts.length === 1 && lanes.length === 4) {
-    const [l1, l2, l3, l4] = sortLanes(lanes);
-    return assign({ S: l1, A: l2, T: l3, B: l4 });
+  if (vocalParts.length === 1) {
+    const vLanes = lanesOfPart(vocalParts[0].id);
+    if (vLanes.length === 4) {
+      const [l1, l2, l3, l4] = vLanes;
+      return finalize({ S: l1, A: l2, T: l3, B: l4 }, 'ok');
+    }
   }
 
-  return { suggestions: empty, structure: 'unsupported' };
+  return {
+    suggestions: empty,
+    structure: 'unsupported',
+    excludedLanes,
+    divisiLanes: [],
+    polyphony: [],
+    hasAmbiguity: true,
+  };
 }
 
-module.exports = { suggestBindings, roleOfPartName };
+module.exports = { suggestBindings, roleOfPartName, isPianoName };

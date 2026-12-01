@@ -1,0 +1,12 @@
+{
+  "builtAt": "2026-12-01T12:00:05.699Z",
+  "commit": "f019544f",
+  "entry": "src/wechat/entries/rasteromr.ts",
+  "bundle": "miniprogram/subpackages/omr/rasteromr.js",
+  "bytes": 794255,
+  "sha256": "4e5e9dc46d2c0bd257a80c48702f5a19855f3bcff632276203a30a46ae4aeff9",
+  "pruning": {
+    "rasterglyphs": "c.smufl !== null",
+    "glyphmap": "c.smufl && c.family === 'Maestro'"
+  }
+}

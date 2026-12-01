@@ -1,17 +1,16 @@
 /**
  * 扫描版 PDF 页图提取（纯逻辑、node 可测、零 wx 依赖）。
  *
- * 目标与边界（不做过度承诺）：
- * - 支持：每页内嵌一张位图的扫描/拍照版 PDF——DCTDecode（JPEG）原样取出；
- *   FlateDecode 的 8 位灰度 / 8 位 RGB / 1 位灰度重编码为 PNG（stored zlib，无需压缩器）。
- * - 不支持并如实报错：加密 PDF、矢量谱面 PDF（无图片对象）、CCITT/JPX/JBIG2 压缩、
- *   Indexed/CMYK 色彩空间、Predictor、16 位深。这些一律进 skipped / 抛错，不造数据。
- * - 解析方式：按字节扫描对象与 stream，不依赖 xref 表（截断/线性化 PDF 也能提取）；
- *   图片按文件内出现顺序编号，绝大多数扫描 PDF 与页码一致，但不保证等于真实页序。
+ * 目标与边界：
+ * - 支持：每页内嵌位图的扫描/拍照版 PDF——DCTDecode（JPEG）原样取出；
+ *   FlateDecode 的 8 位灰度 / 8 位 RGB / 1 位灰度按需单页解码或重编码为 PNG。
+ * - 内存安全：inspectPdfPages 只索引页树与图像元信息，不解压任何图像流；
+ *   decodePagePixels / extractPageImage 只按需解压请求的那一页。
+ * - 支持增量更新（同号对象后定义覆盖前定义）与 /Catalog -> /Pages -> /Kids 页序继承；
+ *   无页树结构的合成 PDF 自动回退为对象出现顺序。
+ * - 不支持并如实报错：加密 PDF、矢量谱面 PDF（无可用图片页）、CCITT/JPX/JBIG2 压缩、
+ *   Indexed/CMYK 色彩空间、Predictor、16 位深。
  * - SMask / Mask 引用的图片对象是透明通道，不算页图，自动排除。
- *
- * 为什么不用完整 PDF 渲染器：pdf.js 依赖 DOM/worker/canvas，压缩后仍超 1MB，
- * 且需要把识谱页整体迁分包；而「提取内嵌位图」只服务识谱链路，够用且可全量单测。
  */
 const { unzlibSync } = require('../vendor/inflate.js');
 
@@ -32,63 +31,301 @@ function pdfError(code, message) {
   return err;
 }
 
-/* ---------------- 对象与字典解析 ---------------- */
-
-/** 收集全部 "N G obj" 出现位置（含流内伪匹配，由后续解析自然过滤）。 */
-function findObjects(text) {
-  const re = /(?:^|[\r\n\t ])(\d+)[\x20\t]+(\d+)[\x20\t]+obj\b/g;
-  const out = [];
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    out.push({ num: Number(m[1]), bodyStart: m.index + m[0].length });
-  }
-  return out;
+function asUint8(bytes) {
+  return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
 }
 
-/** 在 [from, to) 内找 stream 关键字（跳过 endstream），返回 { dataStart, dictEnd } 或 null。 */
-function findStream(text, from, to) {
-  const re = /stream\b/g;
-  re.lastIndex = from;
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index >= to) break;
-    if (m.index >= 3 && text.slice(m.index - 3, m.index) === 'end') continue;
-    let s = m.index + 6; // 'stream'.length
-    if (text[s] === '\r') s += 1;
-    if (text[s] === '\n') s += 1;
-    return { dataStart: s, dictEnd: m.index };
-  }
-  return null;
-}
+/* ---------------- 对象与流跳过索引（后定义覆盖前定义） ---------------- */
 
 function dictNum(dict, key) {
   const m = dict.match(new RegExp('/' + key + '\\s+(-?\\d+)'));
   return m ? Number(m[1]) : null;
 }
 
-/** 取指定编号对象的正文（obj 之后到 endobj 之前），找不到返回 null。 */
-function objectBody(text, objNum) {
-  const re = new RegExp('(?:^|[\\r\\n\\t ])' + objNum + '[\\x20\\t]+\\d+[\\x20\\t]+obj\\b');
-  const m = re.exec(text);
-  if (!m) return null;
-  const start = m.index + m[0].length;
-  const end = text.indexOf('endobj', start);
-  return text.slice(start, end < 0 ? text.length : end);
+function directLengthOf(dict) {
+  if (/\/Length\s+\d+\s+\d+\s+R\b/.test(dict)) return null;
+  const m = dict.match(/\/Length\s+(\d+)\b/);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * 扫描单个对象体字典区，跳过 PDF 字面串 (...)、十六进制串 <...>、注释 %... 与名称 /...，
+ * 返回真正的 stream 或 endobj 位置。
+ */
+function scanObjectBodyBoundary(text, bodyStart) {
+  let i = bodyStart;
+  const n = text.length;
+  while (i < n) {
+    const ch = text[i];
+    if (ch === '(') {
+      let depth = 1;
+      i++;
+      while (i < n && depth > 0) {
+        const c = text[i];
+        if (c === '\\') {
+          i += 2;
+        } else if (c === '(') {
+          depth++;
+          i++;
+        } else if (c === ')') {
+          depth--;
+          i++;
+        } else {
+          i++;
+        }
+      }
+      continue;
+    }
+    if (ch === '<') {
+      if (i + 1 < n && text[i + 1] === '<') {
+        i += 2;
+        continue;
+      }
+      i++;
+      while (i < n && text[i] !== '>') i++;
+      if (i < n) i++;
+      continue;
+    }
+    if (ch === '%') {
+      while (i < n && text[i] !== '\r' && text[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/') {
+      i++;
+      while (i < n && !/[\s()<>[\]{}/%]/.test(text[i])) i++;
+      continue;
+    }
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
+      const prev = i > bodyStart ? text[i - 1] : ' ';
+      const isStart = i === bodyStart || /[\s()<>[\]{}/%]/.test(prev);
+      let j = i + 1;
+      while (j < n && /[A-Za-z0-9_]/.test(text[j])) j++;
+      if (isStart) {
+        const word = text.slice(i, j);
+        if (word === 'stream') return { streamIndex: i, endobjPos: -1 };
+        if (word === 'endobj') return { streamIndex: -1, endobjPos: i };
+      }
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  return { streamIndex: -1, endobjPos: -1 };
+}
+
+/**
+ * 扫描全部 PDF 间接对象，遇到 stream 时跳过整个二进制流区间，
+ * 避免图像字节中的伪 "N 0 obj" 污染索引；同号对象按最后一次定义覆盖（支持增量更新）。
+ */
+function indexObjectsPass(bytes, text, knownLengths) {
+  const objMap = new Map();
+  const objRe = /(?:^|[\r\n\t ])(\d+)[\x20\t]+(\d+)[\x20\t]+obj\b/g;
+  let pos = 0;
+
+  while (pos < text.length) {
+    objRe.lastIndex = pos;
+    const m = objRe.exec(text);
+    if (!m) break;
+
+    const num = Number(m[1]);
+    const gen = Number(m[2]);
+    const bodyStart = m.index + m[0].length;
+
+    const { streamIndex, endobjPos } = scanObjectBodyBoundary(text, bodyStart);
+
+    if (streamIndex >= 0) {
+      const dictEnd = streamIndex;
+      const dict = text.slice(bodyStart, dictEnd);
+      let dataStart = streamIndex + 6; // 'stream'.length
+      if (text[dataStart] === '\r') dataStart += 1;
+      if (text[dataStart] === '\n') dataStart += 1;
+
+      let candidateLen = directLengthOf(dict);
+      if (candidateLen === null && knownLengths && knownLengths.has(num)) {
+        candidateLen = knownLengths.get(num);
+      } else if (candidateLen === null) {
+        const resolved = resolveLength(objMap, dict);
+        if (resolved >= 0) candidateLen = resolved;
+      }
+      let streamEnd = -1;
+      let nextSearchFrom = dataStart;
+
+      if (candidateLen !== null && candidateLen >= 0 && dataStart + candidateLen <= bytes.length) {
+        const probeEnd = text.indexOf('endstream', Math.max(dataStart, dataStart + candidateLen - 2));
+        if (probeEnd < 0 || probeEnd <= dataStart + candidateLen + 16) {
+          streamEnd = dataStart + candidateLen;
+          nextSearchFrom = probeEnd >= 0 ? probeEnd + 9 : streamEnd;
+        }
+      }
+      if (streamEnd < 0) {
+        let endBySearch = -1;
+        let firstEndstream = -1;
+        let searchPos = dataStart;
+        while (searchPos < text.length) {
+          const hit = text.indexOf('endstream', searchPos);
+          if (hit < 0) break;
+          if (firstEndstream < 0) firstEndstream = hit;
+          if (/^[\r\n\t ]*endobj\b/.test(text.slice(hit + 9, hit + 32))) {
+            endBySearch = hit;
+            break;
+          }
+          searchPos = hit + 9;
+        }
+        if (endBySearch < 0) endBySearch = firstEndstream;
+        if (endBySearch >= 0) {
+          streamEnd = endBySearch;
+          while (streamEnd > dataStart && (bytes[streamEnd - 1] === 13 || bytes[streamEnd - 1] === 10 || bytes[streamEnd - 1] === 32)) {
+            streamEnd--;
+          }
+          nextSearchFrom = endBySearch + 9;
+        } else {
+          streamEnd = bytes.length;
+          nextSearchFrom = text.length;
+        }
+      }
+
+      const endObjAfter = text.indexOf('endobj', nextSearchFrom);
+      const bodyEnd = endObjAfter >= 0 ? endObjAfter : nextSearchFrom;
+      objMap.set(num, {
+        num,
+        gen,
+        bodyStart,
+        bodyEnd,
+        dictEnd,
+        dict,
+        hasStream: true,
+        streamStart: dataStart,
+        streamEnd,
+      });
+      pos = endObjAfter >= 0 ? endObjAfter + 6 : nextSearchFrom;
+    } else {
+      const bodyEnd = endobjPos >= 0 ? endobjPos : text.length;
+      const dict = text.slice(bodyStart, bodyEnd);
+      objMap.set(num, {
+        num,
+        gen,
+        bodyStart,
+        bodyEnd,
+        dictEnd: bodyEnd,
+        dict,
+        hasStream: false,
+        streamStart: -1,
+        streamEnd: -1,
+      });
+      pos = endobjPos >= 0 ? endobjPos + 6 : text.length;
+    }
+  }
+
+  return objMap;
+}
+
+function unpackObjStreams(bytes, objMap) {
+  const entries = [...objMap.values()].sort((a, b) => a.bodyStart - b.bodyStart);
+  for (const entry of entries) {
+    if (!entry.hasStream || !/\/Type\s*\/ObjStm(?![A-Za-z0-9_])/.test(entry.dict)) continue;
+    const count = dictNum(entry.dict, 'N');
+    const first = dictNum(entry.dict, 'First');
+    if (!Number.isInteger(count) || count <= 0 || !Number.isInteger(first) || first < 0) continue;
+    const end = resolveStreamEnd(bytes, objMap, entry);
+    if (end <= entry.streamStart) continue;
+    const slice = bytes.subarray(entry.streamStart, end);
+    const filter = filterOf(entry.dict);
+    let decoded;
+    try {
+      if (filter === '/FlateDecode') {
+        if (hasPredictor(objMap, entry.dict)) continue;
+        decoded = unzlibSync(slice);
+      } else if (!filter) {
+        decoded = slice;
+      } else {
+        continue;
+      }
+    } catch (err) {
+      continue;
+    }
+    if (first > decoded.length) continue;
+    const stmText = toLatin1(decoded);
+    const headerTokens = stmText.slice(0, first).trim().split(/\s+/);
+    if (headerTokens.length < count * 2) continue;
+    const pairs = [];
+    let valid = true;
+    for (let k = 0; k < count; k++) {
+      const objNum = Number(headerTokens[k * 2]);
+      const offset = Number(headerTokens[k * 2 + 1]);
+      if (!Number.isInteger(objNum) || objNum <= 0 || !Number.isFinite(offset) || offset < 0) {
+        valid = false;
+        break;
+      }
+      pairs.push({ objNum, offset });
+    }
+    if (!valid) continue;
+    const byOffset = pairs.slice().sort((a, b) => a.offset - b.offset);
+    const rangeByObj = new Map();
+    for (let k = 0; k < byOffset.length; k++) {
+      const startOff = first + byOffset[k].offset;
+      const endOff = k + 1 < byOffset.length ? first + byOffset[k + 1].offset : stmText.length;
+      rangeByObj.set(byOffset[k].objNum, [startOff, Math.max(startOff, endOff)]);
+    }
+    for (const p of pairs) {
+      const range = rangeByObj.get(p.objNum);
+      if (!range || range[0] >= stmText.length) continue;
+      const body = stmText.slice(range[0], Math.min(stmText.length, range[1]));
+      const prev = objMap.get(p.objNum);
+      if (!prev || entry.bodyStart > prev.bodyStart) {
+        objMap.set(p.objNum, {
+          num: p.objNum,
+          gen: 0,
+          bodyStart: entry.bodyStart,
+          bodyEnd: entry.bodyEnd,
+          dictEnd: entry.bodyEnd,
+          dict: body,
+          hasStream: false,
+          streamStart: -1,
+          streamEnd: -1,
+          fromObjStm: entry.num,
+        });
+      }
+    }
+  }
+}
+
+function indexObjects(bytes, text) {
+  const firstPass = indexObjectsPass(bytes, text, null);
+  const knownLengths = new Map();
+  let needsSecondPass = false;
+  for (const entry of firstPass.values()) {
+    if (!entry.hasStream || directLengthOf(entry.dict) !== null) continue;
+    const len = resolveLength(firstPass, entry.dict);
+    if (len >= 0 && entry.streamStart + len <= bytes.length) {
+      knownLengths.set(entry.num, len);
+      if (entry.streamStart + len > entry.streamEnd + 16) {
+        needsSecondPass = true;
+      }
+    }
+  }
+  const objMap = needsSecondPass ? indexObjectsPass(bytes, text, knownLengths) : firstPass;
+  unpackObjStreams(bytes, objMap);
+  return objMap;
+}
+
+function objectBody(objMap, objNum) {
+  const entry = objMap.get(objNum);
+  return entry ? entry.dict : null;
 }
 
 /** 解析 /Length：直接数值或间接引用（"N 0 R"），失败返回 -1。 */
-function resolveLength(text, dict) {
+function resolveLength(objMap, dict) {
   const m = dict.match(/\/Length\s+(\d+)(?:\s+\d+\s+R)?/);
   if (!m) return -1;
-  if (!/\/Length\s+\d+\s+\d+\s+R/.test(dict)) return Number(m[1]);
-  const body = objectBody(text, Number(m[1]));
+  if (!/\/Length\s+\d+\s+\d+\s+R\b/.test(dict)) return Number(m[1]);
+  const body = objectBody(objMap, Number(m[1]));
   if (!body) return -1;
   const n = body.match(/-?\d+/);
   return n ? Number(n[0]) : -1;
 }
 
 /** 色彩空间 → 分量数（1 灰 / 3 RGB / 4 CMYK / 0 未知或索引色）。 */
-function colorComponents(text, dict) {
+function colorComponents(objMap, dict) {
   if (/\/ColorSpace\s*\/DeviceGray\b/.test(dict)) return 1;
   if (/\/ColorSpace\s*\/DeviceRGB\b/.test(dict)) return 3;
   if (/\/ColorSpace\s*\/DeviceCMYK\b/.test(dict)) return 4;
@@ -96,7 +333,7 @@ function colorComponents(text, dict) {
   if (/\/ColorSpace\s*\/CalRGB\b/.test(dict)) return 3;
   const icc = dict.match(/\/ColorSpace\s*\[\s*\/ICCBased\s+(\d+)\s+\d+\s+R\s*\]/);
   if (icc) {
-    const body = objectBody(text, Number(icc[1]));
+    const body = objectBody(objMap, Number(icc[1]));
     const n = body ? dictNum(body, 'N') : null;
     if (n === 1) return 1;
     if (n === 3) return 3;
@@ -105,13 +342,48 @@ function colorComponents(text, dict) {
   return 0;
 }
 
-/** DecodeParms（内联或间接）里是否带 Predictor ≥ 2（PNG 预测器，图片流罕见）。 */
-function hasPredictor(text, dict) {
-  let parms = dict;
-  const ref = dict.match(/\/DecodeParms\s+(\d+)\s+\d+\s+R/);
-  if (ref) parms = objectBody(text, Number(ref[1])) || '';
-  const m = parms.match(/\/Predictor\s+(\d+)/);
-  return !!(m && Number(m[1]) >= 2);
+/** DecodeParms（内联、间接、数组或嵌套引用）里是否带 Predictor ≥ 2。 */
+function hasPredictor(objMap, dict) {
+  const MAX_DEPTH = 16;
+  const visited = new Set();
+  const hasDirectPredictor = (block) => {
+    if (!block) return false;
+    const m = block.match(/\/Predictor\s+(\d+)/);
+    return !!(m && Number(m[1]) >= 2);
+  };
+  const checkDecodeParmsBlock = (block, depth) => {
+    if (!block || depth > MAX_DEPTH) return false;
+    if (hasDirectPredictor(block)) return true;
+    const refRe = /(\d+)\s+\d+\s+R\b/g;
+    let rm;
+    while ((rm = refRe.exec(block)) !== null) {
+      const refNum = Number(rm[1]);
+      if (visited.has(refNum)) continue;
+      visited.add(refNum);
+      if (checkDecodeParmsBlock(objectBody(objMap, refNum), depth + 1)) return true;
+    }
+    return false;
+  };
+  const sub = extractSubDict(dict, 'DecodeParms');
+  if (sub) {
+    if (sub.inline !== null) {
+      if (checkDecodeParmsBlock(sub.inline, 1)) return true;
+    } else if (!visited.has(sub.ref)) {
+      visited.add(sub.ref);
+      if (checkDecodeParmsBlock(objectBody(objMap, sub.ref), 1)) return true;
+    }
+  }
+  const arr = dict.match(/\/DecodeParms\s*\[([\s\S]*?)\]/);
+  if (arr && checkDecodeParmsBlock(arr[1], 1)) return true;
+  const ref = dict.match(/\/DecodeParms\s+(\d+)\s+\d+\s+R\b/);
+  if (ref) {
+    const refNum = Number(ref[1]);
+    if (!visited.has(refNum)) {
+      visited.add(refNum);
+      if (checkDecodeParmsBlock(objectBody(objMap, refNum), 1)) return true;
+    }
+  }
+  return hasDirectPredictor(dict);
 }
 
 /** /Filter：单个名称返回 '/DCTDecode' 等；数组里 0 或 ≥2 个返回 null。 */
@@ -126,12 +398,341 @@ function filterOf(dict) {
 }
 
 /** 被 /SMask 或 /Mask 引用的对象编号集合（透明通道，不是页图）。 */
-function referencedMaskObjects(text) {
+function referencedMaskObjects(objMap) {
   const out = new Set();
   const re = /\/(?:SMask|Mask)\s+(\d+)\s+\d+\s+R/g;
-  let m;
-  while ((m = re.exec(text)) !== null) out.add(Number(m[1]));
+  for (const entry of objMap.values()) {
+    let m;
+    re.lastIndex = 0;
+    while ((m = re.exec(entry.dict)) !== null) out.add(Number(m[1]));
+  }
   return out;
+}
+
+/* ---------------- 字典嵌套与页树解析 ---------------- */
+
+/** 提取 dict 中 /Key << ... >> 的内容（支持一层以上括号嵌套，跳过字面串）。 */
+function extractSubDict(dict, key) {
+  const keyRe = new RegExp('/' + key + '(?![A-Za-z0-9_])\\s*(?:<<|(\\d+)\\s+\\d+\\s+R)');
+  const m = keyRe.exec(dict);
+  if (!m) return null;
+  if (m[1]) return { ref: Number(m[1]), inline: null };
+  const start = dict.indexOf('<<', m.index);
+  if (start < 0) return null;
+  let depth = 0;
+  for (let i = start; i < dict.length - 1; i++) {
+    if (dict[i] === '(') {
+      let p = 1;
+      i++;
+      while (i < dict.length && p > 0) {
+        if (dict[i] === '\\') i += 2;
+        else if (dict[i] === '(') { p++; i++; }
+        else if (dict[i] === ')') { p--; i++; }
+        else i++;
+      }
+      i--;
+      continue;
+    }
+    if (dict[i] === '<' && dict[i + 1] === '<') { depth++; i++; }
+    else if (dict[i] === '>' && dict[i + 1] === '>') {
+      depth--;
+      i++;
+      if (depth === 0) return { ref: null, inline: dict.slice(start, i + 1) };
+    }
+  }
+  return null;
+}
+
+function resolveDictBlock(objMap, dict, key) {
+  const sub = extractSubDict(dict, key);
+  if (!sub) return null;
+  if (sub.inline !== null) return sub.inline;
+  return objectBody(objMap, sub.ref);
+}
+
+function stripDictOuter(dictText) {
+  if (!dictText) return '';
+  const trimmed = dictText.trim();
+  if (trimmed.startsWith('<<') && trimmed.endsWith('>>')) {
+    return trimmed.slice(2, -2).trim();
+  }
+  return trimmed;
+}
+
+function mergeResourceDicts(objMap, parentRes, childRes) {
+  if (!parentRes) return childRes;
+  if (!childRes) return parentRes;
+  const keys = ['XObject', 'Font', 'ColorSpace', 'ExtGState', 'Pattern', 'Shading', 'Properties'];
+  const parts = [];
+  for (const key of keys) {
+    const pSub = resolveDictBlock(objMap, parentRes, key);
+    const cSub = resolveDictBlock(objMap, childRes, key);
+    if (pSub && cSub) {
+      parts.push(`/${key} << ${stripDictOuter(pSub)} ${stripDictOuter(cSub)} >>`);
+    } else if (cSub) {
+      parts.push(`/${key} << ${stripDictOuter(cSub)} >>`);
+    } else if (pSub) {
+      parts.push(`/${key} << ${stripDictOuter(pSub)} >>`);
+    }
+  }
+  if (!parts.length) return childRes || parentRes;
+  return `<< ${parts.join(' ')} >>`;
+}
+
+function parseBox(dict, key) {
+  const m = dict.match(new RegExp('/' + key + '\\s*\\[\\s*([^\\]]+)\\]'));
+  if (!m) return null;
+  const nums = m[1].trim().split(/\s+/).map(Number);
+  if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n))) return null;
+  return nums;
+}
+
+function parseRefsInArray(dict, key) {
+  const m = dict.match(new RegExp('/' + key + '\\s*\\[([\\s\\S]*?)\\]'));
+  if (!m) return [];
+  const out = [];
+  const re = /(\d+)\s+\d+\s+R/g;
+  let hit;
+  while ((hit = re.exec(m[1])) !== null) out.push(Number(hit[1]));
+  return out;
+}
+
+function parseXObjects(objMap, pageDict, inheritedRes) {
+  const ownRes = resolveDictBlock(objMap, pageDict, 'Resources');
+  const resText = mergeResourceDicts(objMap, inheritedRes, ownRes);
+  if (!resText) return [];
+  const xobjText = resolveDictBlock(objMap, resText, 'XObject');
+  if (!xobjText) return [];
+  const byName = new Map();
+  const re = /\/([A-Za-z0-9_.\-+]+)\s+(\d+)\s+\d+\s+R/g;
+  let m;
+  while ((m = re.exec(xobjText)) !== null) {
+    byName.set(m[1], Number(m[2]));
+  }
+  return [...byName.entries()].map(([name, objNum]) => ({ name, objNum }));
+}
+
+function matMul(a, b) {
+  return [
+    a[0] * b[0] + a[2] * b[1],
+    a[1] * b[0] + a[3] * b[1],
+    a[0] * b[2] + a[2] * b[3],
+    a[1] * b[2] + a[3] * b[3],
+    a[0] * b[4] + a[2] * b[5] + a[4],
+    a[1] * b[4] + a[3] * b[5] + a[5],
+  ];
+}
+
+function readContentStreamText(bytes, objMap, entry) {
+  if (!entry || !entry.hasStream) return '';
+  const end = resolveStreamEnd(bytes, objMap, entry);
+  if (end <= entry.streamStart) return '';
+  const slice = bytes.subarray(entry.streamStart, end);
+  const filter = filterOf(entry.dict);
+  try {
+    if (filter === '/FlateDecode') return toLatin1(unzlibSync(slice));
+    if (!filter) return toLatin1(slice);
+  } catch (err) {
+    return '';
+  }
+  return '';
+}
+
+function extractImageCtm(bytes, objMap, pageDict, xobjName, fallbackW, fallbackH) {
+  const defaultCtm = [fallbackW, 0, 0, fallbackH, 0, 0];
+  if (!xobjName) return defaultCtm;
+  const refs = [];
+  const single = pageDict.match(/\/Contents\s+(\d+)\s+\d+\s+R\b/);
+  if (single) refs.push(Number(single[1]));
+  else refs.push(...parseRefsInArray(pageDict, 'Contents'));
+  if (!refs.length) return defaultCtm;
+
+  let ctm = [1, 0, 0, 1, 0, 0];
+  const stack = [];
+  const tokRe = /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+cm\b|\/([A-Za-z0-9_.\-+]+)\s+Do\b|\bq\b|\bQ\b/g;
+
+  for (const ref of refs) {
+    const entry = objMap.get(ref);
+    const content = readContentStreamText(bytes, objMap, entry);
+    if (!content) continue;
+    tokRe.lastIndex = 0;
+    let m;
+    while ((m = tokRe.exec(content)) !== null) {
+      if (m[0] === 'q') {
+        stack.push(ctm);
+      } else if (m[0] === 'Q') {
+        ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      } else if (m[7]) {
+        if (m[7] === xobjName) return ctm;
+      } else {
+        const mat = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])];
+        ctm = matMul(ctm, mat);
+      }
+    }
+  }
+  return defaultCtm;
+}
+
+function findRootCatalogNum(text, objMap) {
+  const trailerRe = /\/Root\s+(\d+)\s+\d+\s+R/g;
+  let m;
+  let last = null;
+  while ((m = trailerRe.exec(text)) !== null) last = Number(m[1]);
+  if (last !== null && objMap.has(last)) return last;
+  for (const entry of objMap.values()) {
+    if (/\/Type\s*\/Catalog\b/.test(entry.dict)) return entry.num;
+  }
+  return null;
+}
+
+/**
+ * 沿 /Catalog -> /Pages -> /Kids 解析真实页序与页面几何；
+ * 若无页树结构（合成测试 PDF），返回 null 以回退线性对象序。
+ */
+function resolvePageTree(text, objMap) {
+  const catalogNum = findRootCatalogNum(text, objMap);
+  if (catalogNum === null) return null;
+  const catalogDict = objectBody(objMap, catalogNum);
+  if (!catalogDict) return null;
+  const pagesRef = catalogDict.match(/\/Pages\s+(\d+)\s+\d+\s+R\b/);
+  if (!pagesRef) return null;
+
+  const pagesRootNum = Number(pagesRef[1]);
+  const visited = new Set();
+  const leaves = [];
+
+  function walk(nodeNum, inherited) {
+    if (visited.has(nodeNum)) return;
+    visited.add(nodeNum);
+    const dict = objectBody(objMap, nodeNum);
+    if (!dict) return;
+
+    const mediaBox = parseBox(dict, 'MediaBox') || inherited.mediaBox;
+    const cropBox = parseBox(dict, 'CropBox') || inherited.cropBox;
+    const rotRaw = dictNum(dict, 'Rotate');
+    const rotate = rotRaw !== null ? rotRaw : inherited.rotate;
+    const ownResources = resolveDictBlock(objMap, dict, 'Resources');
+    const resources = mergeResourceDicts(objMap, inherited.resources, ownResources);
+
+    const kids = parseRefsInArray(dict, 'Kids');
+    const isPagesNode = /\/Type\s*\/Pages\b/.test(dict) || kids.length > 0;
+    if (isPagesNode) {
+      for (const kid of kids) {
+        walk(kid, { mediaBox, cropBox, rotate, resources });
+      }
+      return;
+    }
+
+    if (/\/Type\s*\/Page\b/.test(dict) || mediaBox || resources) {
+      leaves.push({
+        objNum: nodeNum,
+        dict,
+        mediaBox,
+        cropBox,
+        rotate: ((rotate % 360) + 360) % 360,
+        resources,
+      });
+    }
+  }
+
+  walk(pagesRootNum, { mediaBox: null, cropBox: null, rotate: 0, resources: null });
+  return leaves;
+}
+
+/* ---------------- 图像流元信息与按页解码 ---------------- */
+
+function hasEndstreamNear(bytes, pos, streamStart) {
+  const from = Math.max(streamStart, pos - 2);
+  const to = Math.min(bytes.length - 9, pos + 16);
+  for (let i = from; i <= to; i++) {
+    if (
+      bytes[i] === 101 && bytes[i + 1] === 110 && bytes[i + 2] === 100 &&
+      bytes[i + 3] === 115 && bytes[i + 4] === 116 && bytes[i + 5] === 114 &&
+      bytes[i + 6] === 101 && bytes[i + 7] === 97 && bytes[i + 8] === 109
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveStreamEnd(bytes, objMap, entry) {
+  const len = resolveLength(objMap, entry.dict);
+  if (len >= 0 && entry.streamStart + len <= bytes.length) {
+    // 若与预先扫描的 streamEnd 相差不大，或精确长度末尾紧跟 endstream，信任精确 /Length
+    if (
+      entry.streamEnd < 0 ||
+      entry.streamStart + len <= entry.streamEnd + 16 ||
+      hasEndstreamNear(bytes, entry.streamStart + len, entry.streamStart)
+    ) {
+      return entry.streamStart + len;
+    }
+  }
+  return entry.streamEnd;
+}
+
+function inspectImageEntry(bytes, objMap, entry, masks) {
+  if (!entry || !entry.hasStream) return { ok: false, reason: null };
+  const dict = entry.dict;
+  if (!/\/Image(?![A-Za-z])/.test(dict)) return { ok: false, reason: null };
+  if (masks.has(entry.num)) return { ok: false, reason: null };
+  if (/\/ImageMask\s+true\b/.test(dict)) return { ok: false, reason: null };
+
+  const width = dictNum(dict, 'Width');
+  const height = dictNum(dict, 'Height');
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return { ok: false, reason: '图片缺少尺寸' };
+  }
+
+  const streamEnd = resolveStreamEnd(bytes, objMap, entry);
+  if (streamEnd <= entry.streamStart) return { ok: false, reason: '图片数据为空' };
+
+  const filter = filterOf(dict);
+  if (filter === '/DCTDecode') {
+    if (bytes[entry.streamStart] !== 0xff || bytes[entry.streamStart + 1] !== 0xd8) {
+      return { ok: false, reason: 'JPEG 数据不完整' };
+    }
+    return {
+      ok: true,
+      meta: {
+        objNum: entry.num,
+        width,
+        height,
+        comps: 3,
+        bpc: 8,
+        kind: 'jpeg',
+        displayKind: 'jpeg',
+        filter,
+        streamStart: entry.streamStart,
+        streamEnd,
+      },
+    };
+  }
+
+  if (filter === '/FlateDecode') {
+    const bpc = dictNum(dict, 'BitsPerComponent') || 8;
+    const comps = colorComponents(objMap, dict);
+    if (hasPredictor(objMap, dict)) return { ok: false, reason: '图片流带 Predictor' };
+    if (comps !== 1 && comps !== 3) return { ok: false, reason: '色彩空间不支持（仅灰度/RGB）' };
+    if (bpc !== 1 && bpc !== 8) return { ok: false, reason: '位深不支持（仅 1/8 位）' };
+    return {
+      ok: true,
+      meta: {
+        objNum: entry.num,
+        width,
+        height,
+        comps,
+        bpc,
+        kind: 'png',
+        displayKind: 'png',
+        filter,
+        streamStart: entry.streamStart,
+        streamEnd,
+      },
+    };
+  }
+
+  return { ok: false, reason: '压缩方式不支持（仅 JPEG / Flate）' };
 }
 
 /* ---------------- PNG 重编码（stored zlib，无需压缩器） ---------------- */
@@ -229,100 +830,336 @@ function encodePng(width, height, comps, bpc, raw, rowBytes) {
   ]);
 }
 
-/* ---------------- 主入口 ---------------- */
+function encodePagePng(decoded) {
+  if (!decoded || !decoded.data) throw pdfError('PDF_NO_IMAGE', '缺少像素数据');
+  const comps = decoded.comps || 1;
+  const bpc = decoded.bpc || 8;
+  const rowBytes = decoded.rowBytes || Math.ceil((decoded.width * comps * bpc) / 8);
+  return encodePng(decoded.width, decoded.height, comps, bpc, decoded.data, rowBytes);
+}
+
+/* ---------------- 公开接口 ---------------- */
+
+function isOffsetInStreams(offset, streamRanges) {
+  for (let i = 0; i < streamRanges.length; i++) {
+    const r = streamRanges[i];
+    if (offset >= r[0] && offset < r[1]) return true;
+  }
+  return false;
+}
+
+function readBalancedDictAt(text, start) {
+  let depth = 0;
+  for (let i = start; i < text.length - 1; i++) {
+    if (text[i] === '<' && text[i + 1] === '<') {
+      depth++;
+      i++;
+    } else if (text[i] === '>' && text[i + 1] === '>') {
+      depth--;
+      i++;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return text.slice(start);
+}
+
+function hasEncryptEntry(bytes, text, objMap) {
+  const streamRanges = [];
+  for (const entry of objMap.values()) {
+    if (/\/Type\s*\/XRef\b/.test(entry.dict) && /\/Encrypt(?![A-Za-z0-9_])/.test(entry.dict)) {
+      return true;
+    }
+    if (entry.hasStream && entry.streamStart >= 0) {
+      const end = resolveStreamEnd(bytes, objMap, entry);
+      if (end > entry.streamStart) streamRanges.push([entry.streamStart, end]);
+    }
+  }
+
+  const trailerRe = /(?:^|[\r\n\t ])trailer\s*<</g;
+  let m;
+  while ((m = trailerRe.exec(text)) !== null) {
+    if (isOffsetInStreams(m.index, streamRanges)) continue;
+    const dictStart = text.indexOf('<<', m.index);
+    if (dictStart < 0) continue;
+    const dict = readBalancedDictAt(text, dictStart);
+    if (/\/Encrypt(?![A-Za-z0-9_])/.test(dict)) return true;
+  }
+  return false;
+}
+
+function preparePdfContext(bytes) {
+  const buf = asUint8(bytes);
+  if (buf.length === 0) throw pdfError('PDF_NOT_PDF', '空文件');
+  const text = toLatin1(buf);
+  if (text.slice(0, 1024).indexOf('%PDF-') < 0) {
+    throw pdfError('PDF_NOT_PDF', '缺少 %PDF 文件头');
+  }
+  const objMap = indexObjects(buf, text);
+  if (hasEncryptEntry(buf, text, objMap)) {
+    throw pdfError('PDF_ENCRYPTED', 'PDF 已加密');
+  }
+  const masks = referencedMaskObjects(objMap);
+  return { buf, text, objMap, masks };
+}
 
 /**
- * 提取 PDF 中的内嵌图片。
+ * 轻量索引 PDF 页面与内嵌图片元信息（零图像流解压）。
+ * @param {Uint8Array} bytes
+ * @returns {{ pageCount: number, pages: Array<object>, skipped: Array<{reason:string, pageNumber?:number}> }}
+ */
+function inspectPdfPages(bytes) {
+  const { buf, text, objMap, masks } = preparePdfContext(bytes);
+  const leaves = resolvePageTree(text, objMap);
+  const pages = [];
+  const skipped = [];
+
+  if (leaves !== null) {
+    leaves.forEach((leaf, leafIdx) => {
+      const xobjs = parseXObjects(objMap, leaf.dict, leaf.resources);
+      let best = null;
+      let firstSkip = null;
+      for (const x of xobjs) {
+        const res = inspectImageEntry(buf, objMap, objMap.get(x.objNum), masks);
+        if (!res.ok) {
+          if (res.reason && !firstSkip) firstSkip = res.reason;
+          continue;
+        }
+        const area = res.meta.width * res.meta.height;
+        if (!best || area > best.area) best = { name: x.name, meta: res.meta, area };
+      }
+      if (!best) {
+        if (firstSkip) skipped.push({ pageNumber: leafIdx + 1, reason: firstSkip });
+        return;
+      }
+      const view = leaf.cropBox || leaf.mediaBox || [0, 0, 595, 842];
+      const rawW = Math.abs(view[2] - view[0]) || 595;
+      const rawH = Math.abs(view[3] - view[1]) || 842;
+      const rot = leaf.rotate || 0;
+      const pageWidth = rot === 90 || rot === 270 ? rawH : rawW;
+      const pageHeight = rot === 90 || rot === 270 ? rawW : rawH;
+      const ctm = extractImageCtm(buf, objMap, leaf.dict, best.name, pageWidth, pageHeight);
+      const pageIndex = pages.length;
+      pages.push({
+        index: pageIndex,
+        pageIndex,
+        pageNumber: leafIdx + 1,
+        pageObjNum: leaf.objNum,
+        ...best.meta,
+        pageWidth,
+        pageHeight,
+        view,
+        rotate: rot,
+        ctm,
+      });
+    });
+  } else {
+    const ordered = [...objMap.values()].sort((a, b) => a.bodyStart - b.bodyStart);
+    for (const entry of ordered) {
+      const res = inspectImageEntry(buf, objMap, entry, masks);
+      if (!res.ok) {
+        if (res.reason) skipped.push({ reason: res.reason });
+        continue;
+      }
+      const pageIndex = pages.length;
+      const pageWidth = 595;
+      const pageHeight = 842;
+      pages.push({
+        index: pageIndex,
+        pageIndex,
+        pageNumber: pageIndex + 1,
+        ...res.meta,
+        pageWidth,
+        pageHeight,
+        view: [0, 0, pageWidth, pageHeight],
+        rotate: 0,
+        ctm: [pageWidth, 0, 0, pageHeight, 0, 0],
+      });
+    }
+  }
+
+  if (!pages.length) {
+    if (skipped.length) {
+      throw pdfError('PDF_NO_IMAGE', '没有可提取的图片页：' + skipped[0].reason);
+    }
+    throw pdfError('PDF_NO_IMAGE', 'PDF 中没有内嵌图片（可能是矢量谱面）');
+  }
+  return { pageCount: pages.length, pages, skipped };
+}
+
+function resolvePageDescriptor(bytes, pageOrIndex) {
+  if (pageOrIndex && typeof pageOrIndex === 'object' && typeof pageOrIndex.streamStart === 'number') {
+    return pageOrIndex;
+  }
+  const idx = Number(pageOrIndex);
+  const info = inspectPdfPages(bytes);
+  const desc = info.pages[idx];
+  if (!desc) throw pdfError('PDF_NO_IMAGE', '页索引越界：' + idx);
+  return desc;
+}
+
+/**
+ * 按需解码单页图像流为原始像素（FlateDecode 返回 8-bit 灰度或 RGB；DCTDecode 原样返回 JPEG 字节）。
+ * 不提前编码 PNG，也不触碰其它页面。
+ */
+function decodePagePixels(bytes, pageOrIndex) {
+  const buf = asUint8(bytes);
+  const desc = resolvePageDescriptor(buf, pageOrIndex);
+  if (!Number.isFinite(desc.width) || !Number.isFinite(desc.height) || desc.width <= 0 || desc.height <= 0) {
+    throw pdfError('PDF_NO_IMAGE', '图片缺少尺寸');
+  }
+  const slice = buf.subarray(desc.streamStart, desc.streamEnd);
+
+  if (desc.filter === '/DCTDecode') {
+    if (slice[0] !== 0xff || slice[1] !== 0xd8) {
+      throw pdfError('PDF_NO_IMAGE', 'JPEG 数据不完整');
+    }
+    return {
+      index: desc.index,
+      pageIndex: desc.pageIndex,
+      pageNumber: desc.pageNumber,
+      kind: 'jpeg',
+      displayKind: 'jpeg',
+      width: desc.width,
+      height: desc.height,
+      comps: 3,
+      bpc: 8,
+      bytes: buf.slice(desc.streamStart, desc.streamEnd),
+      pageWidth: desc.pageWidth,
+      pageHeight: desc.pageHeight,
+      view: desc.view,
+      rotate: desc.rotate,
+      ctm: desc.ctm,
+    };
+  }
+
+  let raw;
+  try {
+    raw = unzlibSync(slice);
+  } catch (err) {
+    throw pdfError('PDF_NO_IMAGE', '数据解压失败');
+  }
+  const rowBytes = Math.ceil((desc.width * desc.comps * desc.bpc) / 8);
+  if (raw.length < desc.height * rowBytes) {
+    throw pdfError('PDF_NO_IMAGE', '解压后数据长度不符');
+  }
+
+  let data;
+  if (desc.bpc === 1) {
+    data = new Uint8Array(desc.width * desc.height);
+    for (let y = 0; y < desc.height; y++) {
+      const src = y * rowBytes;
+      const dst = y * desc.width;
+      for (let x = 0; x < desc.width; x++) {
+        const bit = (raw[src + (x >> 3)] >> (7 - (x & 7))) & 1;
+        data[dst + x] = bit ? 255 : 0;
+      }
+    }
+  } else if (rowBytes === desc.width * desc.comps) {
+    data = raw.length === desc.height * rowBytes ? raw : raw.subarray(0, desc.height * rowBytes);
+  } else {
+    const pixelRow = desc.width * desc.comps;
+    data = new Uint8Array(desc.height * pixelRow);
+    for (let y = 0; y < desc.height; y++) {
+      data.set(raw.subarray(y * rowBytes, y * rowBytes + pixelRow), y * pixelRow);
+    }
+  }
+
+  return {
+    index: desc.index,
+    pageIndex: desc.pageIndex,
+    pageNumber: desc.pageNumber,
+    kind: 'raw',
+    displayKind: 'png',
+    width: desc.width,
+    height: desc.height,
+    comps: desc.comps,
+    bpc: 8,
+    data,
+    pageWidth: desc.pageWidth,
+    pageHeight: desc.pageHeight,
+    view: desc.view,
+    rotate: desc.rotate,
+    ctm: desc.ctm,
+  };
+}
+
+/**
+ * 按需提取单页图片（JPEG 原样返回；FlateDecode 编码为 PNG）。
+ */
+function extractPageImage(bytes, pageOrIndex) {
+  const decoded = decodePagePixels(bytes, pageOrIndex);
+  if (decoded.kind === 'jpeg') {
+    return {
+      index: decoded.index,
+      pageIndex: decoded.pageIndex,
+      pageNumber: decoded.pageNumber,
+      kind: 'jpeg',
+      width: decoded.width,
+      height: decoded.height,
+      bytes: decoded.bytes,
+      pageWidth: decoded.pageWidth,
+      pageHeight: decoded.pageHeight,
+      view: decoded.view,
+      rotate: decoded.rotate,
+      ctm: decoded.ctm,
+    };
+  }
+  return {
+    index: decoded.index,
+    pageIndex: decoded.pageIndex,
+    pageNumber: decoded.pageNumber,
+    kind: 'png',
+    width: decoded.width,
+    height: decoded.height,
+    bytes: encodePagePng(decoded),
+    pageWidth: decoded.pageWidth,
+    pageHeight: decoded.pageHeight,
+    view: decoded.view,
+    rotate: decoded.rotate,
+    ctm: decoded.ctm,
+  };
+}
+
+/**
+ * 提取 PDF 中的全部内嵌图片（向后兼容接口）。
  * @param {Uint8Array} bytes PDF 文件字节
  * @returns {{ images: Array<{index:number, kind:'jpeg'|'png', width:number, height:number, bytes:Uint8Array}>,
  *            skipped: Array<{reason:string}> }}
  * @throws code: PDF_NOT_PDF / PDF_ENCRYPTED / PDF_NO_IMAGE
  */
 function extractImages(bytes) {
-  if (!(bytes instanceof Uint8Array)) bytes = new Uint8Array(bytes);
-  if (bytes.length === 0) throw pdfError('PDF_NOT_PDF', '空文件');
-  const text = toLatin1(bytes);
-  if (text.slice(0, 1024).indexOf('%PDF-') < 0) {
-    throw pdfError('PDF_NOT_PDF', '缺少 %PDF 文件头');
-  }
-  if (text.indexOf('/Encrypt') >= 0) {
-    throw pdfError('PDF_ENCRYPTED', 'PDF 已加密');
-  }
-
-  const objects = findObjects(text);
-  const masks = referencedMaskObjects(text);
+  const buf = asUint8(bytes);
+  const { pages, skipped } = inspectPdfPages(buf);
   const images = [];
-  const skipped = [];
-
-  for (let i = 0; i < objects.length; i++) {
-    const obj = objects[i];
-    const regionEnd = i + 1 < objects.length ? objects[i + 1].bodyStart : text.length;
-    const stream = findStream(text, obj.bodyStart, regionEnd);
-    if (!stream) continue;
-    const dict = text.slice(obj.bodyStart, stream.dictEnd);
-    if (!/\/Image(?![A-Za-z])/.test(dict)) continue; // /ImageB 等 PDL 字体会被排除
-    if (masks.has(obj.num)) continue; // 透明通道不是页图
-    if (/\/ImageMask\s+true/.test(dict)) continue; // 模板位图
-
-    const width = dictNum(dict, 'Width');
-    const height = dictNum(dict, 'Height');
-    if (!width || !height) { skipped.push({ reason: '图片缺少尺寸' }); continue; }
-
-    // 数据区间：优先信任 /Length，校验失败再退回 endstream 搜索
-    const len = resolveLength(text, dict);
-    const endBySearch = text.indexOf('endstream', stream.dataStart);
-    let end = -1;
-    if (len >= 0 && stream.dataStart + len <= bytes.length
-      && (endBySearch < 0 || stream.dataStart + len <= endBySearch + 16)) {
-      end = stream.dataStart + len;
-    } else if (endBySearch >= 0) {
-      end = endBySearch;
-      while (end > stream.dataStart && (bytes[end - 1] === 13 || bytes[end - 1] === 10 || bytes[end - 1] === 32)) end--;
-    }
-    if (end <= stream.dataStart) { skipped.push({ reason: '图片数据为空' }); continue; }
-    const data = bytes.slice(stream.dataStart, end);
-
-    const filter = filterOf(dict);
-    if (filter === '/DCTDecode') {
-      if (data[0] === 0xff && data[1] === 0xd8) {
-        images.push({ index: images.length, kind: 'jpeg', width, height, bytes: data });
-      } else {
-        skipped.push({ reason: 'JPEG 数据不完整' });
-      }
-    } else if (filter === '/FlateDecode') {
-      const bpc = dictNum(dict, 'BitsPerComponent') || 8;
-      const comps = colorComponents(text, dict);
-      if (hasPredictor(text, dict)) { skipped.push({ reason: '图片流带 Predictor' }); continue; }
-      if (comps !== 1 && comps !== 3) { skipped.push({ reason: '色彩空间不支持（仅灰度/RGB）' }); continue; }
-      if (bpc !== 1 && bpc !== 8) { skipped.push({ reason: '位深不支持（仅 1/8 位）' }); continue; }
-      let raw;
-      try {
-        raw = unzlibSync(data);
-      } catch (err) {
-        skipped.push({ reason: '数据解压失败' });
-        continue;
-      }
-      const rowBytes = Math.ceil((width * comps * bpc) / 8);
-      if (raw.length < height * rowBytes) { skipped.push({ reason: '解压后数据长度不符' }); continue; }
+  const allSkipped = skipped.slice();
+  for (const desc of pages) {
+    try {
+      const img = extractPageImage(buf, desc);
       images.push({
         index: images.length,
-        kind: 'png',
-        width,
-        height,
-        bytes: encodePng(width, height, comps, bpc, raw, rowBytes),
+        kind: img.kind,
+        width: img.width,
+        height: img.height,
+        bytes: img.bytes,
       });
-    } else {
-      skipped.push({ reason: '压缩方式不支持（仅 JPEG / Flate）' });
+    } catch (err) {
+      allSkipped.push({ reason: err && err.message ? err.message : '数据解压失败' });
     }
   }
-
   if (!images.length) {
-    if (skipped.length) {
-      throw pdfError('PDF_NO_IMAGE', '没有可提取的图片页：' + skipped[0].reason);
+    if (allSkipped.length) {
+      throw pdfError('PDF_NO_IMAGE', '没有可提取的图片页：' + allSkipped[0].reason);
     }
     throw pdfError('PDF_NO_IMAGE', 'PDF 中没有内嵌图片（可能是矢量谱面）');
   }
-  return { images, skipped };
+  return { images, skipped: allSkipped };
 }
 
-module.exports = { extractImages };
+module.exports = {
+  extractImages,
+  inspectPdfPages,
+  decodePagePixels,
+  extractPageRaw: decodePagePixels,
+  extractPageImage,
+  encodePagePng,
+};

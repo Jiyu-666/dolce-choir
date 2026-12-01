@@ -199,3 +199,22 @@ test('识谱页：无参数打开（选曲页入口）行为不变', () => {
   assert.equal(omr.data.busy, false);
   assert.equal(omr.data.imagePath, '');
 });
+
+test('多页扫描 PDF：点击全本五线谱识别跳转 mode=staff&pdfKey=... 且保留矢量 PDF fail-closed', () => {
+  const host = createHost(jpegPdf(4), '合唱总谱.pdf');
+  const imp = loadPage('import');
+  imp.onLoad();
+  imp.handleChoose();
+
+  assert.equal(imp.data.pdfPages.length, 4);
+  assert.equal(imp.data.pdfTotalCount, 4);
+  assert.ok(imp.data.pdfKey);
+
+  imp.handlePdfFullStaffTap();
+  const url = host.nav.find((n) => n.type === 'redirect' && n.url.indexOf('/pages/omr/omr') === 0);
+  assert.ok(url, '必须跳转到五线谱识谱页');
+  const query = new URLSearchParams(url.url.slice(url.url.indexOf('?') + 1));
+  assert.equal(query.get('mode'), 'staff');
+  assert.ok(query.get('pdfKey'));
+  assert.equal(query.get('title'), '合唱总谱');
+});

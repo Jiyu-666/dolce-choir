@@ -22,6 +22,12 @@
     margin-bottom: 20rpx;
 }
 
+.notice.info {
+    color: #1f618d;
+    background: #ebf5fb;
+    border: 2rpx solid #aed6f1;
+}
+
 .notice.warn {
     color: #922b21;
     background: #fdedec;
@@ -76,6 +82,112 @@
     color: #5d4a3f;
     margin-top: 24rpx;
 }
+
+.poly-card {
+    margin-top: 20rpx;
+}
+
+.poly-title {
+    font-size: 28rpx;
+    font-weight: 700;
+    color: #7b241c;
+    margin-bottom: 6rpx;
+}
+
+.poly-hint {
+    font-size: 22rpx;
+    color: #8a7d74;
+    margin-bottom: 12rpx;
+}
+
+.poly-item {
+    padding: 12rpx 0;
+    border-top: 2rpx solid #f3e9e2;
+}
+
+.poly-meta {
+    font-size: 24rpx;
+    color: #2b2420;
+    margin-bottom: 8rpx;
+}
+
+.poly-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10rpx;
+}
+
+.choice-active {
+    background: #c0392b;
+    color: #ffffff;
+}
+
+.picker-mask {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: flex-end;
+    z-index: 99;
+}
+
+.picker-sheet {
+    width: 100%;
+    max-height: 70vh;
+    border-radius: 24rpx 24rpx 0 0;
+    padding: 24rpx;
+    box-sizing: border-box;
+}
+
+.picker-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16rpx;
+}
+
+.picker-title {
+    font-size: 28rpx;
+    font-weight: 700;
+    color: #7b241c;
+}
+
+.picker-list {
+    max-height: 55vh;
+}
+
+.picker-option {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 18rpx 12rpx;
+    border-bottom: 2rpx solid #f3e9e2;
+    font-size: 24rpx;
+    color: #2b2420;
+}
+
+.picker-selected {
+    background: #fdecea;
+    color: #7b241c;
+    font-weight: 600;
+}
+
+.picker-piano {
+    color: #8a7d74;
+}
+
+.badge-piano, .badge-divisi {
+    font-size: 20rpx;
+    padding: 4rpx 10rpx;
+    border-radius: 8rpx;
+    margin-left: 8rpx;
+}
+
+.badge-piano { background: #ebf5fb; color: #1f618d; }
+.badge-divisi { background: #fef9e7; color: #9a7d0a; }
 
 .confirm-btn {
     margin-top: 40rpx;

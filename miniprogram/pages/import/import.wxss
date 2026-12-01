@@ -44,6 +44,27 @@
     margin-top: 40rpx;
 }
 
+.staff-all-card {
+    margin-top: 28rpx;
+    display: flex;
+    flex-direction: column;
+    gap: 12rpx;
+    border: 2rpx solid #d98880;
+    background: #fff9f7;
+}
+
+.staff-all-title {
+    font-size: 30rpx;
+    font-weight: 700;
+    color: #7b241c;
+}
+
+.staff-all-hint {
+    font-size: 24rpx;
+    line-height: 1.6;
+    color: #5d4a3f;
+}
+
 .section-label {
     margin-top: 32rpx;
     margin-bottom: 8rpx;

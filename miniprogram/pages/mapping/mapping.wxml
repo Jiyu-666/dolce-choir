@@ -4,6 +4,7 @@
     </view>
     <text class="hint">{{branding.mapping.hint}}</text>
 
+    <view class="notice info" wx:if="{{excludedInfo}}">{{excludedInfo}}</view>
     <view class="notice warn" wx:if="{{errorText}}">{{errorText}}</view>
 
     <view class="rows card">
@@ -20,6 +21,73 @@
         <checkbox checked="{{unisonAllowed}}" bindchange="handleUnisonChange" />
         <text>{{branding.mapping.unisonLabel}}</text>
     </label>
+
+    <!-- 多音和弦逐音分配 -->
+    <view class="card poly-card" wx:if="{{polyphonyItems.length}}">
+        <view class="poly-title">{{i18n.polyphonyTitle}}</view>
+        <view class="poly-hint">{{i18n.polyphonyHint}}</view>
+        <view class="poly-item" wx:for="{{polyphonyItems}}" wx:key="id">
+            <view class="poly-meta">{{item.role}} · {{item.chordLabel}}</view>
+            <view class="poly-choices">
+                <button
+                    size="mini"
+                    wx:for="{{item.notes}}"
+                    wx:for-item="n"
+                    wx:key="noteIndex"
+                    class="choice-btn {{item.selectedNoteIndex === n.noteIndex ? 'choice-active' : ''}}"
+                    data-role="{{item.role}}"
+                    data-measure="{{item.measure}}"
+                    data-entry="{{item.entry}}"
+                    data-note-index="{{n.noteIndex}}"
+                    bindtap="handleSelectChordNote"
+                >{{n.label}} ({{i18n.resolveChoiceLabel}})</button>
+            </view>
+        </view>
+    </view>
+
+    <!-- 未分配分部音符：拆至声部 2 -->
+    <view class="card poly-card" wx:if="{{unassignedItems.length}}">
+        <view class="poly-title">{{i18n.splitVoiceLabel}}</view>
+        <view class="poly-item" wx:for="{{unassignedItems}}" wx:key="id">
+            <view class="poly-meta">{{item.chordLabel}}</view>
+            <view class="poly-choices">
+                <button
+                    size="mini"
+                    wx:for="{{item.notes}}"
+                    wx:for-item="n"
+                    wx:key="noteIndex"
+                    data-part-id="{{item.partId}}"
+                    data-measure="{{item.measure}}"
+                    data-entry="{{item.entry}}"
+                    data-keep-note-index="{{n.noteIndex}}"
+                    bindtap="handleSplitDivisiVoice"
+                >保留 {{n.label}}，其余{{i18n.splitVoiceLabel}}</button>
+            </view>
+        </view>
+    </view>
+
+    <!-- 全轨道可滚动选择器（支持 >6 条轨道，标记钢琴排除轨道） -->
+    <view class="picker-mask" wx:if="{{pickerVisible}}">
+        <view class="picker-sheet card">
+            <view class="picker-head">
+                <text class="picker-title">{{i18n.lanePickerTitle}} ({{pickerRole}})</text>
+                <button size="mini" bindtap="handleClosePicker">{{i18n.closePicker}}</button>
+            </view>
+            <scroll-view scroll-y="true" class="picker-list">
+                <view
+                    wx:for="{{pickerOptions}}"
+                    wx:key="index"
+                    class="picker-option {{item.selected ? 'picker-selected' : ''}} {{item.isPiano ? 'picker-piano' : ''}}"
+                    data-index="{{item.index}}"
+                    bindtap="handlePickLane"
+                >
+                    <text>{{item.label}}</text>
+                    <text wx:if="{{item.isPiano}}" class="badge-piano">钢琴</text>
+                    <text wx:if="{{item.isDivisi}}" class="badge-divisi">分部</text>
+                </view>
+            </scroll-view>
+        </view>
+    </view>
 
     <button class="btn-primary confirm-btn" bindtap="handleConfirm" disabled="{{!canConfirm}}">
         {{branding.mapping.confirmButton}}

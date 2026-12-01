@@ -93,3 +93,42 @@ test('不支持的声部结构（3 part）：不猜，全部留空', () => {
   assert.equal(structure, 'unsupported');
   assert.ok(suggestions.every((s) => s.lane === null));
 });
+
+test('5 声部 SATB + 2 谱表钢琴 + 多声部分部（13 轨道）：排除钢琴并标出 polyphony 歧义', () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">
+<part-list>
+  <score-part id="P1"><part-name>P1</part-name></score-part>
+  <score-part id="P2"><part-name>P2</part-name></score-part>
+  <score-part id="P3"><part-name>P3</part-name></score-part>
+  <score-part id="P4"><part-name>P4</part-name></score-part>
+  <score-part id="P5"><part-name>P5</part-name></score-part>
+</part-list>
+<part id="P1"><measure number="1">${ATTRS()}
+  <note><pitch><step>E</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type><lyric number="1"><text>啦</text></lyric></note>
+  <note><chord/><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type></note>
+  ${BACKUP}${note('A', 4, 2)}
+</measure></part>
+<part id="P2"><measure number="1">${ATTRS()}${note('A', 4, 1)}${BACKUP}${note('F', 4, 2)}</measure></part>
+<part id="P3"><measure number="1">${ATTRS()}${note('E', 4, 1)}${BACKUP}${note('C', 4, 2)}</measure></part>
+<part id="P4"><measure number="1">${ATTRS()}${note('C', 3, 1)}${BACKUP}${note('G', 2, 2)}</measure></part>
+<part id="P5"><measure number="1">
+  <attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+  ${note('C', 4, 1, 1)}${BACKUP}${note('E', 4, 2, 1)}${BACKUP}${note('G', 4, 3, 1)}${BACKUP}${note('C', 3, 5, 2)}${BACKUP}${note('G', 2, 6, 2)}
+</measure></part>
+</score-partwise>`;
+
+  const doc = loadScoreDoc(xml);
+  const res = suggestBindings(doc);
+  assert.equal(res.structure, 'ok');
+  assert.equal(res.excludedLanes.length, 5, '钢琴 5 条轨道全部排除出人声建议');
+  assert.ok(res.excludedLanes.every((l) => l.partId === 'P5'));
+  assert.equal(res.divisiLanes.length, 4, '4 条 voice=2 副轨进入 divisiLanes');
+  const byRole = Object.fromEntries(res.suggestions.map((s) => [s.role, s.lane]));
+  assert.equal(byRole.S.partId, 'P1');
+  assert.equal(byRole.A.partId, 'P2');
+  assert.equal(byRole.T.partId, 'P3');
+  assert.equal(byRole.B.partId, 'P4');
+  assert.equal(res.hasAmbiguity, true, 'P1 存在同拍多音和弦，禁止静默通过');
+  assert.equal(res.polyphony.length, 1);
+  assert.equal(res.polyphony[0].role, 'S');
+});
