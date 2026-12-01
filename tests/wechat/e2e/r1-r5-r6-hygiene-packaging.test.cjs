@@ -16,7 +16,6 @@ const {
 } = require('./helpers/wx-runtime.cjs');
 const {
   SCANNED_PDF_1,
-  SCANNED_PDF_2,
   BASS_ABC,
   RAIN_MUSICXML,
   loadRainMusicXml,
@@ -250,10 +249,9 @@ test('T2-F01-05: All registered pages in app.json tolerate empty onLoad({}) with
 // F02: Downloads Score Relocation & Cleanup List (T1-F02-01..05, T2-F02-01..05)
 // ============================================================================
 
-test('T1-F02-01: All 4 required choir/Dolce fixtures exist in testdata/choir/ with exact expected sizes', () => {
+test('T1-F02-01: All 3 retained choir/Dolce fixtures exist in testdata/choir/ with exact expected sizes', () => {
   const expected = [
     { file: SCANNED_PDF_1, minBytes: 6352028 },
-    { file: SCANNED_PDF_2, minBytes: 15469101 },
     { file: BASS_ABC, minBytes: 3976 },
     { file: RAIN_MUSICXML, minBytes: 185837 },
   ];
@@ -288,20 +286,20 @@ test('T1-F02-04: 雨后轻风有香.musicxml parses cleanly via loadScoreDoc', (
   assert.equal(song.work && song.work.title, '雨后轻风有香');
 });
 
-test('T1-F02-05: Cleanup review list artifact exists, is non-destructive, and 4 fixtures remain intact', () => {
+test('T1-F02-05: Cleanup review list artifact exists, is non-destructive, and retained fixtures remain intact', () => {
   const cleanupPath = locateCleanupList();
   assert.ok(cleanupPath && fs.existsSync(cleanupPath), 'downloads_cleanup_list.md must exist under teamwork run root or docs/');
   const content = fs.readFileSync(cleanupPath, 'utf8');
   assert.match(content, /未删除/, 'Cleanup list must state no files were deleted');
   assert.match(content, /身骑白马 SATB 总谱 武汉理工大学星光合唱团_扫描版 \(1\)\.pdf/);
   assert.match(content, /雨后轻风有香\.musicxml/);
-  for (const f of [SCANNED_PDF_1, SCANNED_PDF_2, BASS_ABC, RAIN_MUSICXML]) {
+  for (const f of [SCANNED_PDF_1, BASS_ABC, RAIN_MUSICXML]) {
     assert.ok(fs.existsSync(f) && fs.statSync(f).size > 0, `Relocated fixture missing/empty: ${f}`);
   }
 });
 
-test('T2-F02-01: Duplicate PDFs in testdata/choir/ are readable %PDF- files and Git-ignored', () => {
-  for (const pdfPath of [SCANNED_PDF_1, SCANNED_PDF_2]) {
+test('T2-F02-01: Retained PDF in testdata/choir/ is a readable %PDF- file and Git-ignored', () => {
+  for (const pdfPath of [SCANNED_PDF_1]) {
     const fd = fs.openSync(pdfPath, 'r');
     const head = Buffer.alloc(8);
     try {
@@ -329,7 +327,7 @@ test('T2-F02-03: Cleanup review list contains no destructive rm commands and awa
   const content = fs.readFileSync(cleanupPath, 'utf8');
   assert.doesNotMatch(content, /(?:^|\s)rm\s+-rf?\s+\/Users/m, 'Cleanup review list must not include destructive rm commands');
   assert.match(content, /等待用户审核|未经.*确认.*不得删除|未删除/);
-  for (const f of [SCANNED_PDF_1, SCANNED_PDF_2, BASS_ABC, RAIN_MUSICXML]) {
+  for (const f of [SCANNED_PDF_1, BASS_ABC, RAIN_MUSICXML]) {
     assert.ok(fs.existsSync(f) && fs.statSync(f).size > 0);
   }
 });

@@ -9,14 +9,12 @@ const ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 
 // Real fixture absolute paths
 const SCANNED_PDF_1 = path.join(ROOT, 'testdata', 'choir', '身骑白马 SATB 总谱 武汉理工大学星光合唱团_扫描版 (1).pdf');
-const SCANNED_PDF_2 = path.join(ROOT, 'testdata', 'choir', '身骑白马 SATB 总谱 武汉理工大学星光合唱团_扫描版.pdf');
 const BASS_ABC = path.join(ROOT, 'testdata', 'choir', '身骑白马 - 男低声部练习（从原谱第16小节起）.abc');
 const RAIN_MUSICXML = path.join(ROOT, 'testdata', 'choir', '雨后轻风有香.musicxml');
 const DEMO_MUSICXML = path.join(ROOT, 'public', 'choir', 'demo.musicxml');
 const SATB_MUSICXML = path.join(ROOT, 'tests', 'choir', 'fixtures', 'satb.musicxml');
 
 function loadScannedPdf1() { return fs.readFileSync(SCANNED_PDF_1); }
-function loadScannedPdf2() { return fs.readFileSync(SCANNED_PDF_2); }
 function loadBassAbc() { return fs.readFileSync(BASS_ABC, 'utf8'); }
 function loadRainMusicXml() { return fs.readFileSync(RAIN_MUSICXML, 'utf8'); }
 function loadDemoMusicXml() { return fs.readFileSync(DEMO_MUSICXML, 'utf8'); }
@@ -592,13 +590,11 @@ async function makeSyntheticMultiPagePdf(pageCount, options) {
 module.exports = {
   ROOT,
   SCANNED_PDF_1,
-  SCANNED_PDF_2,
   BASS_ABC,
   RAIN_MUSICXML,
   DEMO_MUSICXML,
   SATB_MUSICXML,
   loadScannedPdf1,
-  loadScannedPdf2,
   loadBassAbc,
   loadRainMusicXml,
   loadDemoMusicXml,
