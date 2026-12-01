@@ -19,16 +19,16 @@
                     wx:for-item="note"
                     class="note {{currentNoteKey === note.key ? 'note-active' : ''}}"
                 >
-                    <view class="dots">
-                        <view class="dot" wx:for="{{note.dotsAbove}}" wx:key="*this" wx:for-item="d"></view>
-                    </view>
-                    <view class="note-line">
+                    <view class="note-head">
+                        <view class="dots">
+                            <view class="dot" wx:for="{{note.dotsAbove}}" wx:key="*this" wx:for-item="d"></view>
+                        </view>
                         <text class="digit">{{note.digit}}</text>
-                        <text class="dash" wx:for="{{note.dashes}}" wx:key="*this" wx:for-item="d">-</text>
+                        <view class="dots dots-below">
+                            <view class="dot" wx:for="{{note.dotsBelow}}" wx:key="*this" wx:for-item="d"></view>
+                        </view>
                     </view>
-                    <view class="dots dots-below">
-                        <view class="dot" wx:for="{{note.dotsBelow}}" wx:key="*this" wx:for-item="d"></view>
-                    </view>
+                    <text class="dash" wx:for="{{note.dashes}}" wx:key="*this" wx:for-item="d">-</text>
                 </view>
             </view>
         </view>

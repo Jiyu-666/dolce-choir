@@ -24,8 +24,8 @@
                 <text>{{item.name}}</text>
                 <text class="note">{{item.note}}</text>
             </view>
-            <text class="td {{item.exists === '✓' ? 'ok' : 'bad'}}">{{item.exists}}</text>
-            <text class="td {{item.callable === '✓' ? 'ok' : ''}}">{{item.callable}}</text>
+            <text class="td {{item.exists === '✓' ? 'ok' : (item.exists === '✗' ? 'bad' : 'pending')}}">{{item.exists}}</text>
+            <text class="td {{item.callable === '✓' ? 'ok' : (item.callable === '✗' ? 'bad' : 'pending')}}">{{item.callable}}</text>
             <text class="td {{item.meets === '✓' ? 'ok' : (item.meets === '✗' ? 'bad' : 'pending')}}">{{item.meets}}</text>
         </view>
     </view>

@@ -22,7 +22,15 @@ Page({
 
   onLoad() {
     let info = {};
-    try { info = wx.getSystemInfoSync ? wx.getSystemInfoSync() : {}; } catch (err) { /* 忽略 */ }
+    try {
+      const dev = typeof wx.getDeviceInfo === 'function' ? wx.getDeviceInfo() : null;
+      const appBase = typeof wx.getAppBaseInfo === 'function' ? wx.getAppBaseInfo() : null;
+      if (dev || appBase) {
+        info = Object.assign({}, dev || {}, appBase || {});
+      } else if (typeof wx.getSystemInfoSync === 'function') {
+        info = wx.getSystemInfoSync();
+      }
+    } catch (err) { /* 忽略 */ }
     this.setData({
       device: [info.brand, info.model, info.system, '微信基础库 ' + (info.SDKVersion || '未知')].filter(Boolean).join(' / '),
     });
@@ -77,8 +85,8 @@ Page({
       '五线谱 Bravura 字体；需实测本地路径/网络 URL 与 measureText'));
     results.push(probe('WXWebAssembly', typeof WXWebAssembly !== 'undefined' ? YES : NO, PENDING, PENDING,
       '生死项：instantiate 能否加载 USER_DATA_PATH 内已下载的 .wasm（文档仅写包内路径）'));
-    results.push(probe('分包加载 wx.loadSubpackage', typeof wx.loadSubpackage === 'function' ? YES : NO,
-      PENDING, PENDING, '主包 ≤2MB，单分包 ≤2MB，合计 ≤30MB'));
+    results.push(probe('分包加载（subpackages）', typeof wx.loadSubpackage === 'function' ? YES : PENDING,
+      PENDING, PENDING, '小程序按 app.json subpackages 自动分包（wx.loadSubpackage 仅小游戏）；主包 ≤2MB，单分包 ≤2MB，合计 ≤30MB'));
     results.push(probe('文件下载 wx.downloadFile', typeof wx.downloadFile === 'function' ? YES : NO,
       PENDING, PENDING, '模型/wasm 需 HTTPS + 生产备案域名'));
     results.push(probe('文件选择 wx.chooseMessageFile', typeof wx.chooseMessageFile === 'function' ? YES : NO,

@@ -463,3 +463,19 @@ test('.dolcechoir 损坏文件：如实报错，不落库、不跳转', async ()
   assert.equal(host.nav.length, 0, '失败不得跳转');
   assert.equal([...host.storage.keys()].filter((k) => k.indexOf('song:') === 0).length, 0, '失败不落库');
 });
+
+test('app.json 不声明无效 scope.record 权限，spike 优先使用新设备/基础信息接口', () => {
+  const appJson = JSON.parse(fs.readFileSync(path.join(MP, 'app.json'), 'utf8'));
+  assert.equal(appJson.permission && appJson.permission['scope.record'], undefined,
+    'scope.record 不属于 app.json.permission 合法键');
+
+  const host = createHost();
+  let deprecatedCalled = false;
+  host.stub.getSystemInfoSync = () => { deprecatedCalled = true; return {}; };
+  host.stub.getDeviceInfo = () => ({ brand: 'Apple', model: 'iPhone', system: 'iOS 18' });
+  host.stub.getAppBaseInfo = () => ({ SDKVersion: '3.18.0' });
+  const spike = loadPage('spike');
+  spike.onLoad();
+  assert.equal(deprecatedCalled, false, '有新接口时不得触发废弃的 getSystemInfoSync');
+  assert.match(spike.data.device, /Apple.*iPhone.*iOS 18.*3\.18\.0/);
+});

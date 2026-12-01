@@ -33,11 +33,15 @@
     color: #a08d80;
 }
 
-.font-btn {
+button.font-btn {
     width: 64rpx;
     min-width: 64rpx;
+    flex: 0 0 64rpx;
     height: 60rpx;
-    line-height: 56rpx;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     padding: 0;
     margin: 0;
     font-size: 36rpx;
@@ -73,7 +77,8 @@
     border-radius: 16rpx;
 }
 
-.practice-button {
+button.practice-button {
+    width: auto;
     flex: 1;
     margin: 0;
     padding: 12rpx 16rpx;

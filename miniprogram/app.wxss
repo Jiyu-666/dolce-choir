@@ -23,6 +23,18 @@ page {
     box-shadow: 0 4rpx 16rpx rgba(120, 60, 40, 0.06);
 }
 
+/* 覆盖微信 style:v2 给 button:not([size='mini']) 施加的 184px 固定宽度与自动外边距 */
+button:not([size='mini']) {
+    width: 100%;
+    margin-left: 0;
+    margin-right: 0;
+    box-sizing: border-box;
+}
+
+button::after {
+    border: none;
+}
+
 .btn-primary {
     background: #c0392b;
     color: #ffffff;

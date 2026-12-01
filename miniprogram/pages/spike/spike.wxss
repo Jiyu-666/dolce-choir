@@ -27,7 +27,10 @@
 }
 
 .actions { display: flex; gap: 20rpx; margin-bottom: 20rpx; }
-.actions button { flex: 1; }
+.actions button {
+    width: auto;
+    flex: 1;
+}
 
 .summary {
     font-size: 24rpx;

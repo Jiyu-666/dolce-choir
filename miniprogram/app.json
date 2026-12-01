@@ -18,11 +18,6 @@
     "backgroundColor": "#faf6f2",
     "backgroundTextStyle": "light"
   },
-  "permission": {
-    "scope.record": {
-      "desc": "用于练唱时收录你的歌声，在本机实时分析音准，不上传录音"
-    }
-  },
   "style": "v2",
   "sitemapLocation": "sitemap.json",
   "lazyCodeLoading": "requiredComponents"

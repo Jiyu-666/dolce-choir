@@ -63,11 +63,18 @@
 .note {
     display: flex;
     align-items: center;
-    flex-direction: column;
+    flex-direction: row;
+    justify-content: center;
     min-width: 72rpx;
     padding: 4rpx 6rpx;
     border-radius: 12rpx;
     position: relative;
+}
+
+.note-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
 }
 
 .note-active {
@@ -93,11 +100,6 @@
     height: 6rpx;
     border-radius: 50%;
     background: #2b2420;
-}
-
-.note-line {
-    display: flex;
-    align-items: baseline;
 }
 
 .digit {
@@ -246,6 +248,8 @@
 .settings-label {
     font-size: 28rpx;
     color: #3c302a;
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .bpm-stepper {
@@ -254,10 +258,15 @@
     gap: 12rpx;
 }
 
-.bpm-btn {
+button.bpm-btn {
     width: 64rpx;
+    min-width: 64rpx;
+    flex: 0 0 64rpx;
     height: 64rpx;
-    line-height: 60rpx;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     padding: 0;
     margin: 0;
     font-size: 34rpx;
@@ -297,12 +306,14 @@
     margin-top: 8rpx;
 }
 
-.control-btn {
+button.control-btn {
+    width: auto;
     flex: 1;
 }
 
-.preview-btn {
+button.preview-btn {
     flex: 0 0 100%;
+    width: 100%;
 }
 
 .score-link {
