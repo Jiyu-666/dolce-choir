@@ -11,14 +11,15 @@
  */
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, statSync, realpathSync } from "node:fs";
 import { execSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildOmrSubpackage } from "./build-omr-vendor.mjs";
+import { buildScoreSubpackage } from "./build-score-vendor.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "miniprogram", "vendor");
-mkdirSync(OUT, { recursive: true });
 
 const ENTRIES = [
   { name: "score", entry: "src/wechat/entries/score.ts" },
@@ -26,43 +27,77 @@ const ENTRIES = [
   { name: "inflate", entry: "src/wechat/entries/inflate.ts" },
 ];
 
-let commit = "unknown";
-try {
-  commit = execSync("git rev-parse --short HEAD", { cwd: ROOT, encoding: "utf8" }).trim();
-} catch { /* 无 git 环境时仍允许构建 */ }
+export async function buildWechatVendor({ mainOnly = false, genSmufl = false } = {}) {
+  mkdirSync(OUT, { recursive: true });
 
-const manifest = { builtAt: new Date().toISOString(), commit, bundles: {} };
+  let commit = "unknown";
+  try {
+    commit = execSync("git rev-parse --short HEAD", {
+      cwd: ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch { /* 无 git 环境时仍允许构建 */ }
 
-for (const { name, entry } of ENTRIES) {
-  const outfile = path.join(OUT, `${name}.js`);
-  await build({
-    entryPoints: [path.join(ROOT, entry)],
-    bundle: true,
-    format: "cjs",
-    platform: "neutral",
-    target: "es2020",
-    minify: true,
-    legalComments: "eof",
-    outfile,
-    logLevel: "info",
-  });
-  const bytes = statSync(outfile).size;
-  const sha256 = createHash("sha256").update(readFileSync(outfile)).digest("hex");
-  manifest.bundles[name] = { entry, bytes, sha256 };
-  console.log(`vendor/${name}.js: ${(bytes / 1024).toFixed(1)} KiB`);
+  const manifest = { builtAt: new Date().toISOString(), commit, bundles: {} };
+
+  for (const { name, entry } of ENTRIES) {
+    const outfile = path.join(OUT, `${name}.js`);
+    await build({
+      entryPoints: [path.join(ROOT, entry)],
+      bundle: true,
+      format: "cjs",
+      platform: "neutral",
+      target: "es2020",
+      minify: true,
+      legalComments: "eof",
+      outfile,
+      logLevel: "info",
+    });
+    const bytes = statSync(outfile).size;
+    const sha256 = createHash("sha256").update(readFileSync(outfile)).digest("hex");
+    manifest.bundles[name] = { entry, bytes, sha256 };
+    console.log(`vendor/${name}.js: ${(bytes / 1024).toFixed(1)} KiB`);
+  }
+
+  const demoSource = "public/choir/demo.musicxml";
+  const demoXml = readFileSync(path.join(ROOT, demoSource), "utf8");
+  const demoModule = "// Generated from public/choir/demo.musicxml by scripts/build-wechat-vendor.mjs.\n"
+    + `module.exports = ${JSON.stringify(demoXml)};\n`;
+  const demoOutput = "miniprogram/data/demo-xml.js";
+  const demoOutPath = path.join(ROOT, demoOutput);
+  mkdirSync(path.dirname(demoOutPath), { recursive: true });
+  writeFileSync(demoOutPath, demoModule);
+  manifest.demo = {
+    source: demoSource,
+    output: demoOutput,
+    sha256: createHash("sha256").update(demoModule).digest("hex"),
+  };
+
+  writeFileSync(path.join(OUT, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  console.log("vendor/manifest.json written");
+
+  if (!mainOnly) {
+    await buildOmrSubpackage();
+    await buildScoreSubpackage({ genSmufl });
+  }
+  return manifest;
 }
 
-const demoSource = "public/choir/demo.musicxml";
-const demoXml = readFileSync(path.join(ROOT, demoSource), "utf8");
-const demoModule = "// Generated from public/choir/demo.musicxml by scripts/build-wechat-vendor.mjs.\n"
-  + `module.exports = ${JSON.stringify(demoXml)};\n`;
-const demoOutput = "miniprogram/data/demo-xml.js";
-writeFileSync(path.join(ROOT, demoOutput), demoModule);
-manifest.demo = {
-  source: demoSource,
-  output: demoOutput,
-  sha256: createHash("sha256").update(demoModule).digest("hex"),
-};
+function isMainEntry(importMetaUrl) {
+  if (!process.argv[1]) return false;
+  const entryPath = fileURLToPath(importMetaUrl);
+  const argPath = path.resolve(process.argv[1]);
+  try {
+    return realpathSync(argPath) === realpathSync(entryPath);
+  } catch {
+    return argPath === entryPath;
+  }
+}
 
-writeFileSync(path.join(OUT, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-console.log("vendor/manifest.json written");
+if (isMainEntry(import.meta.url)) {
+  await buildWechatVendor({
+    mainOnly: process.argv.includes("--main-only"),
+    genSmufl: process.argv.includes("--gen-smufl"),
+  });
+}

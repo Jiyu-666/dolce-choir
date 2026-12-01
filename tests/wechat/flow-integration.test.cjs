@@ -479,3 +479,31 @@ test('app.json 不声明无效 scope.record 权限，spike 优先使用新设备
   assert.equal(deprecatedCalled, false, '有新接口时不得触发废弃的 getSystemInfoSync');
   assert.match(spike.data.device, /Apple.*iPhone.*iOS 18.*3\.18\.0/);
 });
+
+test('app.js 在 wx.getAppBaseInfo 返回 undefined / null 时不崩溃并回退中文，en_US 时切换英文', () => {
+  const appFile = path.join(MP, 'app.js');
+  const prevWx = global.wx;
+  const prevApp = global.App;
+  try {
+    for (const ret of [undefined, null]) {
+      let captured = null;
+      global.App = (cfg) => { captured = cfg; };
+      global.wx = { getAppBaseInfo: () => ret };
+      delete require.cache[require.resolve(appFile)];
+      require(appFile);
+      assert.ok(captured && captured.globalData && captured.globalData.branding);
+      assert.equal(captured.globalData.branding.home.startButton, branding.home.startButton);
+    }
+
+    let enCaptured = null;
+    global.App = (cfg) => { enCaptured = cfg; };
+    global.wx = { getAppBaseInfo: () => ({ language: 'en_US' }) };
+    delete require.cache[require.resolve(appFile)];
+    require(appFile);
+    assert.equal(enCaptured.globalData.branding.home.startButton, branding.en.home.startButton);
+  } finally {
+    delete require.cache[require.resolve(appFile)];
+    global.wx = prevWx;
+    global.App = prevApp;
+  }
+});

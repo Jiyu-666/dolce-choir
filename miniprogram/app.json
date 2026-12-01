@@ -11,6 +11,22 @@
     "pages/spike/spike",
     "pages/scoreview/scoreview"
   ],
+  "subpackages": [
+    {
+      "root": "subpackages/omr",
+      "name": "omr",
+      "pages": [
+        "index/index"
+      ]
+    },
+    {
+      "root": "subpackages/score",
+      "name": "score",
+      "pages": [
+        "index/index"
+      ]
+    }
+  ],
   "window": {
     "navigationBarTitleText": "Red Choir",
     "navigationBarBackgroundColor": "#ffffff",

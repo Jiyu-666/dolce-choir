@@ -11,6 +11,32 @@ const INDEX_KEY = 'songs:index';
 const SONG_PREFIX = 'song:';
 const STORAGE_LIMIT = 900 * 1024; // 单曲 storage 上限（留余量，总限额 10MB 共享）
 
+function utf8ByteLength(str) {
+  if (typeof Buffer !== 'undefined' && typeof Buffer.byteLength === 'function') {
+    return Buffer.byteLength(str, 'utf8');
+  }
+  let bytes = 0;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 function readIndex() {
   try {
     return wx.getStorageSync(INDEX_KEY) || [];
@@ -52,7 +78,7 @@ function putSong(model) {
   const json = JSON.stringify(model);
   const ids = readIndex().filter((x) => x !== model.id);
   ids.push(model.id);
-  if (json.length <= STORAGE_LIMIT) {
+  if (utf8ByteLength(json) <= STORAGE_LIMIT) {
     wx.setStorageSync(SONG_PREFIX + model.id, { fileBacked: false, model });
   } else {
     // 大谱走文件系统

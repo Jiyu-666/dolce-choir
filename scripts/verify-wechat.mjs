@@ -62,7 +62,7 @@ for (const file of jsonFiles) {
   }
 }
 
-// 3. app.json 页面注册与页面文件齐备
+// 3. app.json 页面注册与页面文件齐备（含分包）
 const appJsonFile = path.join(MP, 'app.json');
 const appJson = jsonOf.get(appJsonFile) || {};
 const pages = appJson.pages || [];
@@ -76,6 +76,42 @@ for (const page of pages) {
   }
   for (const ext of ['.wxss', '.json']) {
     if (!fs.existsSync(path.join(MP, page + ext))) warn('页面文件', `${page}${ext} 缺失（可选，页面可用全局样式/默认标题）`);
+  }
+}
+const subpackages = appJson.subpackages || appJson.subPackages || [];
+const subRootDirs = new Set();
+const subEntries = [];
+for (const sub of subpackages) {
+  const root = String(sub.root || '').replace(/^\/+|\/+$/g, '');
+  const subName = sub.name || root;
+  if (!root) {
+    fail('分包配置', '存在缺少 root 的分包条目');
+    continue;
+  }
+  const subDir = path.join(MP, root);
+  subRootDirs.add(path.resolve(subDir));
+  if (!fs.existsSync(subDir)) {
+    fail('分包配置', `分包 ${subName}（${root}）目录不存在`);
+    continue;
+  }
+  if (!Array.isArray(sub.pages) || !sub.pages.length) {
+    fail('分包配置', `分包 ${subName}（${root}）pages 为空`);
+    continue;
+  }
+  bump('分包配置');
+  subEntries.push({ name: subName, root, dir: subDir, pages: sub.pages });
+  for (const p of sub.pages) {
+    const norm = String(p).replace(/^\/+|\/+$/g, '');
+    const fullPage = `${root}/${norm}`;
+    pageSet.add(fullPage);
+    for (const ext of ['.js', '.wxml']) {
+      const fp = path.join(MP, fullPage + ext);
+      if (!fs.existsSync(fp)) fail('页面文件', `缺少 ${rel(fp)}`);
+      else bump('页面文件');
+    }
+    for (const ext of ['.wxss', '.json']) {
+      if (!fs.existsSync(path.join(MP, fullPage + ext))) warn('页面文件', `${fullPage}${ext} 缺失（可选，页面可用全局样式/默认标题）`);
+    }
   }
 }
 for (const special of ['app.js', 'app.wxss', 'sitemap.json', 'project.config.json']) {
@@ -129,7 +165,14 @@ function checkWxml(file) {
 }
 for (const file of wxmlFiles) checkWxml(file);
 
-// 5. JS require 相对路径
+// 5. JS require 相对路径（及禁止主包静态 require 分包）
+function isInSubpackage(file) {
+  const resolved = path.resolve(file);
+  for (const subDir of subRootDirs) {
+    if (resolved === subDir || resolved.startsWith(subDir + path.sep)) return true;
+  }
+  return false;
+}
 for (const file of jsFiles) {
   const src = fs.readFileSync(file, 'utf8');
   const req = /require\(\s*['"](\.[^'"]+)['"]\s*\)/g;
@@ -141,23 +184,29 @@ for (const file of jsFiles) {
     if (!ok) fail('require 路径', `${rel(file)}: ${spec} 不存在`);
     else bump('require 路径');
   }
+  if (!isInSubpackage(file)) {
+    const staticSubReq = /\brequire\(\s*['"][^'"]*subpackages\/[^'"]*['"]\s*\)/g;
+    if (staticSubReq.test(src)) {
+      fail('分包隔离', `${rel(file)}: 禁止在主包静态 require 分包路径（请改用 require.async）`);
+    } else bump('分包隔离');
+  }
 }
 
-// 6. 页面跳转目标必须已注册
+// 6. 页面跳转目标必须已注册（含主包与分包页面）
 for (const file of jsFiles) {
   const src = fs.readFileSync(file, 'utf8');
-  const url = /\burl\s*:\s*['"](\/pages\/[^'"?]*)/g;
+  const url = /\burl\s*:\s*['"](\/(?:pages|subpackages)\/[^'"?]*)/g;
   let m;
   while ((m = url.exec(src))) {
-    // app.json.pages 用不带前导斜杠的相对路径；跳转 url 带 '/'
+    // app.json.pages / subpackages.pages 用不带前导斜杠的相对路径；跳转 url 带 '/'
     const target = m[1].replace(/^\//, '').replace(/\/$/, '');
-    if (!pageSet.has(target)) fail('跳转目标', `${rel(file)}: ${target} 未在 app.json.pages 注册`);
+    if (!pageSet.has(target)) fail('跳转目标', `${rel(file)}: ${target} 未在 app.json 注册`);
     else bump('跳转目标');
   }
 }
 for (const file of wxmlFiles) {
   const src = fs.readFileSync(file, 'utf8');
-  const url = /<navigator[^>]*\burl\s*=\s*"(\/pages\/[^"?]*)"/g;
+  const url = /<navigator[^>]*\burl\s*=\s*"(\/(?:pages|subpackages)\/[^"?]*)"/g;
   let m;
   while ((m = url.exec(src))) {
     const target = m[1].replace(/^\//, '').replace(/\/$/, '');
@@ -179,11 +228,46 @@ for (const file of jsonFiles) {
   }
 }
 
-// 8. 主包体积
-let bytes = 0;
-for (const file of walk(MP)) bytes += fs.statSync(file).size;
-const mb = bytes / 1024 / 1024;
-if (mb > 2) fail('主包体积', `${mb.toFixed(2)} MB 超过 2 MB 上限`);
+// 8. 主包、分包与总包体积（主包 <= 2 MB，单分包 <= 2 MB，总包 <= 30 MB）
+const MAIN_LIMIT_BYTES = 2 * 1024 * 1024;
+const SUB_LIMIT_BYTES = 2 * 1024 * 1024;
+const TOTAL_LIMIT_BYTES = 30 * 1024 * 1024;
+
+function walkFiles(dir, skipDirs = null) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.DS_Store') continue;
+    const full = path.join(dir, entry.name);
+    if (skipDirs && skipDirs.has(path.resolve(full))) continue;
+    if (entry.isDirectory()) out.push(...walkFiles(full, skipDirs));
+    else out.push(full);
+  }
+  return out;
+}
+
+let mainBytes = 0;
+for (const file of walkFiles(MP, subRootDirs)) mainBytes += fs.statSync(file).size;
+const mainMb = mainBytes / 1024 / 1024;
+if (mainBytes > MAIN_LIMIT_BYTES) fail('主包体积', `${mainMb.toFixed(2)} MB 超过 2 MB 上限`);
+else bump('主包体积');
+
+const subReports = [];
+let totalSubBytes = 0;
+for (const sub of subEntries) {
+  let subBytes = 0;
+  for (const file of walkFiles(sub.dir)) subBytes += fs.statSync(file).size;
+  totalSubBytes += subBytes;
+  const subMb = subBytes / 1024 / 1024;
+  if (subBytes > SUB_LIMIT_BYTES) {
+    fail('分包体积', `分包 ${sub.name}（${sub.root}）体积 ${subMb.toFixed(2)} MB 超过 2 MB 上限`);
+  } else bump('分包体积');
+  subReports.push({ name: sub.name, root: sub.root, bytes: subBytes, mb: subMb, pages: sub.pages.length });
+}
+
+const totalBytes = mainBytes + totalSubBytes;
+const totalMb = totalBytes / 1024 / 1024;
+if (totalBytes > TOTAL_LIMIT_BYTES) fail('总包体积', `${totalMb.toFixed(2)} MB 超过 30 MB 上限`);
+else bump('总包体积');
 
 // 9. 许可与品牌一致性
 const license = path.join(MP, 'piano', 'LICENSE.txt');
@@ -212,8 +296,9 @@ if (!ideFound) {
 }
 
 // 10. 报告
-const checks = ['JS 语法', 'JSON 解析', '页面文件', '工程根', 'WXML 标签配对', 'WXML 事件绑定',
-  'WXML 资源', 'require 路径', '跳转目标', '自定义组件', '许可', '品牌文案'];
+const checks = ['JS 语法', 'JSON 解析', '页面文件', '工程根', '分包配置', 'WXML 标签配对', 'WXML 事件绑定',
+  'WXML 资源', 'require 路径', '分包隔离', '跳转目标', '自定义组件', '主包体积', '分包体积', '总包体积', '许可', '品牌文案'];
+const subPageTotal = subReports.reduce((n, s) => n + s.pages, 0);
 const lines = [
   '# 小程序本地静态自检报告',
   '',
@@ -228,9 +313,18 @@ const lines = [
   `| 检查通过项 | ${checks.reduce((n, k) => n + (counts.get(k) || 0), 0)} |`,
   `| 失败 | ${failures.length} |`,
   `| 警告（外部条件 / 可选文件） | ${warnings.length} |`,
-  `| 主包体积（含目录内文档，随文档增补微变） | ${mb.toFixed(2)} MB / 2 MB |`,
+  `| 主包体积（不含已注册分包） | ${mainMb.toFixed(2)} MB / 2 MB |`,
+  `| 分包数 / 分包总体积 | ${subReports.length} 个 / ${(totalSubBytes / 1024 / 1024).toFixed(2)} MB |`,
+  `| 总包体积（主包 + 全部分包） | ${totalMb.toFixed(2)} MB / 30 MB |`,
   `| JS / JSON / WXML / WXSS 文件数 | ${jsFiles.length} / ${jsonFiles.length} / ${wxmlFiles.length} / ${wxssFiles.length} |`,
-  `| app.json 注册页面数 | ${pages.length} |`,
+  `| app.json 注册页面数 | ${pages.length}（主包）+ ${subPageTotal}（分包） |`,
+  '',
+  '## 分包体积明细',
+  '',
+  '| 分包名称 | 根目录 | 页面数 | 体积 |',
+  '| --- | --- | --- | --- |',
+  ...subReports.map((s) => `| ${s.name} | \`${s.root}\` | ${s.pages} | ${s.mb.toFixed(2)} MB / 2 MB |`),
+  ...(subReports.length ? [] : ['| （无已注册分包） | - | 0 | 0.00 MB / 2 MB |']),
   '',
   '| 检查项 | 通过数 | 失败数 |',
   '| --- | --- | --- |',
@@ -249,7 +343,7 @@ lines.push(`- **原生编译**：${ideFound ? '已检测到微信开发者工具
 lines.push('', '## 复跑', '', '```bash', 'node scripts/verify-wechat.mjs', 'node --test "tests/wechat/*.test.cjs"', 'npm test', '```', '');
 fs.writeFileSync(REPORT, lines.join('\n') + '\n', 'utf8');
 
-console.log(`静态自检：通过 ${checks.reduce((n, k) => n + (counts.get(k) || 0), 0)} 项，失败 ${failures.length} 项，警告 ${warnings.length} 项，主包 ${mb.toFixed(2)} MB`);
+console.log(`静态自检：通过 ${checks.reduce((n, k) => n + (counts.get(k) || 0), 0)} 项，失败 ${failures.length} 项，警告 ${warnings.length} 项，主包 ${mainMb.toFixed(2)} MB，分包 ${subReports.length} 个，总包 ${totalMb.toFixed(2)} MB`);
 for (const f of failures) console.log(`  FAIL ${f.check}: ${f.detail}`);
 console.log(`报告：${rel(REPORT)}`);
 process.exit(failures.length ? 1 : 0);
