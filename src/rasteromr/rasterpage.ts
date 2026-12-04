@@ -21,6 +21,7 @@
 // 所以取完图按「墨迹占比」自检一次：整页乐谱的墨不可能过半（实测约一成），
 // 过半就是翻了，整幅取反。
 import type { Binary } from "../omrkit/types";
+import type { PdfImageDecoder } from "../omrkit/pdf.node";
 import { estimateUnit, findRasterStaves } from "./stafffind";
 import { descreenMorph, dropSpecks, fillPinholes, halftoneRatio, pinholeRatio, HALFTONE_BAND, HALFTONE_RATIO, PINHOLE_RATIO } from "./descreen";
 import { lineYAt, type StaffGroup } from "./staffline";
@@ -99,22 +100,30 @@ export interface PageImage {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function pageImageOf(page: any, OPS: any): Promise<PageImage | null> {
-  const mosaic = await mosaicPageImage(page, OPS);
+export async function pageImageOf(page: any, OPS: any, decode?: PdfImageDecoder): Promise<PageImage | null> {
+  const mosaic = await mosaicPageImage(page, OPS, decode);
   if (mosaic) return mosaic;
   const found = await largestPageImageAt(page, OPS, (o) => (o.data && o.width && o.height ? o.width * o.height : null));
   if (!found) return null;
   const vp = page.getViewport({ scale: 1 });
   // 靠矩阵转正的图（手机竖拍横着存的照片、倒着贴的扫描页）：像素按页面方向摆正，矩阵换成轴对齐的那一块
-  const { width, height, data } = orientPixels(found.obj.data, found.obj.width, found.obj.height, found.ctm);
-  const ctm = data !== found.obj.data ? uprightCtm(found.ctm)! : [...found.ctm];
-  return { width, height, data, kind: found.obj.kind, ctm, view: page.view ? [...page.view] : undefined, pageWidth: vp.width, pageHeight: vp.height };
+  const obj = await decode?.(found.obj) ?? found.obj;
+  const { width, height, data } = orientPixels(obj.data, obj.width, obj.height, found.ctm);
+  const ctm = data !== obj.data ? uprightCtm(found.ctm)! : [...found.ctm];
+  return { width, height, data, kind: obj.kind, ctm, view: page.view ? [...page.view] : undefined, pageWidth: vp.width, pageHeight: vp.height };
 }
 
 /** 拼图页：最大的一块图占不到页面的这个比例，才看是不是好几块拼的（`mosaicPageImage`）。 */
 const MOSAIC_COVER = 0.5;
 /** 拼图页：其余各块合起来至少有最大那块的这么大。 */
 const MOSAIC_REST = 0.5;
+const MAX_MOSAIC_PIXELS = 40_000_000;
+
+function checkMosaicArea(area: number): void {
+  if (!Number.isFinite(area) || area > MAX_MOSAIC_PIXELS) {
+    throw Object.assign(new Error("PDF 拼图超过 4000 万像素上限"), { code: "PDF_IMAGE_TOO_LARGE" });
+  }
+}
 
 /**
  * **一页是好几块图拼起来的**（Acrobat 裁改过的扫描件：星空下的祝福每页十几块，一个系统、一条线各是一块），
@@ -123,7 +132,7 @@ const MOSAIC_REST = 0.5;
  * 不是拼图页返回 null，照旧取最大那块。
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function mosaicPageImage(page: any, OPS: any): Promise<PageImage | null> {
+async function mosaicPageImage(page: any, OPS: any, decode?: PdfImageDecoder): Promise<PageImage | null> {
   const vp = page.getViewport({ scale: 1 });
   // 先只看各块在页面上的矩形，判定是拼图页了才转灰度（单图页不多花一趟）
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -141,7 +150,12 @@ async function mosaicPageImage(page: any, OPS: any): Promise<PageImage | null> {
   if (area(bigF) >= vp.width * vp.height * MOSAIC_COVER || rest < area(bigF) * MOSAIC_REST) return null;
   const tiles: { gray: Uint8Array; w: number; h: number; r: number[] }[] = [];
   let big: (typeof tiles)[number] | null = null;
-  for (const { obj, ctm, r } of found) {
+  let tilePixels = 0;
+  for (const tile of found) {
+    const { ctm, r } = tile;
+    const obj = await decode?.(tile.obj) ?? tile.obj;
+    tilePixels += obj.width * obj.height;
+    checkMosaicArea(tilePixels);
     const { width: w, height: h, data } = orientPixels(obj.data, obj.width, obj.height, ctm);
     const gray = new Uint8Array(w * h);
     const stride = (w + 7) >> 3;
@@ -160,7 +174,7 @@ async function mosaicPageImage(page: any, OPS: any): Promise<PageImage | null> {
     }
     const t = { gray, w, h, r };
     tiles.push(t);
-    if (obj === bigF.obj) big = t;
+    if (tile === bigF) big = t;
   }
   if (!big) return null;
   const s = big.w / big.r[0]!;
@@ -170,6 +184,7 @@ async function mosaicPageImage(page: any, OPS: any): Promise<PageImage | null> {
   const y1 = Math.max(...tiles.map((t) => t.r[5]! + t.r[3]!));
   const W = Math.ceil((x1 - x0) * s);
   const H = Math.ceil((y1 - y0) * s);
+  checkMosaicArea(W * H);
   const out = new Uint8Array(W * H).fill(255);
   for (const t of tiles) {
     const [rw, , , rh, rx, ry] = t.r as [number, number, number, number, number, number];

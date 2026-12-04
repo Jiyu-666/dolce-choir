@@ -52,8 +52,10 @@ function positions(m: Measure): number[] {
   });
 }
 
-/** Fail-closed projection. Invalid mappings never produce a publishable ScoreDoc. */
-export function projectChoir(source: ScoreDoc, mapping: ChoirMapping, revision: string): ChoirProjection {
+/** Draft previews retain review issues in the result. Formal projection requires zero issues. */
+export function projectChoir(
+  source: ScoreDoc, mapping: ChoirMapping, revision: string, opts: { draftPreview?: boolean } = {},
+): ChoirProjection {
   const issues: MappingIssue[] = [], links: SourceLink[] = [];
   if (mapping.revision !== revision) issues.push({ code: "revision" });
   if (mapping.version !== 1 || mapping.bindings.length !== 4 || ROLES.some(r => mapping.bindings.filter(b => b.role === r).length !== 1)) {
@@ -190,5 +192,6 @@ export function projectChoir(source: ScoreDoc, mapping: ChoirMapping, revision: 
   };
   out.sectionMarks = song.sectionMarks?.map(s => ({ ...s, before: remap(s.before)! }));
   out.playOrder = song.playOrder?.map(p => ({ ...p, fromElement: remap(p.fromElement), toElement: remap(p.toElement), fromAnchor: remap(p.fromAnchor), toAnchor: remap(p.toAnchor) }));
-  return { doc: issues.length ? null : doc, issues, links };
+  const blocked = issues.some(({ code }) => !opts.draftPreview || (code !== "unconfirmed" && code !== "unassigned"));
+  return { doc: blocked ? null : doc, issues, links };
 }

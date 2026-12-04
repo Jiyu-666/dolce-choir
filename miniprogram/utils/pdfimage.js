@@ -902,12 +902,34 @@ function preparePdfContext(bytes) {
   return { buf, text, objMap, masks };
 }
 
+function pageGeometry(leaf) {
+  const view = leaf.cropBox || leaf.mediaBox || [0, 0, 595, 842];
+  const rawW = Math.abs(view[2] - view[0]) || 595;
+  const rawH = Math.abs(view[3] - view[1]) || 842;
+  const rot = leaf.rotate || 0;
+  const pageWidth = rot === 90 || rot === 270 ? rawH : rawW;
+  const pageHeight = rot === 90 || rot === 270 ? rawW : rawH;
+  return { view, pageWidth, pageHeight, rotate: rot };
+}
+
+/** 按文档页树报告每一物理页，包含没有内嵌图的封面。 */
+function inspectPdfPageTree(bytes) {
+  const { text, objMap } = preparePdfContext(bytes);
+  const leaves = resolvePageTree(text, objMap);
+  if (!leaves || !leaves.length) throw pdfError('PDF_INVALID', 'PDF 缺少有效页树');
+  return leaves.map((leaf, pageIndex) => ({
+    ...pageGeometry(leaf),
+    pageIndex,
+    pageNumber: pageIndex + 1,
+  }));
+}
+
 /**
  * 轻量索引 PDF 页面与内嵌图片元信息（零图像流解压）。
  * @param {Uint8Array} bytes
  * @returns {{ pageCount: number, pages: Array<object>, skipped: Array<{reason:string, pageNumber?:number}> }}
  */
-function inspectPdfPages(bytes) {
+function inspectPdfPages(bytes, { allImages = false } = {}) {
   const { buf, text, objMap, masks } = preparePdfContext(bytes);
   const leaves = resolvePageTree(text, objMap);
   const pages = [];
@@ -918,39 +940,33 @@ function inspectPdfPages(bytes) {
       const xobjs = parseXObjects(objMap, leaf.dict, leaf.resources);
       let best = null;
       let firstSkip = null;
+      const hits = [];
       for (const x of xobjs) {
         const res = inspectImageEntry(buf, objMap, objMap.get(x.objNum), masks);
         if (!res.ok) {
           if (res.reason && !firstSkip) firstSkip = res.reason;
           continue;
         }
-        const area = res.meta.width * res.meta.height;
-        if (!best || area > best.area) best = { name: x.name, meta: res.meta, area };
+        const hit = { name: x.name, meta: res.meta, area: res.meta.width * res.meta.height };
+        if (allImages) hits.push(hit);
+        if (!best || hit.area > best.area) best = hit;
       }
-      if (!best) {
-        if (firstSkip) skipped.push({ pageNumber: leafIdx + 1, reason: firstSkip });
-        return;
+      if (firstSkip && (!best || allImages)) skipped.push({ pageNumber: leafIdx + 1, reason: firstSkip });
+      if (!best) return;
+      const geometry = pageGeometry(leaf);
+      for (const hit of allImages ? hits : [best]) {
+        const ctm = extractImageCtm(buf, objMap, leaf.dict, hit.name, geometry.pageWidth, geometry.pageHeight);
+        const pageIndex = allImages ? leafIdx : pages.length;
+        pages.push({
+          index: pageIndex,
+          pageIndex,
+          pageNumber: leafIdx + 1,
+          pageObjNum: leaf.objNum,
+          ...hit.meta,
+          ...geometry,
+          ctm,
+        });
       }
-      const view = leaf.cropBox || leaf.mediaBox || [0, 0, 595, 842];
-      const rawW = Math.abs(view[2] - view[0]) || 595;
-      const rawH = Math.abs(view[3] - view[1]) || 842;
-      const rot = leaf.rotate || 0;
-      const pageWidth = rot === 90 || rot === 270 ? rawH : rawW;
-      const pageHeight = rot === 90 || rot === 270 ? rawW : rawH;
-      const ctm = extractImageCtm(buf, objMap, leaf.dict, best.name, pageWidth, pageHeight);
-      const pageIndex = pages.length;
-      pages.push({
-        index: pageIndex,
-        pageIndex,
-        pageNumber: leafIdx + 1,
-        pageObjNum: leaf.objNum,
-        ...best.meta,
-        pageWidth,
-        pageHeight,
-        view,
-        rotate: rot,
-        ctm,
-      });
     });
   } else {
     const ordered = [...objMap.values()].sort((a, b) => a.bodyStart - b.bodyStart);
@@ -977,13 +993,13 @@ function inspectPdfPages(bytes) {
     }
   }
 
-  if (!pages.length) {
+  if (!pages.length && !allImages) {
     if (skipped.length) {
       throw pdfError('PDF_NO_IMAGE', '没有可提取的图片页：' + skipped[0].reason);
     }
     throw pdfError('PDF_NO_IMAGE', 'PDF 中没有内嵌图片（可能是矢量谱面）');
   }
-  return { pageCount: pages.length, pages, skipped };
+  return { pageCount: allImages && leaves ? leaves.length : pages.length, pages, skipped };
 }
 
 function resolvePageDescriptor(bytes, pageOrIndex) {
@@ -1158,6 +1174,7 @@ function extractImages(bytes) {
 module.exports = {
   extractImages,
   inspectPdfPages,
+  inspectPdfPageTree,
   decodePagePixels,
   extractPageRaw: decodePagePixels,
   extractPageImage,

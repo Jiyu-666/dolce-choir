@@ -1,0 +1,275 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { deflateSync } = require('node:zlib');
+const { getDemoSong } = require('../../miniprogram/data/songs.js');
+const { getSong } = require('../../miniprogram/utils/songstore.js');
+const {
+  CLOUD_ENV_ID, isCloudOmrAvailable, runCloudPdfOmr, unpackCloudResult,
+} = require('../../miniprogram/utils/cloud-omr.js');
+const { createWxHost } = require('./e2e/helpers/wx-runtime.cjs');
+
+const demo = getDemoSong();
+const FILE_ROOT = 'cloud://' + CLOUD_ENV_ID + '.bucket/';
+const source = {
+  xml: demo.xml,
+  draftMapping: {
+    ...demo.mapping,
+    bindings: demo.mapping.bindings.map((binding) => ({ ...binding, confirmed: false })),
+    pianoPartIds: ['Pno'],
+  },
+  reviewMeta: {
+    status: 'draft', engine: 'staffomr', lowConfidenceCount: 1,
+    pianoPartIds: ['Pno'], items: [{ id: 'time', kind: 'tempo-review', resolved: false }],
+  },
+};
+const encoded = deflateSync(JSON.stringify(source)).toString('base64');
+
+function fakeCloud(handle) {
+  const calls = [];
+  let inputFileID;
+  const cloud = {
+    init(options) {
+      calls.push({ action: 'init', options });
+    },
+    async uploadFile({ config, cloudPath, filePath }) {
+      assert.equal(config.env, CLOUD_ENV_ID);
+      calls.push({ action: 'upload', cloudPath, filePath });
+      inputFileID = FILE_ROOT + cloudPath;
+      return { fileID: inputFileID };
+    },
+    async downloadFile({ fileID, config }) {
+      assert.equal(config.env, CLOUD_ENV_ID);
+      calls.push({ action: 'download', fileID });
+      return { fileContent: Buffer.from(JSON.stringify(source)) };
+    },
+    async callFunction({ name, config, data }) {
+      assert.equal(name, 'omr-pdf');
+      assert.equal(config.env, CLOUD_ENV_ID);
+      calls.push(data);
+      if (data.action === 'initJob') {
+        assert.match(data.jobId, /^[a-zA-Z0-9_-]+$/);
+        return { result: { ok: true, jobId: data.jobId, openid: 'singer', uploadPath: 'omr-tmp/singer/' + data.jobId + '/input.pdf' } };
+      }
+      if (data.action === 'cleanup') return { result: { ok: true } };
+      if (data.action !== 'merge') assert.equal(data.fileID, inputFileID);
+      const response = await handle(data);
+      return { result: { ok: true, ...response } };
+    },
+  };
+  return { cloud, calls, inputID: () => inputFileID };
+}
+
+function pageResponse(pageIndex, carryOut, carryChanged = false, replacement = false) {
+  return { pageIndex, pageFileID: FILE_ROOT + 'page-' + pageIndex + (replacement ? '-replacement' : ''),
+    carryOut, carryChanged };
+}
+
+const carry0 = { carryTime: { beats: 4, beatType: 4 }, wantHeader: false };
+const carry1 = { carryTime: { beats: 3, beatType: 4 }, wantHeader: false };
+
+test('vector inline delivers a revision-bound draft and only initializes lazily once', async () => {
+  const { cloud, calls } = fakeCloud((data) => {
+    assert.equal(data.action, 'inspect');
+    assert.equal(data.runVectorImmediately, true);
+    return { pageCount: 2, mode: 'vector', resultZlibBase64: encoded };
+  });
+  assert.equal(isCloudOmrAvailable(), false);
+  assert.deepEqual(calls, []);
+  const progress = [];
+  const model = await runCloudPdfOmr({ filePath: '/tmp/score.pdf', cloudApi: cloud, onProgress: (p) => progress.push(p) });
+  assert.deepEqual(calls.map((c) => c.action), ['init', 'initJob', 'upload', 'inspect']);
+  assert.deepEqual(calls[0].options, { env: CLOUD_ENV_ID, traceUser: true });
+  assert.equal(calls[2].filePath, '/tmp/score.pdf');
+  assert.equal(model.xml, demo.xml);
+  assert.equal(model.revision, demo.revision);
+  assert.equal(model.source, 'omr');
+  assert.deepEqual(model.mapping, source.draftMapping);
+  assert.equal(model.hasAmbiguity, true);
+  assert.equal(model.meta.reviewStatus, 'draft');
+  assert.equal(model.meta.omrEngine, 'staffomr');
+  assert.deepEqual(model.meta.pianoPartIds, ['Pno']);
+  assert.deepEqual(model.meta.reviewItems, source.reviewMeta.items);
+  assert.deepEqual(progress.map((p) => p.stage), ['upload', 'inspect', 'unpack']);
+  await runCloudPdfOmr({ filePath: '/tmp/second.pdf', cloudApi: cloud });
+  assert.equal(calls.filter((c) => c.action === 'init').length, 1);
+});
+
+test('deferred outlined PDF downloads its result and cleans the delivered result and pending input', async () => {
+  const resultFileID = FILE_ROOT + 'omr-results/singer/job/result.json';
+  const { cloud, calls, inputID } = fakeCloud((data) => {
+    if (data.action === 'inspect') return { mode: 'outlined', pageCount: 16 };
+    assert.equal(data.action, 'recognizeVector');
+    assert.equal(data.mode, 'outlined');
+    return { resultFileID, cleanupPendingFileIDs: [inputID()] };
+  });
+  const model = await runCloudPdfOmr({ filePath: '/tmp/score.pdf', cloudApi: cloud });
+  assert.equal(model.xml, demo.xml);
+  assert.deepEqual(calls.map((c) => c.action), ['init', 'initJob', 'upload', 'inspect', 'recognizeVector', 'download', 'cleanup']);
+  assert.deepEqual(calls.at(-1).fileIDs, [inputID()]);
+  assert.equal(calls.at(-1).resultFileID, resultFileID);
+  assert.deepEqual(await unpackCloudResult({ resultZlibBase64: encoded }), source);
+  await assert.rejects(unpackCloudResult({ resultZlibBase64: 'aW52YWxpZA==' }));
+  await assert.rejects(unpackCloudResult({}), { code: 'OMR_RESULT_INVALID' });
+});
+
+test('scans page 0 first, caps the second wave at four and replays only affected pages', async () => {
+  let active = 0;
+  let peak = 0;
+  let initialPageDone = false;
+  const firstPass = new Set();
+  const rescanned = [];
+  const progress = [];
+  const { cloud, calls, inputID } = fakeCloud(async (data) => {
+    if (data.action === 'inspect') return { mode: 'scanned', pageCount: 7 };
+    if (data.action === 'merge') {
+      assert.deepEqual(data.pageFileIDs, Array.from({ length: 7 }, (_, i) =>
+        pageResponse(i, carry0, false, i === 3 || i === 4).pageFileID));
+      assert.equal(data.inputFileID, inputID());
+      return { resultZlibBase64: encoded };
+    }
+    const { pageIndex, carryHint } = data;
+    if (pageIndex === 0) {
+      assert.equal(carryHint, undefined);
+      await new Promise(setImmediate);
+      initialPageDone = true;
+      return pageResponse(pageIndex, carry0, true);
+    }
+    assert.ok(initialPageDone);
+    if (firstPass.has(pageIndex)) {
+      assert.equal(active, 0);
+      assert.deepEqual(carryHint, carry1);
+      rescanned.push(pageIndex);
+      return pageResponse(pageIndex, pageIndex === 4 ? carry0 : carry1, pageIndex === 4, true);
+    }
+    firstPass.add(pageIndex);
+    assert.deepEqual(carryHint, carry0);
+    peak = Math.max(peak, ++active);
+    await new Promise(setImmediate);
+    active -= 1;
+    return pageResponse(pageIndex, pageIndex === 2 ? carry1 : carry0, pageIndex === 2);
+  });
+
+  await runCloudPdfOmr({ filePath: '/tmp/score.pdf', cloudApi: cloud, onProgress: (p) => progress.push(p) });
+  assert.equal(peak, 4);
+  assert.deepEqual(rescanned, [3, 4]);
+  assert.deepEqual(progress.filter((p) => p.stage === 'scan').map((p) => p.done), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(progress.filter((p) => p.stage === 'rescan').map((p) => p.done), [4, 5]);
+  assert.deepEqual(calls.at(-1).fileIDs, [pageResponse(3, carry0).pageFileID, pageResponse(4, carry0).pageFileID]);
+});
+
+test('cancellation drains in-flight page results and cleans only the files already uploaded', async () => {
+  const signal = { aborted: false };
+  const { cloud, calls, inputID } = fakeCloud(async (data) => {
+    if (data.action === 'inspect') return { mode: 'scanned', pageCount: 10 };
+    assert.equal(data.action, 'scanPage');
+    if (data.pageIndex > 0) await new Promise(setImmediate);
+    if (data.pageIndex === 1) signal.aborted = true;
+    return pageResponse(data.pageIndex, carry0);
+  });
+  await assert.rejects(runCloudPdfOmr({ filePath: '/tmp/score.pdf', cloudApi: cloud, signal }), { code: 'OMR_CANCELLED' });
+  assert.deepEqual(calls.filter((c) => c.action === 'scanPage').map((c) => c.pageIndex), [0, 1, 2, 3, 4]);
+  assert.equal(calls.some((c) => c.action === 'merge'), false);
+  assert.deepEqual(new Set(calls.at(-1).fileIDs), new Set([inputID(), ...[0, 1, 2, 3, 4].map((i) => pageResponse(i, carry0).pageFileID)]));
+});
+
+test('clef evidence alone causes rescan even when the server change flag is false', async () => {
+  const key = { code: 'accidentalSharp', n: 2 };
+  const seed = { ...carry0, carryKey: { ...key, clefs: { '4:gggf': { seen: 1, g8: [0, 0, 1, 0] } } } };
+  const tenor = { ...carry0, carryKey: { ...key, clefs: { '4:gggf': { seen: 2, g8: [0, 0, 2, 0] } } } };
+  const { cloud, calls } = fakeCloud((data) => {
+    if (data.action === 'inspect') return { mode: 'scanned', pageCount: 3 };
+    if (data.action === 'merge') return { resultZlibBase64: encoded };
+    return pageResponse(data.pageIndex, data.pageIndex === 0 ? seed : tenor);
+  });
+  await runCloudPdfOmr({ filePath: '/tmp/clefs.pdf', cloudApi: cloud });
+  const scans = calls.filter(({ action }) => action === 'scanPage');
+  assert.deepEqual(scans.map(({ pageIndex }) => pageIndex), [0, 1, 2, 2]);
+  assert.deepEqual(scans.map(({ carryHint }) => carryHint), [undefined, seed, seed, tenor]);
+});
+
+test('failed or cancelled merge cleans the manifest and every known input and page', async () => {
+  for (const cancel of [false, true]) {
+    const signal = { aborted: false };
+    let manifestFileID;
+    const { cloud, calls, inputID } = fakeCloud((data) => {
+      if (data.action === 'inspect') {
+        manifestFileID = inputID().replace(/input[.]pdf$/, 'manifest.json');
+        return { mode: 'scanned', pageCount: 2, manifestFileID };
+      }
+      if (data.action === 'merge') {
+        if (cancel) {
+          signal.aborted = true;
+          return { resultZlibBase64: encoded };
+        }
+        return { ok: false, code: 'OMR_STORAGE_ERROR' };
+      }
+      return pageResponse(data.pageIndex, carry0);
+    });
+    await assert.rejects(runCloudPdfOmr({ filePath: '/tmp/score.pdf', cloudApi: cloud, signal }), {
+      code: cancel ? 'OMR_CANCELLED' : 'OMR_STORAGE_ERROR',
+    });
+    assert.equal(calls.at(-1).action, 'cleanup');
+    assert.deepEqual(new Set(calls.at(-1).fileIDs), new Set([
+      inputID(), manifestFileID, pageResponse(0, carry0).pageFileID, pageResponse(1, carry0).pageFileID,
+    ]));
+  }
+});
+
+test('failed deferred vector recognition cleans its manifest and upload', async () => {
+  const { cloud, calls, inputID } = fakeCloud((data) => {
+    if (data.action === 'inspect') return { mode: 'vector', pageCount: 2,
+      manifestFileID: inputID().replace(/input[.]pdf$/, 'manifest.json') };
+    assert.equal(data.action, 'recognizeVector');
+    return { ok: false, code: 'OMR_STORAGE_ERROR' };
+  });
+  await assert.rejects(runCloudPdfOmr({ filePath: '/tmp/score.pdf', cloudApi: cloud }), { code: 'OMR_STORAGE_ERROR' });
+  assert.equal(calls.at(-1).action, 'cleanup');
+  assert.deepEqual(calls.at(-1).fileIDs, [inputID(), inputID().replace(/input[.]pdf$/, 'manifest.json')]);
+});
+
+test('failed unpack cleans the upload, and import falls through to the actual offline PDF index', async () => {
+  const host = createWxHost();
+  try {
+    const { cloud, calls, inputID } = fakeCloud(() => ({ mode: 'vector', resultZlibBase64: 'aW52YWxpZA==' }));
+    host.stub.cloud = cloud;
+    host.bootApp();
+    const page = host.loadPage('pages/import/import.js', { autoLoad: true });
+    assert.equal(page.data.cloudAvailable, true);
+    assert.deepEqual(calls, []);
+    const file = { path: '/tmp/not-a-pdf.pdf', name: 'bad.pdf' };
+    host.stub.getFileSystemManager().writeFileSync(file.path, new Uint8Array([1, 2, 3]).buffer);
+    await page.readPdf(file);
+    assert.equal(page.data.cloudBusy, false);
+    assert.equal(page.data.cloudNotice, page.data.i18n.cloudFallback);
+    assert.equal(page.data.errorText, page.data.i18n.pdfNotPdf);
+    assert.deepEqual(calls.at(-1).fileIDs, [inputID()]);
+    assert.equal(host.lastNav(), null);
+
+    const priorCalls = calls.length;
+    page.handleOfflineChange({ detail: { value: true } });
+    await page.readPdf(file);
+    assert.equal(calls.length, priorCalls);
+    assert.equal(page.data.errorText, page.data.i18n.pdfNotPdf);
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('import stores a cloud draft and redirects into score preview', async () => {
+  const host = createWxHost();
+  try {
+    const { cloud } = fakeCloud(() => ({ mode: 'vector', resultZlibBase64: encoded }));
+    host.stub.cloud = cloud;
+    host.bootApp();
+    const page = host.loadPage('pages/import/import.js', { autoLoad: true });
+    await page.readPdf({ path: '/tmp/score.pdf', name: 'score.pdf' });
+    const { url } = host.lastNav();
+    assert.match(url, /^\/pages\/scoreview\/scoreview\?songId=imp-/);
+    assert.equal(host.queryOf(url).get('draft'), '1');
+    assert.equal(getSong(host.queryOf(url).get('songId')).meta.reviewStatus, 'draft');
+  } finally {
+    host.cleanup();
+  }
+});

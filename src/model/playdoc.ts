@@ -101,18 +101,15 @@ function playOrderOfDoc(song: Song, lead: number, view: ReturnType<typeof phrase
   return items.length ? playOrderFromSpec({ items }, view.part) : null;
 }
 
-/** `<direction>` 处的游标（divisions）：它前面最后一个非倚音和弦的终点，各声部各自累计。 */
+/** `<direction>` 处的游标（divisions）：它前面元素的终点，遵循 MusicXML 文档序。 */
 function cursorAt(m: Measure, d: Direction): Fraction {
   if (d.onset !== undefined) return new Fraction(d.onset);
-  const pos = new Map<number, number>();
   let end = 0;
   const n = Math.min(d.afterElements ?? 0, m.elements.length);
   for (let i = 0; i < n; i++) {
     const el = m.elements[i]!;
-    if (el.kind !== "chord" || el.grace) continue;
-    const p = el.onset ?? pos.get(el.voice) ?? 0;
-    end = p + el.duration.divisions;
-    pos.set(el.voice, end);
+    if (el.kind === "chord" && el.grace) continue;
+    end = (el.onset ?? end) + (el.duration?.divisions ?? 0);
   }
   return new Fraction(end);
 }
@@ -267,22 +264,25 @@ function timelinePartOf(
       .filter((d) => d.type === "dynamics" && d.text !== undefined && VELOCITY[d.text] !== undefined)
       .map((d) => ({ at: cursorAt(m, d).toFloat() + (d.offset ?? 0), v: VELOCITY[d.text!]! }))
       .sort((a, b) => a.at - b.at);
-    const pos = new Map<number, number>();
+    let end = 0;
     const entries: ChordEntry[] = [];
     for (const el of m.elements) {
-      if (el.kind !== "chord") continue;
       // `<forward>` 空出的拍子只记在 `onset` 上（不是隐形休止），不认它后面的音会往前挤
-      const onset = el.onset ?? pos.get(el.voice) ?? 0;
+      const onset = el.onset ?? end;
+      if (el.kind !== "chord") {
+        end = onset + (el.duration?.divisions ?? 0);
+        continue;
+      }
       if (el.grace) continue;
       if (el.placeholder) {
         // 不占时值的占位（`Chord.placeholder`）：自己那一拍不算，身上的增时线延的是前一个音
         const extra = el.duration.divisions - el.duration.divisions / ((el.sustains?.length ?? 0) + 1);
         const prev = entries[entries.length - 1];
         if (extra && prev) entries[entries.length - 1] = { ...prev, duration: prev.duration.plus(new Fraction(extra).divInt(div)) };
-        pos.set(el.voice, onset + extra);
+        end = onset + extra;
         continue;
       }
-      pos.set(el.voice, onset + el.duration.divisions);
+      end = onset + el.duration.divisions;
       if (el.cue) continue;
       let v = velocity;
       for (const e of dyn) if (e.at <= onset) v = e.v;
@@ -313,7 +313,11 @@ function chordEntry(
   el: Chord, onset: number, div: number, velocity: number, cursor: boolean, shift = 0,
   phraseLyrics?: TimelineLyric[],
 ): ChordEntry {
-  const notes: TimelineNote[] = el.rest ? [] : el.notes.filter((n) => n.pitch).map((n) => (n.tie?.stop ? { pitch: midiPitch(n.pitch!) + shift, tieStop: true } : { pitch: midiPitch(n.pitch!) + shift }));
+  const notes: TimelineNote[] = el.rest ? [] : el.notes.filter((n) => n.pitch).map((n) => ({
+    pitch: midiPitch(n.pitch!) + shift,
+    tieStart: n.tie?.start,
+    tieStop: n.tie?.stop,
+  }));
   // 歌词挂在和弦第一个音上（导出 MIDI 的歌词事件），收尾标点并进前字。断句输入里有的取它那份（`lyricsOfPart`）
   const lyrics = phraseLyrics ?? distinctNumbers((el.lyrics ?? [])
     .filter((l) => l.text.length > 0)
@@ -325,6 +329,8 @@ function chordEntry(
     position: new Fraction(onset).divInt(div),
     duration: new Fraction(el.duration.divisions).divInt(div),
     id: el.id,
+    staff: el.staff,
+    voice: el.voice,
     velocity,
     cursor,
   };

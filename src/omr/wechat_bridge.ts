@@ -8,6 +8,7 @@ import type { Accidental, Chord, Clef, Direction, Measure, Note, NoteType, Pitch
 import { SIMPLE_DIVISIONS } from "../model/doc";
 import { RasterGlyphLookup, outlineTemplates, type RasterGlyphDict } from "../rasteromr/rasterglyphs";
 import { recognizeRasterSong, type RasterSongResult } from "../rasteromr/song";
+import type { StaffReviewPage, StaffReviewResult } from "../staffomr/review";
 import type { SystemOp } from "../staffomr/score";
 import rasterGlyphDict from "../rasteromr/rasterglyphs.json";
 import staffGlyphMap from "../staffomr/glyphmap.json";
@@ -273,7 +274,7 @@ function measureVoiceDurationOk(
 
 /** 创建带实时 ScoreDoc 编辑、歧义拦截与 provenance 保持的五线谱校对会话。 */
 export function createOmrReviewSession(
-  result: RasterSongResult | ScannedRecognitionResult,
+  result: StaffReviewResult<StaffReviewPage & Pick<RasterSongResult["pages"][number]["result"], "bars">> & { pageMetas?: CompactPageMeta[] },
   opts: { title?: string } = {},
 ) {
   let currentXml = result.xml ?? emptyFallbackXml(opts.title);

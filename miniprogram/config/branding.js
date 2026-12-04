@@ -39,7 +39,16 @@ module.exports = {
   importPage: {
     title: '导入谱子',
     chooseButton: '从聊天记录选择谱子或合唱工程文件',
-    hint: '支持 MusicXML、网页端 .dolcechoir 合唱工程和扫描版五线谱／简谱 PDF。PDF 可整本识别五线谱并逐页校对，或选页进入简谱识别；谱子只在本机处理。',
+    hint: '支持 MusicXML、.dolcechoir 合唱工程和五线谱／简谱 PDF。',
+    offlineMode: '本机离线扫描',
+    cloudHint: 'PDF 默认上传至微信云端识谱，结果以草稿保存。',
+    cloudCancel: '取消识谱',
+    cloudCancelled: '已取消云端识谱',
+    cloudFallback: '云端识谱失败，已转为本机离线扫描。',
+    cloudStages: {
+      upload: '正在上传 PDF…', inspect: '正在分析 PDF…', vector: '正在识别矢量谱…',
+      scan: '正在扫描谱页…', rescan: '正在复查跨页记号…', merge: '正在合并谱页…', unpack: '正在读取识谱草稿…',
+    },
     mxlBlocked: '.mxl 是压缩格式，本期暂不支持（已列入二期），请先解压或导出为 .musicxml 再导入。',
     reading: '正在读取文件…',
     parsing: '正在解析谱面…',
@@ -117,6 +126,10 @@ module.exports = {
   },
   mapping: {
     title: '确认声部来源',
+    cloudProofed: '我已对照原 PDF 核对谱面',
+    cloudReviewBlocked: '仍有待校对项。请用本机扫描校对原谱，或导入校正后的 MusicXML。',
+    cloudReimport: '重新导入并校对',
+    cloudSaveFailed: '无法保存确认结果',
     hint: '已按谱面声部结构自动建议，可逐行修改。',
     laneEmpty: '请选择来源',
     unisonLabel: '我确认两个声部使用同一来源（齐唱）',
@@ -136,6 +149,13 @@ module.exports = {
     unassignedBlocked: '所选轨道存在未分配的和弦音符，请先处理分部或拆分声部 2。',
   },
   scorePage: {
+    draftPrefix: '云端草稿 · 已自动分部，含 ',
+    draftSuffix: ' 处待核对',
+    reviewDraft: '去核对确认',
+    draftExportBlocked: '请先完成谱面校对和声部确认，再导出或分享 PDF。',
+    playReference: '试听参考音',
+    stopReference: '停止试听',
+    referenceUnavailable: '无法播放参考音，请检查音频支持后重试。',
     title: '五线谱／混排总谱',
     startPractice: '进入练唱',
     returnToPractice: '返回练唱',
@@ -176,6 +196,7 @@ module.exports = {
     fallbackRowSuffix: ' 行',
   },
   practice: {
+    draftNotice: '草稿练唱 · 请以核对后的谱面为准。',
     title: '练唱',
     cueButton: '听起音',
     startButton: '开始练唱',
@@ -248,7 +269,7 @@ module.exports = {
   },
   about: {
     title: '关于与开源许可',
-    intro: 'Red Choir 是面向合唱团日常分声部练习的微信小程序（基于开源项目 Dolce 二次开发）。歌声与谱面只在你的手机上离线分析，不上传录音或成绩。',
+    intro: 'Red Choir 是基于开源项目 Dolce 的微信小程序，用于合唱团分声部练习。',
     upstreamTitle: '来源说明',
     upstream: [
       '上游项目：悦谱 Dolce（lodebar2026/dolce），MIT License，Copyright (c) 2026 lodebar2026。',
@@ -260,6 +281,8 @@ module.exports = {
       { name: 'MPM 基频检测算法（按 pitchy 4.1.0 实现）', license: '0BSD，Ian Cleary；算法出自 McLeod & Wyvill 论文' },
       { name: 'FluidR3 GM 三角钢琴采样', license: 'CC BY 3.0，Frank Wen；midi-js-soundfonts 转制；本包裁剪 23 键，署名原文见 piano/LICENSE.txt' },
       { name: '示例曲《四声部练习曲》', license: 'CC0，本项目自制' },
+      { name: '示例曲《圣体颂》K.618', license: '莫扎特原作公版；SATB 转录参考 Robert Garrigós（CC BY 4.0）；新增排练伴奏 CC0' },
+      { name: '示例曲《茉莉花》', license: '江苏传统词曲公版；SATB 与钢琴编配 CC0' },
       { name: 'fflate 0.8.3（编入 vendor/performance.js、vendor/inflate.js 与 subpackages/score/pdflib.js）', license: 'MIT，Copyright (c) 2026 Arjun Barrett；github.com/101arrowz/fflate' },
       { name: 'pdf-lib 1.17.1（编入 subpackages/score/pdflib.js，含 @pdf-lib/standard-fonts、@pdf-lib/upng、pako）', license: 'MIT（pako 为 MIT AND Zlib），Copyright (c) 2019 Andrew Dillon；pdf-lib.js.org' },
       { name: 'Bravura / Bravura Text 1.37 矢量轮廓（编入 subpackages/score/layout.js，不随包分发 .otf 字体文件）', license: 'SIL OFL 1.1，Daniel Spreadbury / Steinberg；仅提取几何轮廓与度量' },
@@ -267,7 +290,7 @@ module.exports = {
       { name: 'lamejs（MP3 导出待接入）', license: 'LGPL-3.0，尚未随包分发；后续编入时履行动态链接/源码提供义务' },
     ],
     privacyTitle: '隐私说明',
-    privacy: '麦克风仅在你点击「开始练唱」后启用；音频与乐谱仅在本机实时分析，不保存、不上传；练习成绩只保留在当前会话，退出页面即清除。',
+    privacy: '麦克风仅在点击「开始练唱」后启用。录音在本机实时分析，练习成绩只保留在当前会话。云端识谱会上传所选 PDF，可在导入页切换为本机离线扫描。',
   },
   en: {
     home: {
@@ -304,7 +327,16 @@ module.exports = {
     importPage: {
       title: 'Import Score',
       chooseButton: 'Choose a score or choir project from chat',
-      hint: 'Supports MusicXML, .dolcechoir choir projects, and scanned staff/jianpu PDFs. Full-score staff PDFs are recognized and proofed offline page by page.',
+      hint: 'Supports MusicXML, .dolcechoir choir projects, and staff or jianpu PDFs.',
+      offlineMode: 'Scan on this device',
+      cloudHint: 'PDFs are uploaded to WeChat Cloud by default. Recognized scores are saved as drafts.',
+      cloudCancel: 'Cancel recognition',
+      cloudCancelled: 'Cloud recognition cancelled',
+      cloudFallback: 'Cloud recognition failed. Switched to on-device scanning.',
+      cloudStages: {
+        upload: 'Uploading PDF…', inspect: 'Analyzing PDF…', vector: 'Recognizing vector score…',
+        scan: 'Scanning pages…', rescan: 'Checking signs across pages…', merge: 'Merging pages…', unpack: 'Reading score draft…',
+      },
       mxlBlocked: '.mxl compressed MusicXML is not supported yet. Please extract or export as .musicxml first.',
       reading: 'Reading file…',
       parsing: 'Parsing score…',
@@ -381,6 +413,10 @@ module.exports = {
       tempoTip: 'e.g. Measure 5 = 69 BPM',
     },
     mapping: {
+      cloudProofed: 'I checked the score against the original PDF',
+      cloudReviewBlocked: 'This score has items to review. Proof it with on-device scanning or import a corrected MusicXML file.',
+      cloudReimport: 'Import again for proofing',
+      cloudSaveFailed: 'Could not save the confirmed score',
       title: 'Confirm Voice Sources',
       hint: 'Suggested automatically from score parts; adjust any row before confirming.',
       laneEmpty: 'Select source',
@@ -401,6 +437,13 @@ module.exports = {
       unassignedBlocked: 'Unassigned divisi chord notes remain in a selected lane. Resolve or split to Voice 2 first.',
     },
     scorePage: {
+      draftPrefix: 'Cloud draft · Auto-assigned parts · ',
+      draftSuffix: ' items to review',
+      reviewDraft: 'Review and confirm',
+      draftExportBlocked: 'Proof the score and confirm the parts before exporting or sharing a PDF.',
+      playReference: 'Play reference',
+      stopReference: 'Stop playback',
+      referenceUnavailable: 'Reference audio is unavailable. Check audio support and try again.',
       title: 'Staff / Mixed Dual-View Score',
       startPractice: 'Practice this part',
       returnToPractice: 'Back to practice',
@@ -441,6 +484,7 @@ module.exports = {
       fallbackRowSuffix: ' (text)',
     },
     practice: {
+      draftNotice: 'Practice draft · Check against the proofed score.',
       title: 'Practice',
       cueButton: 'Cue pitch',
       startButton: 'Start practice',
@@ -513,7 +557,7 @@ module.exports = {
     },
     about: {
       title: 'About & Open-Source Licenses',
-      intro: 'Red Choir is a WeChat Mini Program for daily choral part practice (built on the open-source Dolce project). Audio and scores are analyzed strictly offline on your device without uploads.',
+      intro: 'Red Choir is a WeChat Mini Program for choral part practice, built on the open-source Dolce project.',
       upstreamTitle: 'Upstream Attribution',
       upstream: [
         'Upstream project: Dolce (lodebar2026/dolce), MIT License, Copyright (c) 2026 lodebar2026.',
@@ -525,6 +569,8 @@ module.exports = {
         { name: 'MPM pitch detection (pitchy 4.1.0 algorithm)', license: '0BSD, Ian Cleary; algorithm by McLeod & Wyvill' },
         { name: 'FluidR3 GM grand piano samples', license: 'CC BY 3.0, Frank Wen / midi-js-soundfonts; 23-key trim, notice in piano/LICENSE.txt' },
         { name: 'Demo score (Four-Part Etude)', license: 'CC0, authored in this repository' },
+        { name: 'Demo score (Ave Verum Corpus, K.618)', license: 'Mozart composition and vocal music in the public domain. SATB transcription checked against Robert Garrigós (CC BY 4.0). Rehearsal accompaniment CC0.' },
+        { name: 'Demo score (Jasmine Flower)', license: 'Traditional Jiangsu lyrics and melody in the public domain. SATB and piano arrangement CC0.' },
         { name: 'fflate 0.8.3 (vendor/performance.js, vendor/inflate.js, subpackages/score/pdflib.js)', license: 'MIT, Copyright (c) 2026 Arjun Barrett; github.com/101arrowz/fflate' },
         { name: 'pdf-lib 1.17.1 (subpackages/score/pdflib.js, incl. @pdf-lib/standard-fonts, @pdf-lib/upng, pako)', license: 'MIT (pako: MIT AND Zlib), Copyright (c) 2019 Andrew Dillon; pdf-lib.js.org' },
         { name: 'Bravura / Bravura Text 1.37 vector outlines (subpackages/score/layout.js, no .otf distributed)', license: 'SIL OFL 1.1, Daniel Spreadbury / Steinberg; vector outlines & trimmed metrics only' },
@@ -532,7 +578,7 @@ module.exports = {
         { name: 'lamejs (MP3 export pending)', license: 'LGPL-3.0, not bundled in this release' },
       ],
       privacyTitle: 'Privacy Notice',
-      privacy: 'Microphone access is enabled only after tapping Start practice; audio and scores are processed locally in real time and never uploaded or stored remotely.',
+      privacy: 'Microphone access starts when you tap Start practice. Audio is analyzed on your device and practice results stay in the current session. Cloud recognition uploads the selected PDF. You can choose on-device scanning on the import page.',
     },
   },
 };

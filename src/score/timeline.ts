@@ -49,6 +49,8 @@ export interface TimelineNote {
   readonly pitch: number;
   /** 延音线收尾：前一个同音高的音若首尾相接，就延长它、不再起音 */
   readonly tieStop?: boolean;
+  /** 跨谱表延音需要明确的起点。 */
+  readonly tieStart?: boolean;
   /** 歌词（只看和弦第一个音的）。导出 MIDI 按遍取段写成歌词事件 */
   readonly lyrics?: readonly TimelineLyric[];
 }
@@ -61,6 +63,8 @@ export interface TimelineChord {
   readonly duration?: Fraction;
   /** 模型里的元素 id（高亮、起播点按它认） */
   readonly id?: ElementId;
+  readonly staff?: number;
+  readonly voice?: number;
   /** note-on 力度 1..127，缺省 `DEFAULT_VELOCITY` */
   readonly velocity?: number;
   /** false = 不当光标锚点（同一声部里的副 voice）。缺省 true */
@@ -219,7 +223,8 @@ function chordEnd(src: PlaySource, mid: number, limit: number): number {
   return Number.POSITIVE_INFINITY;
 }
 
-export function buildTimeline(src: PlaySource): Timeline {
+/** A projected score can borrow the original score's occurrence and tempo clock. */
+export function buildTimeline(src: PlaySource, timingSource = src): Timeline {
   const notes: TimedNote[] = [];
   const anchors: Anchor[] = [];
   const allAnchors: Anchor[] = [];
@@ -227,8 +232,8 @@ export function buildTimeline(src: PlaySource): Timeline {
   const tempos: TempoPoint[] = [];
   const occurrences: Timeline["occurrences"] = [];
   const seen = new Map<number, number>();
-  const sourceTempos = [...(src.tempoEvents ?? [])].sort((a,b) => a.measure-b.measure || a.beat-b.beat);
-  const initialTempo = src.playData.tempo > 0 ? src.playData.tempo : TEMPO;
+  const sourceTempos = [...(timingSource.tempoEvents ?? [])].sort((a,b) => a.measure-b.measure || a.beat-b.beat);
+  const initialTempo = playTempo(timingSource);
   const addTempo = (t: number, bpm: number): void => {
     const last = tempos[tempos.length-1];
     if (last?.t === t) last.bpm = bpm;
@@ -237,6 +242,9 @@ export function buildTimeline(src: PlaySource): Timeline {
   let pos = 0; // running timeline position in quarter notes
   /** 各声部各音高最近一个音（延音线收尾时找它延长） */
   const lastByPitch = new Map<string, TimedNote>();
+  const openTies = new Map<string, Map<number, TimedNote>>();
+  let previousMeasure = -1;
+  let previousEnd = 0;
   /** 各声部最近一个起音的旋律音（和弦第一个音），判一字多音用 */
   /** `held` = 这条拖腔链起头的字带续记号（后面的 `-` 是谱上写明的，不撤） */
   const lastSung = new Map<number, { note: TimedNote; pass: number; held: boolean }>();
@@ -273,11 +281,16 @@ export function buildTimeline(src: PlaySource): Timeline {
   /** 各声部各遍最后一个有字的音的起点 */
   const lastWord = new Map<string, number>();
 
-  for (const range of playRanges(src)) {
+  for (const range of playRanges(timingSource)) {
     for (let mid = range.mid; mid < range.end; mid++) {
       const startOffset = mid === range.mid ? range.offset : 0;
       const endOffset = mid === range.end - 1 ? range.until : Number.POSITIVE_INFINITY;
-      const sourceEnd = Math.min(measureLen(src, mid), endOffset);
+      const sourceEnd = Math.min(measureLen(timingSource, mid), endOffset);
+      if (mid !== previousMeasure + 1 || startOffset !== 0 || previousEnd < measureLen(timingSource, previousMeasure)) {
+        openTies.clear();
+      }
+      previousMeasure = mid;
+      previousEnd = sourceEnd;
       let bpm = initialTempo;
       for (const tempo of sourceTempos) {
         if (tempo.measure < mid || (tempo.measure === mid && tempo.beat <= startOffset)) bpm = tempo.bpm;
@@ -289,12 +302,46 @@ export function buildTimeline(src: PlaySource): Timeline {
       for (let pi = 0; pi < src.parts.length; pi++) {
         const m = src.parts[pi]!.measures[mid];
         if (!m) continue;
-        for (const [ei, ent] of m.entries.entries()) {
-          if (!isTimelineChord(ent)) continue;
-          const cp = ent.position.toFloat();
+        // MusicXML 的 backup 可把跨谱表延音止端写在起端之前，按拍位配对，歌词索引仍用文档序。
+        const chords = m.entries.flatMap((ent, ei) => isTimelineChord(ent) ? [{ ent, ei, cp: ent.position.toFloat() }] : []);
+        chords.sort((a, b) => a.cp - b.cp);
+        const tiedAtBeat = new Map<TimelineNote, TimedNote>();
+        for (const [index, { ei, ent, cp }] of chords.entries()) {
           if (cp < startOffset) continue; // clipped by a mid-measure jump entry
           if (cp >= endOffset) continue; // clipped by PlayItem.limit
           const t0 = pos + (cp - startOffset);
+          if (chords[index - 1]?.cp !== cp) {
+            tiedAtBeat.clear();
+            const reserved = new Set<TimedNote>();
+            const adjacent = (note: TimedNote | undefined) => note && !reserved.has(note) && Math.abs(note.t1 - t0) < 1e-6 ? note : undefined;
+            const stops: { note: TimelineNote; staff: number; voicePitch: string }[] = [];
+            for (let next = index; chords[next]?.cp === cp; next++) {
+              const chord = chords[next]!.ent;
+              if (chord.rest) continue;
+              for (const note of chord.notes) {
+                if (note.tieStop) stops.push({ note, staff: chord.staff ?? 1, voicePitch: `${pi}:${chord.voice ?? 1}:${note.pitch}` });
+              }
+            }
+            // 先保留整拍的同谱表起端（含旧式仅标止端），再考虑跨谱表。
+            for (const { note, staff, voicePitch } of stops) {
+              const open = openTies.get(voicePitch);
+              const prev = adjacent(open?.get(staff)) ?? adjacent(lastByPitch.get(`${voicePitch}:${staff}`));
+              if (!prev) continue;
+              if (open?.get(staff) === prev) open.delete(staff);
+              reserved.add(prev);
+              tiedAtBeat.set(note, prev);
+            }
+            for (const { note, staff, voicePitch } of stops) {
+              const open = openTies.get(voicePitch);
+              if (!open || tiedAtBeat.has(note)) continue;
+              const candidates = [...open].filter(([fromStaff, prev]) => fromStaff !== staff && adjacent(prev));
+              if (candidates.length !== 1) continue;
+              const [fromStaff, prev] = candidates[0]!;
+              open.delete(fromStaff);
+              reserved.add(prev);
+              tiedAtBeat.set(note, prev);
+            }
+          }
           const t1 = Math.min(pos + sourceEnd - startOffset, t0 + (ent.duration?.toFloat() ?? 0));
           if (pi === lead && !ent.rest && ent.cursor !== false) anchors.push({ t0, chord: ent, pass: range.pass });
           if (!ent.rest) {
@@ -309,11 +356,17 @@ export function buildTimeline(src: PlaySource): Timeline {
           const inSlur = depth > 0;
           slurDepth.set(pi, Math.max(0, depth + (ent.slurStart ? 1 : 0) - (ent.slurEnds ?? 0)));
           ent.notes.forEach((nt, k) => {
-            const key = `${pi}:${nt.pitch}`;
-            const prev = nt.tieStop ? lastByPitch.get(key) : undefined;
+            const staff = ent.staff ?? 1;
+            const voicePitch = `${pi}:${ent.voice ?? 1}:${nt.pitch}`;
+            const key = `${voicePitch}:${staff}`;
+            let open = openTies.get(voicePitch);
+            const prev = tiedAtBeat.get(nt);
+            if (nt.tieStart && !open) openTies.set(voicePitch, open = new Map());
             // 只接首尾相接的那个：反复跳转、中间隔了休止都照常起音
-            if (prev && Math.abs(prev.t1 - t0) < 1e-6) {
+            if (prev) {
               prev.t1 = t1;
+              lastByPitch.set(key, prev);
+              if (nt.tieStart) open?.set(staff, prev);
               return;
             }
             const tn: TimedNote = { t0, t1, pitch: nt.pitch, part: pi, velocity, chord: ent };
@@ -334,11 +387,12 @@ export function buildTimeline(src: PlaySource): Timeline {
             }
             notes.push(tn);
             lastByPitch.set(key, tn);
+            if (nt.tieStart) open?.set(staff, tn);
           });
         }
       }
-      const len = Math.min(measureLen(src, mid), endOffset);
-      const time = leadMeasure(src, mid)?.time;
+      const len = sourceEnd;
+      const time = leadMeasure(timingSource, mid)?.time;
       if (time) {
         const compound = time.beatType === 8 && time.beats % 3 === 0 && time.beats > 3;
         const beat = (4 / time.beatType) * (compound ? 3 : 1);

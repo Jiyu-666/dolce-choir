@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { tmpdir } = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
 
@@ -25,9 +26,11 @@ const { loadCoreModel } = require('./helpers/ts-bridge.cjs');
 const TEAMWORK_RUN_ROOT = '/Users/goodluck/.gemini/antigravity/scratch/teamwork/1db1e2a7-4831-4de9-9a67-c6b657119358/.agents/teamwork';
 const SIMULATOR_COMMIT = 'f019544f';
 const BASELINE_ANCHOR = '7a7c7cc0';
+// These commands consume no stdin. Only capture the diagnostic streams.
+const CHILD_STDIO = ['ignore', 'pipe', 'pipe'];
 
 function git(args, cwd = ROOT) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' });
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: CHILD_STDIO });
 }
 
 function sha256File(filePath) {
@@ -101,10 +104,32 @@ function makeSandboxWithBuildDeps() {
   return dir;
 }
 
+function spawnWithCapturedOutput(command, args, options) {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'dolce-child-output-'));
+  const stdoutPath = path.join(dir, 'stdout');
+  const stderrPath = path.join(dir, 'stderr');
+  try {
+    const stdoutFd = fs.openSync(stdoutPath, 'w');
+    try {
+      const stderrFd = fs.openSync(stderrPath, 'w');
+      try {
+        const result = spawnSync(command, args, { ...options, stdio: ['ignore', stdoutFd, stderrFd] });
+        if (result.error) throw result.error;
+        return { ...result, stdout: fs.readFileSync(stdoutPath, 'utf8'), stderr: fs.readFileSync(stderrPath, 'utf8') };
+      } finally {
+        fs.closeSync(stderrFd);
+      }
+    } finally {
+      fs.closeSync(stdoutFd);
+    }
+  } finally {
+    cleanupDir(dir);
+  }
+}
+
 function runVerifyInSandbox(sandboxDir) {
-  return spawnSync(process.execPath, [path.join(sandboxDir, 'scripts', 'verify-wechat.mjs')], {
+  return spawnWithCapturedOutput(process.execPath, [path.join(sandboxDir, 'scripts', 'verify-wechat.mjs')], {
     cwd: sandboxDir,
-    encoding: 'utf8',
     env: { ...process.env, HOME: sandboxDir },
   });
 }
@@ -308,13 +333,13 @@ test('T2-F02-01: Retained PDF in testdata/choir/ is a readable %PDF- file and Gi
       fs.closeSync(fd);
     }
     assert.ok(head.toString('ascii').startsWith('%PDF-'), `${path.basename(pdfPath)} must start with %PDF-`);
-    const ignored = spawnSync('git', ['check-ignore', '-q', pdfPath], { cwd: ROOT });
+    const ignored = spawnSync('git', ['check-ignore', '-q', pdfPath], { cwd: ROOT, stdio: CHILD_STDIO });
     assert.equal(ignored.status, 0, `${pdfPath} must be ignored by git`);
   }
 });
 
 test('T2-F02-02: .abc fixture is Git-ignored and readable as UTF-8 starting with %abc-2.1', () => {
-  const ignored = spawnSync('git', ['check-ignore', '-q', BASS_ABC], { cwd: ROOT });
+  const ignored = spawnSync('git', ['check-ignore', '-q', BASS_ABC], { cwd: ROOT, stdio: CHILD_STDIO });
   assert.equal(ignored.status, 0, `${BASS_ABC} must be ignored by git`);
   const content = fs.readFileSync(BASS_ABC, 'utf8');
   assert.ok(content.startsWith('%abc-2.1'), 'ABC fixture must begin with %abc-2.1');
@@ -366,6 +391,7 @@ test('T1-F12-01: build-wechat-vendor.mjs rebuilds all vendor bundles + manifest.
     const res = spawnSync(process.execPath, [path.join(sandbox, 'scripts', 'build-wechat-vendor.mjs')], {
       cwd: sandbox,
       encoding: 'utf8',
+      stdio: CHILD_STDIO,
     });
     assert.equal(res.status, 0, `build-wechat-vendor.mjs failed: ${res.stderr}\n${res.stdout}`);
 
@@ -569,9 +595,9 @@ test('T2-F12-05: project.config.json AppID leak check across git index and track
 
 test('T1-F13-01: Full Vitest shared-core suite (npm run typecheck && npm test) passes with 0 failures', () => {
   const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const tc = spawnSync(npmCmd, ['run', 'typecheck'], { cwd: ROOT, encoding: 'utf8' });
+  const tc = spawnSync(npmCmd, ['run', 'typecheck'], { cwd: ROOT, encoding: 'utf8', stdio: CHILD_STDIO });
   assert.equal(tc.status, 0, `npm run typecheck failed:\n${tc.stdout}\n${tc.stderr}`);
-  const vt = spawnSync(npmCmd, ['test'], { cwd: ROOT, encoding: 'utf8' });
+  const vt = spawnSync(npmCmd, ['test', '--', '--no-file-parallelism'], { cwd: ROOT, encoding: 'utf8', stdio: CHILD_STDIO });
   assert.equal(vt.status, 0, `npm test (vitest) failed:\n${vt.stdout}\n${vt.stderr}`);
 });
 
@@ -579,7 +605,7 @@ test('T1-F13-02: Full Mini Program unit/integration suite (npm test --prefix min
   const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const res = spawnSync(npmCmd, ['test', '--prefix', 'miniprogram'], { cwd: ROOT, encoding: 'utf8', env });
+  const res = spawnWithCapturedOutput(npmCmd, ['test', '--prefix', 'miniprogram'], { cwd: ROOT, env });
   assert.equal(res.status, 0, `npm test --prefix miniprogram failed:\n${res.stdout}\n${res.stderr}`);
   const output = `${res.stdout}\n${res.stderr}`;
   assert.match(output, /fail 0/, `Expected fail 0 in miniprogram tests:\n${output}`);
@@ -599,7 +625,7 @@ test('T1-F13-03: All 5 E2E suite files exist, pass node --check, and cover all 1
   for (const f of expectedFiles) {
     const full = path.join(e2eDir, f);
     assert.ok(fs.existsSync(full), `[FAIL_UNTIL_M5] Missing E2E test file: ${f}`);
-    const chk = spawnSync(process.execPath, ['--check', full], { encoding: 'utf8' });
+    const chk = spawnSync(process.execPath, ['--check', full], { encoding: 'utf8', stdio: CHILD_STDIO });
     assert.equal(chk.status, 0, `node --check failed for ${f}: ${chk.stderr}`);
     combinedSource += '\n' + fs.readFileSync(full, 'utf8');
   }

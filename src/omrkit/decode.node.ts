@@ -10,11 +10,11 @@
 // 两种装法都逐像素一致，按分发形态选：
 //   npm i sharp                 原生，按平台拉预编译二进制（~28MB，含 libvips）
 //   npm i --cpu=wasm32 sharp    纯 wasm（~11MB），跨平台一份，可打进单文件分发
-import sharp from "sharp";
 import { setImageDecoder, type RgbaImage } from "./decode";
 import { openPdfPages } from "./pdf.node";
 
-async function decodeImage(bytes: Uint8Array): Promise<RgbaImage> {
+export async function decodeImage(bytes: Uint8Array): Promise<RgbaImage> {
+  const { default: sharp } = await import("sharp");
   const { data, info } = await sharp(Buffer.from(bytes)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return { data: new Uint8ClampedArray(data), width: info.width, height: info.height };
 }

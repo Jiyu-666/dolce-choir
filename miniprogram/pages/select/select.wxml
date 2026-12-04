@@ -14,6 +14,7 @@
         <view class="option-main">
             <text class="option-title">{{item.title}}</text>
             <text class="option-sub">{{item.subtitle}}</text>
+            <text class="option-sub" wx:if="{{item.hasPiano}}">{{branding.select.pianoBadge}}</text>
         </view>
         <text class="option-check" wx:if="{{selectedSongId === item.id}}">✓</text>
     </view>
@@ -31,7 +32,11 @@
                 <text class="option-title">{{item.title}}</text>
                 <text class="option-sub">{{item.subtitle}}</text>
             </view>
-            <text class="option-blocked" wx:if="{{item.ambiguous}}">{{branding.select.ambiguityBadge}}</text>
+            <view wx:if="{{item.isDraft}}">
+                <text class="option-pending">{{branding.select.draftBadge}}</text>
+                <button size="mini" class="btn-secondary" data-id="{{item.id}}" catchtap="handleReviewParts">{{branding.select.reviewParts}}</button>
+            </view>
+            <text class="option-blocked" wx:elif="{{item.ambiguous && !item.cloudDraft}}">{{branding.select.ambiguityBadge}}</text>
             <text class="option-pending" wx:elif="{{item.pending}}">{{branding.select.pendingMapping}}</text>
             <text class="option-check" wx:elif="{{selectedSongId === item.id}}">✓</text>
         </view>

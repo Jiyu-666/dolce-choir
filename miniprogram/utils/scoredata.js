@@ -5,9 +5,9 @@
  * 2) 全语义 ScoreDoc 数据 `buildFullScoreSource`：保留完整 ScoreDoc / projectChoir 派生谱，
  *    供双视图五线谱/混排排版（subpackages/score/layout.js）与离线 PDF 导出（scorepdf.js）共用。
  */
-const { getDemoSong } = require('../data/songs.js');
+const { getDemoSongById } = require('../data/songs.js');
 const { noteDisplay } = require('./notedisplay.js');
-const { buildImportedPlan, derivedDocOf } = require('./songplan.js');
+const { buildImportedPlan, derivedDocOf, pianoPartIdsOf, sourceDocOf } = require('./songplan.js');
 const { getSong } = require('./songstore.js');
 const { ROLES } = require('./scorelayout.js');
 const branding = require('../config/branding.js');
@@ -20,7 +20,7 @@ function tagged(code, message) {
 
 /** 读取歌曲记录（内置示例曲或导入曲），未找到时抛 SCORE_NOT_FOUND。 */
 function loadScoreRecord(songId) {
-  const model = songId && songId.indexOf('imp-') === 0 ? getSong(songId) : getDemoSong();
+  const model = songId && songId.indexOf('imp-') === 0 ? getSong(songId) : getDemoSongById(songId);
   if (!model) throw tagged('SCORE_NOT_FOUND', '未找到这首导入曲，可能已被删除');
   return model;
 }
@@ -30,13 +30,42 @@ function scoreNotes(plan) {
   return plan.notes.map((n) => ({ ...n, ...noteDisplay(n) }));
 }
 
+function isUnconfirmedUnisonDraft(model) {
+  const bindings = model.mapping?.bindings;
+  if (!Array.isArray(bindings) || !bindings.some((binding) => binding?.allowUnison === true) ||
+      bindings.every((binding) => binding?.confirmed === true)) return false;
+  const lanes = new Set(bindings.filter(Boolean).map(({ partId, staff, voice }) => JSON.stringify([partId, staff, voice])));
+  return lanes.size < ROLES.length;
+}
+
 function assertConfirmedScoreModel(model) {
   if (model.hasAmbiguity || (model.meta && model.meta.hasAmbiguity)) {
     throw tagged('SCORE_AMBIGUITY_REQUIRED', '这首导入曲仍存在未解决的声部/记谱歧义，请先完成校对确认');
   }
-  if (!model.mapping) {
+  if (!model.mapping || model.meta?.reviewStatus === 'draft' || isUnconfirmedUnisonDraft(model)) {
     throw tagged('SCORE_MAPPING_REQUIRED', '这首导入曲尚未确认声部分配');
   }
+}
+
+function scoreReview(model, options) {
+  const isDraft = options?.allowDraft === true && !!model.mapping;
+  if (!isDraft) assertConfirmedScoreModel(model);
+  const bindings = model.mapping.bindings;
+  const choirReady = !isDraft || (!isUnconfirmedUnisonDraft(model) && (!Array.isArray(bindings) || bindings.length >= ROLES.length));
+  if (!choirReady && (model.mapping.revision !== model.revision || model.mapping.version !== 1)) {
+    throw tagged('SCORE_MAPPING_REQUIRED', '声部映射无效：revision');
+  }
+  return {
+    isDraft,
+    choirReady,
+    reviewMeta: isDraft ? {
+      status: 'draft',
+      engine: model.meta?.omrEngine,
+      lowConfidenceCount: model.meta?.lowConfidenceCount ?? 0,
+      items: model.meta?.reviewItems ?? [],
+    } : null,
+    pianoPartIds: pianoPartIdsOf(model),
+  };
 }
 
 /**
@@ -50,8 +79,11 @@ function buildScoreData(songId, options) {
   }
   const speed = rawSpeed;
   const model = loadScoreRecord(songId);
-  assertConfirmedScoreModel(model);
-  const plans = ROLES.map((role) => buildImportedPlan(model, role, speed));
+  const review = scoreReview(model, options);
+  if (!review.choirReady) {
+    return { songId: model.id, title: model.title, roles: [], speed, measureCount: model.meta.measureCount, ...review };
+  }
+  const plans = ROLES.map((role) => buildImportedPlan(model, role, speed, { allowDraft: review.isDraft }));
   const parts = (branding.select && branding.select.parts) || [];
   const roles = ROLES.map((role, i) => {
     const meta = parts.find((p) => p.id === role);
@@ -70,6 +102,7 @@ function buildScoreData(songId, options) {
     measureCount: first.measureCount || (first.measures || []).length,
     beatsPerMeasure: first.beatsPerMeasure,
     durationSeconds: first.durationSeconds,
+    ...review,
   };
 }
 
@@ -83,16 +116,22 @@ function buildScoreData(songId, options) {
 function buildFullScoreSource(songId, options) {
   const opts = options || {};
   const model = loadScoreRecord(songId);
-  assertConfirmedScoreModel(model);
-  let projected;
-  try {
-    projected = derivedDocOf(model);
-  } catch (err) {
-    throw tagged('SCORE_MAPPING_REQUIRED', err && err.message ? err.message : '声部映射未确认或已失效');
+  const review = scoreReview(model, opts);
+  let sourceDoc = sourceDocOf(model);
+  let derivedDoc = null;
+  if (review.choirReady) {
+    try {
+      derivedDoc = derivedDocOf(model, { allowDraft: review.isDraft }).derived;
+    } catch (err) {
+      throw tagged('SCORE_MAPPING_REQUIRED', err && err.message ? err.message : '声部映射未确认或已失效');
+    }
   }
-  const sourceDoc = projected.source;
-  const derivedDoc = projected.derived;
-  const partScope = opts.partScope === 'source' ? 'source' : 'choir';
+  if (review.isDraft) {
+    // 仅标记草稿预览引用，共享原谱缓存仍可供确认后的修订使用。
+    sourceDoc = { ...sourceDoc, isDraft: true };
+    if (derivedDoc) derivedDoc.isDraft = true;
+  }
+  const partScope = opts.partScope === 'source' || !review.choirReady ? 'source' : 'choir';
   const activeDoc = partScope === 'source' ? sourceDoc : derivedDoc;
   const srcParts = (sourceDoc.songs[0] && sourceDoc.songs[0].parts) || [];
   const hasExtraParts = srcParts.length !== 4 || srcParts.some((p) => (p.staffCount || 1) > 1);
@@ -107,6 +146,7 @@ function buildFullScoreSource(songId, options) {
     sourceDoc,
     derivedDoc,
     doc: activeDoc,
+    ...review,
   };
 }
 
@@ -136,6 +176,8 @@ module.exports = {
   buildScoreData,
   buildFullScoreSource,
   loadScoreRecord,
+  assertConfirmedScoreModel,
+  isUnconfirmedUnisonDraft,
   scoreNotes,
   buildFallbackSystems,
 };

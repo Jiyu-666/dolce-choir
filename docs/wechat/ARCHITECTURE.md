@@ -8,9 +8,10 @@
 | `src/staffomr/`、`src/outlineomr/`、`src/rasteromr/`、`src/omrkit/` | 网页／桌面版的矢量、转曲、位图识谱与 PDF 输入适配。是微信五线谱识别的复用来源。 |
 | `src/mixed/`、`src/layout/`、`src/pdflayout/` | 上游五线谱／混排布局、可绘制页面模型与输出适配。 |
 | `src/choir/` | SATB 映射、统一 PerformancePlan、工程、钢琴、练习与网页分享。数据契约见 [CONTRACTS.md](../choir/CONTRACTS.md)。 |
-| `src/wechat/entries/`、`scripts/build-wechat-vendor.mjs` | 将小程序用到的共享 TypeScript 构建为 CommonJS，并从公开 MusicXML 样例生成内置谱。生成文件是 `miniprogram/vendor/` 及 `miniprogram/data/demo-xml.js`。 |
+| `src/wechat/entries/`、`scripts/build-wechat-vendor.mjs` | 将小程序用到的共享 TypeScript 构建为 CommonJS，并从公开 MusicXML 样例生成内置谱。生成文件包括 `miniprogram/vendor/`、`miniprogram/data/demo-xml.js` 和 `miniprogram/data/demo-catalog.js`。 |
 | `miniprogram/pages/` | 原生 WXML/WXSS 页面。首页导航；导入和声部确认；查看谱面；练唱和结果。 |
 | `miniprogram/utils/` | 现有微信文件系统、Canvas、WebAudio 与录音适配，以及页面消费的视图数据。 |
+| `miniprogram/utils/cloud-omr.js`、`cloudfunctions/omr-pdf/` | PDF 导入时按需连接云端识谱。领用当前用户的上传路径、识别并清理临时文件，结果以本地草稿保存。导入页可切换至本机扫描。 |
 | `tests/choir/`、`tests/browser/`、`tests/wechat/` | 共享音乐语义、网页功能和模拟 wx 宿主的测试。设备结果单列。 |
 
 ## 当前数据流

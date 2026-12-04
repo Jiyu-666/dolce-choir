@@ -31,9 +31,16 @@ for (const name of Object.keys(SAMPLES)) {
   const midi = midiOf(name);
   if (midi !== null) BASE64_OF.set(midi, SAMPLES[name]);
 }
+const contextSamples = new WeakMap();
 
 function createPianoPlayer(engine) {
-  const buffers = new Map();
+  const context = engine && engine.context;
+  const emptyCache = () => ({ buffers: new Map(), pending: new Map(), queue: [], active: 0 });
+  if (context && !contextSamples.has(context)) {
+    contextSamples.set(context, emptyCache());
+  }
+  const cache = context ? contextSamples.get(context) : emptyCache();
+  const { buffers, pending, queue } = cache;
   const nodes = new Set();
 
   /** 是否具备真实采样播放能力（WebAudio + decodeAudioData + base64ToArrayBuffer）。 */
@@ -42,19 +49,39 @@ function createPianoPlayer(engine) {
       && typeof engine.decodeMp3Base64 === 'function');
   }
 
-  /** 只解码本次演奏用到的键，逐个回调进度；失败原样抛出（含键名）。 */
-  async function prepare(notes, onProgress) {
+  function pumpDecodes() {
+    while (cache.active < 4 && queue.length) {
+      cache.active += 1;
+      const { key, resolve, reject } = queue.shift();
+      Promise.resolve().then(() => engine.decodeMp3Base64(BASE64_OF.get(key))).then((buffer) => {
+        buffers.set(key, buffer);
+        resolve();
+      }, reject).finally(() => {
+        pending.delete(key);
+        cache.active -= 1;
+        pumpDecodes();
+      });
+    }
+  }
+
+  /** 按需解码采样。省略 notes 时预加载全部琴键。 */
+  async function ensureLoaded(notes, onProgress) {
     if (!supported()) {
       const err = new Error('宿主不支持 MP3 采样解码，钢琴旋律不可用');
       err.code = 'PIANO_UNAVAILABLE';
       throw err;
     }
-    const keys = requiredSampleKeys(notes || [], SAMPLE_KEYS);
+    const keys = notes === undefined ? SAMPLE_KEYS : requiredSampleKeys(notes, SAMPLE_KEYS);
     let done = 0;
-    for (const key of keys) {
+    // 同一上下文的播放者共用解码队列和未完成任务。
+    await Promise.all(keys.map(async (key) => {
       if (!buffers.has(key)) {
+        if (!pending.has(key)) {
+          pending.set(key, new Promise((resolve, reject) => queue.push({ key, resolve, reject })));
+        }
+        pumpDecodes();
         try {
-          buffers.set(key, await engine.decodeMp3Base64(BASE64_OF.get(key)));
+          await pending.get(key);
         } catch (err) {
           const wrapped = new Error('钢琴采样解码失败: MIDI ' + key + ' — ' + (err && err.message));
           wrapped.code = 'PIANO_DECODE_FAILED';
@@ -63,29 +90,43 @@ function createPianoPlayer(engine) {
       }
       done += 1;
       if (onProgress) onProgress(done, keys.length);
-    }
+    }));
     return keys.length;
   }
 
   /** 调度单个音符。baseAt 为「计划 0 秒」对应的音频绝对时刻。 */
-  function scheduleNote(note, baseAt) {
+  function scheduleNote(note, baseAt, gain = 1, fromSeconds = note.startSeconds, accompaniment = false) {
+    const schedule = accompaniment ? engine.scheduleAccompanimentBuffer : engine.scheduleBuffer;
+    if (!schedule) return null;
     const key = chooseSampleKey(note.pitch, SAMPLE_KEYS);
     const buffer = buffers.get(key);
     if (!buffer) return null;
-    const win = noteWindow(note, note.startSeconds, note.endSeconds + RELEASE, buffer.duration);
+    const rate = playbackRateFor(note.pitch, key);
+    const win = noteWindow(note, fromSeconds, note.endSeconds + RELEASE, buffer.duration / rate);
     if (!win) return null;
     const points = gainPoints(win)
       .filter((p) => p.at <= win.playDuration + 1e-6)
-      .map((p) => ({ ...p, at: Math.min(p.at, win.playDuration) }));
-    const node = engine.scheduleBuffer(buffer, {
+      .map((p) => ({ ...p, at: Math.min(p.at, win.playDuration), value: p.value * gain }));
+    const node = schedule(buffer, {
       at: baseAt + win.start,
-      offset: win.age,
-      duration: win.playDuration,
-      rate: playbackRateFor(note.pitch, key),
+      offset: win.age * rate,
+      duration: win.playDuration * rate,
+      rate,
       points,
     });
-    if (node) nodes.add(node);
+    if (node) {
+      nodes.add(node);
+      const onended = node.onended;
+      node.onended = () => {
+        nodes.delete(node);
+        if (typeof onended === 'function') onended();
+      };
+    }
     return node;
+  }
+
+  function scheduleAccompaniment(note, baseAt, fromSeconds = note.startSeconds) {
+    return scheduleNote(note, baseAt, 1, fromSeconds, true);
   }
 
   /** 用真实采样给出 0.6 秒起音（与网页端 transport.start 一致）。 */
@@ -94,9 +135,9 @@ function createPianoPlayer(engine) {
   }
 
   /** 试听整段旋律：一次性把全部音符排到音频时钟上。 */
-  function scheduleAll(notes, baseAt) {
+  function scheduleAll(notes, baseAt, gain) {
     let count = 0;
-    for (const note of notes) if (scheduleNote(note, baseAt)) count += 1;
+    for (const note of notes) if (scheduleNote(note, baseAt, gain)) count += 1;
     return count;
   }
 
@@ -108,8 +149,10 @@ function createPianoPlayer(engine) {
 
   return {
     supported,
-    prepare,
+    prepare: ensureLoaded,
+    ensureLoaded,
     scheduleNote,
+    scheduleAccompaniment,
     scheduleCue,
     scheduleAll,
     stopAll,

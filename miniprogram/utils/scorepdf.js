@@ -333,6 +333,12 @@ function savePdfToWechatFs(bytes, title, view, customFileName) {
  * @returns Promise<{ bytes: Uint8Array, pageCount: number, view: 'staff'|'mixed', title: string, filePath?: string, overlaps: Array }>
  */
 async function exportScorePdf(sourceOrDoc, options) {
+  if (sourceOrDoc?.isDraft || sourceOrDoc?.choirReady === false || sourceOrDoc?.reviewMeta?.status === 'draft' ||
+      sourceOrDoc?.meta?.reviewStatus === 'draft' || sourceOrDoc?.doc?.isDraft) {
+    const err = new Error('Draft scores require proofing and confirmed parts before export');
+    err.code = 'SCORE_DRAFT_EXPORT_BLOCKED';
+    throw err;
+  }
   const opts = options || {};
   const [core, pdflib] = await Promise.all([
     opts.core ? Promise.resolve(opts.core)

@@ -1,0 +1,557 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { SONGS, getDemoSong, getDemoSongById } = require('../../miniprogram/data/songs.js');
+const { compileAccompanimentPlan, compilePerformance, projectChoir } = require('../../miniprogram/vendor/performance.js');
+const { loadScoreDoc } = require('../../miniprogram/vendor/score.js');
+const { buildImportedPlan, buildAccompanimentPlan } = require('../../miniprogram/utils/songplan.js');
+const { putSong, getSong } = require('../../miniprogram/utils/songstore.js');
+const { songFromMusicXml } = require('../../miniprogram/utils/songmodel.js');
+const { buildScoreData, buildFullScoreSource } = require('../../miniprogram/utils/scoredata.js');
+const { layoutFullScore } = require('../../miniprogram/utils/scorelayout.js');
+const { exportScorePdf } = require('../../miniprogram/utils/scorepdf.js');
+const { createAudioEngine } = require('../../miniprogram/utils/audio.js');
+const { createPianoPlayer, SAMPLE_KEYS } = require('../../miniprogram/utils/piano.js');
+const { createWxHost } = require('./e2e/helpers/wx-runtime.cjs');
+
+const DEMOS = [
+  ['demo-satb-warmup', 'demo', 4, 4],
+  ['demo-ave-verum', 'ave-verum', 18, 5, 2, 66],
+  ['demo-jasmine-flower', 'jasmine-flower', 16, 5, -1, 84],
+];
+const ROLES = ['S', 'A', 'T', 'B'];
+const nearly = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, actual + ' != ' + expected);
+
+test('all three catalog scores preserve XML, have confirmed role bindings and lay out both views', () => {
+  assert.deepEqual(SONGS.map((s) => s.id), DEMOS.map(([id]) => id));
+  assert.equal(getDemoSongById(), getDemoSong());
+  assert.equal(getDemoSongById('demo'), getDemoSong());
+  assert.equal(getDemoSongById('unknown'), null);
+  for (const [id, file, bars, parts, fifths, bpm] of DEMOS) {
+    const model = getDemoSongById(id);
+    assert.equal(model.xml, fs.readFileSync(path.join(__dirname, '../../public/choir/', file + '.musicxml'), 'utf8'));
+    const doc = loadScoreDoc(model.xml);
+    const { songId, roles } = buildScoreData(id);
+    assert.equal(songId, id);
+    assert.deepEqual(roles.map((r) => r.role), ROLES);
+    assert.equal(doc.songs[0].parts.length, parts);
+    assert.ok(doc.songs[0].parts.every((p) => p.measures.length === bars));
+    const projection = projectChoir(doc, model.mapping, model.revision);
+    assert.ok(projection.doc);
+    assert.deepEqual(projection.issues, []);
+    if (parts === 5) {
+      const [piano] = doc.songs[0].parts.filter((part) => part.id === 'Pno');
+      assert.equal(piano.staffCount, 2);
+      assert.deepEqual(piano.measures[0].attrs.clefs.map((clef) => clef.sign), ['G', 'F']);
+      assert.equal(piano.measures[0].attrs.key.fifths, fifths);
+      assert.deepEqual(model.meta.pianoPartIds, ['Pno']);
+      assert.equal(model.meta.bpmDefault, bpm);
+      assert.ok(doc.songs[0].parts.slice(0, 4)
+        .every((part) => part.measures.slice(0, 2).every((m) => m.elements.every((el) => el.rest))));
+      const lyrics = doc.songs[0].parts[0].measures.flatMap((m) => m.elements)
+        .flatMap((el) => el.lyrics || []).map((lyric) => lyric.text + (lyric.trailingPunctuation || '')).join('');
+      if (file === 'jasmine-flower') assert.match(lyrics, /好一朵美丽的茉莉花，芬芳美丽满枝桠，又香又白人人夸/);
+      else assert.match(lyrics, /^Ave,aveverumcorpus/);
+    }
+    for (const partScope of ['source', 'choir']) {
+      const source = buildFullScoreSource(id, { partScope });
+      for (const view of ['staff', 'mixed']) {
+        const layout = layoutFullScore(source, { view, viewportWidth: 430 });
+        assert.ok(layout.placed.length > 0, id + ' ' + partScope + ' ' + view);
+        assert.ok(layout.contentHeight > 0);
+      }
+    }
+  }
+});
+
+test('piano timing matches the voice clock at both speeds, on both staves and through the introduction', () => {
+  assert.equal(buildAccompanimentPlan(getDemoSong(), 1), null);
+  for (const [, file, bars, , , bpm] of DEMOS.slice(1)) {
+    const model = getDemoSongById('demo-' + file);
+    const doc = loadScoreDoc(model.xml);
+    for (const speed of [0.5, 1.5]) {
+      const notes = buildAccompanimentPlan(model, speed);
+      assert.deepEqual(notes, compileAccompanimentPlan(doc, model.revision, ['Pno'], { speed }));
+      const inferred = { ...model, meta: { ...model.meta, pianoPartIds: undefined } };
+      assert.deepEqual(buildAccompanimentPlan(inferred, speed), notes);
+      const fromMapping = { ...inferred, mapping: { ...model.mapping, pianoPartIds: ['Pno'] } };
+      assert.deepEqual(buildAccompanimentPlan(fromMapping, speed), notes);
+      assert.deepEqual([...new Set(notes.notes.map((n) => n.staff))].sort(), [1, 2]);
+      assert.ok(notes.notes.every((n) => n.partId === 'Pno' && n.staff === n.voice && n.velocity > 0
+        && Number.isInteger(n.pitch) && n.startSeconds < n.endSeconds));
+      nearly(notes.durationSeconds, bars * 240 / bpm / speed);
+      const vocal = buildImportedPlan(model, 'S', speed);
+      nearly(vocal.durationSeconds, notes.durationSeconds);
+      nearly(vocal.notes[0].startSeconds, 480 / bpm / speed);
+      assert.equal(notes.notes[0].startSeconds, 0);
+      assert.ok(notes.notes.some((n) => Math.abs(n.startSeconds - vocal.notes[0].startSeconds) < 1e-8));
+      const range = compileAccompanimentPlan(doc, model.revision, ['Pno'], { speed, fromOccurrence: 2, toOccurrence: 2 });
+      nearly(range.durationSeconds, vocal.measures[2].endSeconds - vocal.measures[2].startSeconds);
+      assert.ok(range.notes.every((n) => n.startSeconds >= 0 && n.endSeconds <= range.durationSeconds));
+    }
+  }
+});
+
+test('identical pitches on two piano staves only tie within their own lane', () => {
+  const model = getDemoSongById('demo-ave-verum');
+  const doc = loadScoreDoc(model.xml);
+  const piano = doc.songs[0].parts.find((p) => p.id === 'Pno');
+  const [top, bottom] = [1, 2].map((staff) => piano.measures[0].elements.find((el) => el.staff === staff));
+  const nextTop = piano.measures[0].elements.find((el) => el.staff === 1 && el !== top);
+  for (const chord of [top, bottom, nextTop]) chord.notes = [{ pitch: { step: 'C', octave: 4, alter: 0 } }];
+  nextTop.notes[0].tie = { stop: true };
+  // Give the other stave an adjacent equal-pitch note before the next top-staff attack.
+  bottom.duration.divisions = top.duration.divisions;
+  const elements = piano.measures[0].elements;
+  elements.splice(elements.indexOf(bottom), 1);
+  elements.splice(elements.indexOf(top) + 1, 0, bottom);
+  nextTop.onset = top.duration.divisions;
+  const notes = compileAccompanimentPlan(doc, model.revision, ['Pno']).notes.filter((n) => n.pitch === 60);
+  const tied = notes.find((n) => n.staff === 1);
+  const independent = notes.find((n) => n.staff === 2);
+  nearly(tied.endSeconds, 3 * 60 / 66);
+  nearly(independent.endSeconds, 60 / 66);
+});
+
+test('a real cross-staff tie sounds once, while other voices and untied notes attack independently', () => {
+  const note = (staff, voice, tie = '') => '<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>'
+    + (tie ? '<tie type="' + tie + '"/>' : '') + '<voice>' + voice + '</voice><type>quarter</type><staff>' + staff + '</staff></note>';
+  const xml = '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>'
+    + '<part id="P1"><measure number="1"><attributes><divisions>1</divisions><staves>2</staves></attributes>'
+    + '<forward><duration>1</duration></forward>' + note(1, 1, 'stop') + note(1, 1)
+    + '<backup><duration>3</duration></backup>' + note(2, 1, 'start')
+    + '<backup><duration>1</duration></backup>' + note(2, 2) + note(2, 2) + '</measure></part></score-partwise>';
+  const { notes } = compileAccompanimentPlan(loadScoreDoc(xml), 'cross-staff', ['P1']);
+  assert.equal(notes.length, 4);
+  const beat = 60 / 90;
+  assert.deepEqual(notes.filter(({ voice }) => voice === 1).map(({ staff, startSeconds, endSeconds }) =>
+    [staff, startSeconds, endSeconds]), [[2, 0, 2 * beat], [1, 2 * beat, 3 * beat]]);
+  assert.deepEqual(notes.filter(({ voice }) => voice === 2).map(({ staff, startSeconds, endSeconds }) =>
+    [staff, startSeconds, endSeconds]), [[2, 0, beat], [2, beat, 2 * beat]]);
+});
+
+test('same-beat tie stops keep the explicit upper tie and the legacy lower tie on their own staves', () => {
+  const note = (staff, tie = '') => '<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>'
+    + (tie ? '<tie type="' + tie + '"/>' : '') + '<voice>1</voice><type>quarter</type><staff>' + staff + '</staff></note>';
+  const xml = '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>'
+    + '<part id="P1"><measure number="1"><attributes><divisions>1</divisions><staves>2</staves></attributes>'
+    + note(2) + note(2, 'stop') + '<backup><duration>2</duration></backup>'
+    + note(1, 'start') + note(1, 'stop') + '</measure></part></score-partwise>';
+  const { notes } = compileAccompanimentPlan(loadScoreDoc(xml), 'same-beat-ties', ['P1']);
+  assert.deepEqual(notes.map(({ staff, pitch, startSeconds, endSeconds }) => [staff, pitch, startSeconds, endSeconds]),
+    [[2, 60, 0, 2 * 60 / 90], [1, 60, 0, 2 * 60 / 90]]);
+
+  const noLowerStart = xml.replace(note(2), '<forward><duration>1</duration></forward>');
+  const withIndependentAttack = compileAccompanimentPlan(loadScoreDoc(noLowerStart), 'same-beat-reservation', ['P1']);
+  assert.deepEqual(withIndependentAttack.notes.map(({ staff, startSeconds, endSeconds }) => [staff, startSeconds, endSeconds]),
+    [[1, 0, 2 * 60 / 90], [2, 60 / 90, 2 * 60 / 90]]);
+});
+
+test('source-only measure length, a repeat and mid-score tempo changes stay in lockstep', () => {
+  const model = getDemoSongById('demo-ave-verum');
+  const doc = loadScoreDoc(model.xml);
+  const [soprano, , , , piano] = doc.songs[0].parts;
+  piano.measures[0].duration = 20;
+  soprano.measures[1].barlines = [{ location: 'left', repeat: 'forward' }];
+  soprano.measures[2].barlines = [{ location: 'right', repeat: 'backward' }];
+  soprano.measures[2].directions = [{ type: 'sound', onset: 0, sound: { tempo: 132 } }];
+  const projection = projectChoir(doc, model.mapping, model.revision);
+  assert.deepEqual(projection.issues, []);
+  const speed = 1.25;
+  const voice = compilePerformance(projection.doc, model.revision, { role: 'S', speed }, doc);
+  const accompaniment = compileAccompanimentPlan(doc, model.revision, ['Pno'], { speed });
+  assert.deepEqual(voice.measures.slice(0, 6).map((measure) => measure.measure), [0, 1, 2, 1, 2, 3]);
+  nearly(voice.measures[1].startSeconds, 5 * 60 / 66 / speed);
+  nearly(voice.measures[2].endSeconds - voice.measures[2].startSeconds, 4 * 60 / 132 / speed);
+  nearly(voice.measures[3].endSeconds - voice.measures[3].startSeconds, 4 * 60 / 66 / speed);
+  nearly(voice.durationSeconds, accompaniment.durationSeconds);
+  for (const measure of voice.measures) {
+    assert.ok(accompaniment.notes.some((note) => Math.abs(note.startSeconds - measure.startSeconds) < 1e-8));
+  }
+});
+
+function saveDraft(extra = {}) {
+  const base = getDemoSongById('demo-ave-verum');
+  const id = 'imp-' + base.revision.slice(0, 12);
+  const draft = {
+    ...base, id, source: 'omr', hasAmbiguity: true,
+    mapping: { ...base.mapping, bindings: base.mapping.bindings.map((b) => ({ ...b, confirmed: false })) },
+    meta: { ...base.meta, reviewStatus: 'draft', omrEngine: 'staffomr',
+      lowConfidenceCount: 1, reviewItems: [{ id: 'time', message: 'Review tempo', resolved: false }] },
+    ...extra,
+  };
+  putSong(draft);
+  return draft;
+}
+
+test('draft preview is explicit, keeps review metadata, and cannot bypass invalid mappings or PDF export', async () => {
+  const host = createWxHost();
+  try {
+    const draft = saveDraft();
+    for (const build of [buildScoreData, buildFullScoreSource]) {
+      assert.throws(() => build(draft.id), { code: 'SCORE_AMBIGUITY_REQUIRED' });
+      const view = build(draft.id, { allowDraft: true });
+      assert.equal(view.isDraft, true);
+      assert.equal(view.reviewMeta.lowConfidenceCount, 1);
+      assert.deepEqual(view.pianoPartIds, ['Pno']);
+
+      saveDraft({ id: 'imp-unmapped', mapping: null, hasAmbiguity: false });
+      assert.throws(() => build('imp-unmapped', { allowDraft: true }), { code: 'SCORE_MAPPING_REQUIRED' });
+      saveDraft({ id: 'imp-stale', mapping: { ...draft.mapping, revision: 'old-revision' } });
+      assert.throws(() => build('imp-stale', { allowDraft: true }), /revision/);
+    }
+    assert.throws(() => buildImportedPlan(draft, 'S', 1));
+    assert.ok(buildImportedPlan(draft, 'S', 1, { allowDraft: true }).notes.length > 0);
+    await assert.rejects(exportScorePdf(buildFullScoreSource(draft.id, { allowDraft: true })), { code: 'SCORE_DRAFT_EXPORT_BLOCKED' });
+    const cleanDraft = saveDraft({ hasAmbiguity: false,
+      meta: { ...draft.meta, lowConfidenceCount: 0, reviewItems: [] } });
+    assert.throws(() => buildScoreData(cleanDraft.id), { code: 'SCORE_MAPPING_REQUIRED' });
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('saved draft is previewable in select and all three scoreview PDF actions are gated', async () => {
+  const host = createWxHost();
+  try {
+    host.bootApp();
+    const draft = saveDraft();
+    const select = host.loadPage('pages/select/select.js', { query: { songId: draft.id } });
+    select.onShow();
+    assert.equal(select.data.songs.length, 3);
+    assert.equal(select.data.importedSongs[0].isDraft, true);
+    select.handleScore();
+    assert.equal(host.queryOf().get('draft'), '1');
+    select.handleStart();
+    assert.equal(host.queryOf().get('draft'), '1');
+    select.handleReviewParts({ currentTarget: { dataset: { id: draft.id } } });
+    assert.match(host.lastNav().url, /^\/pages\/mapping\/mapping\?id=/);
+    const page = host.loadPage('pages/scoreview/scoreview.js', { query: { songId: draft.id } });
+    assert.equal(page.data.isDraft, true);
+    assert.equal(page.data.draftCount, 1);
+    const opened = [];
+    host.stub.openDocument = (arg) => opened.push(arg);
+    host.stub.shareFileMessage = (arg) => opened.push(arg);
+    page.lastExportedPdfPath = '/tmp/old.pdf';
+    assert.equal(await page.handleExportPdf(), null);
+    page.handleOpenPdf();
+    page.handleSharePdf();
+    assert.deepEqual(opened, []);
+    assert.equal(page.data.exportNotice, page.data.ui.draftExportBlocked);
+    page.handlePartScopeToggle();
+    assert.equal(page.fullSource.partScope, 'source');
+    assert.equal(page.fullSource.isDraft, true);
+    page.handlePractice();
+    assert.equal(host.queryOf().get('draft'), '1');
+    const practice = host.loadPage('pages/practice/practice.js', { query: { songId: draft.id, role: 'S', draft: '1' } });
+    assert.equal(practice.data.isDraft, true);
+    assert.ok(practice.plan.notes.length > 0);
+    practice.unload();
+    page.unload();
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('a single-lane cloud draft previews one source staff and redirects practice to mapping', async () => {
+  const host = createWxHost();
+  try {
+    host.bootApp();
+    const xml = getDemoSongById('demo-ave-verum').xml.replace(/<part id="(?:A|T|B|Pno)">[\s\S]*?<\/part>/g, '');
+    const model = songFromMusicXml(xml, { source: 'omr' });
+    const bindings = ROLES.map((role) => ({ role, name: role, partId: 'S', staff: 1, voice: 1, confirmed: false, allowUnison: true }));
+    const draft = { ...model, mapping: { version: 1, revision: model.revision, bindings },
+      meta: { ...model.meta, reviewStatus: 'draft' } };
+    putSong(draft);
+
+    const page = host.loadPage('pages/scoreview/scoreview.js', { query: { songId: draft.id } });
+    assert.equal(page.data.partScope, 'source');
+    assert.equal(page.data.choirReady, false);
+    assert.deepEqual(page.data.practiceParts, []);
+    assert.deepEqual(page.fullSource.doc.songs[0].parts.map(({ id }) => id), ['S']);
+    assert.equal(page.fullSource.derivedDoc, null);
+    assert.ok(page.fullLayout.placed.length > 0);
+    assert.ok(page.data.ui.unisonDraftNotice);
+    assert.ok(page.data.notice.includes(page.data.ui.unisonDraftNotice));
+    page.handlePractice();
+    assert.equal(host.lastNav(), null);
+    assert.equal(await page.handleExportPdf(), null);
+    page.handleReviewDraft();
+    assert.match(host.lastNav().url, /^\/pages\/mapping\/mapping\?/);
+    assert.equal(host.queryOf().get('id'), draft.id);
+    page.unload();
+
+    for (const params of [{}, { draft: '1' }]) {
+      const priorNavCount = host.nav.length;
+      const practice = host.loadPage('pages/practice/practice.js', { query: { songId: draft.id, role: 'S', ...params } });
+      assert.equal(host.nav.length, priorNavCount + 1);
+      assert.equal(host.lastNav().type, 'redirect');
+      assert.match(host.lastNav().url, /^\/pages\/mapping\/mapping\?/);
+      assert.equal(host.queryOf().get('id'), draft.id);
+      assert.equal(practice.plan, undefined);
+      practice.unload();
+    }
+    putSong({ ...draft, meta: { ...draft.meta, reviewStatus: 'confirmed' },
+      mapping: { ...draft.mapping, bindings: bindings.map((binding) => ({ ...binding, confirmed: true })) } });
+    assert.equal(buildFullScoreSource(draft.id).choirReady, true);
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('a piano-only draft opens the original score and plays both staves without SATB or PDF actions', async () => {
+  const host = createWxHost();
+  try {
+    host.bootApp();
+    const xml = getDemoSongById('demo-ave-verum').xml.replace(/<part id="[SATB]">[\s\S]*?<\/part>/g, '');
+    const model = songFromMusicXml(xml, { source: 'omr' });
+    const draft = { ...model, mapping: { version: 1, revision: model.revision, bindings: [] },
+      meta: { ...model.meta, reviewStatus: 'draft' } };
+    putSong(draft);
+    const source = buildFullScoreSource(draft.id, { allowDraft: true });
+    assert.equal(source.choirReady, false);
+    assert.equal(source.partScope, 'source');
+    assert.equal(source.derivedDoc, null);
+    assert.deepEqual(source.doc.songs[0].parts.map(({ id }) => id), ['Pno']);
+    assert.deepEqual(buildScoreData(draft.id, { allowDraft: true }).roles, []);
+    assert.throws(() => buildFullScoreSource(draft.id), { code: 'SCORE_MAPPING_REQUIRED' });
+    for (const arg of [source, source.doc, { doc: source.doc }, { doc: source.doc, isDraft: false }]) {
+      await assert.rejects(exportScorePdf(arg), { code: 'SCORE_DRAFT_EXPORT_BLOCKED' });
+    }
+
+    const page = host.loadPage('pages/scoreview/scoreview.js', { query: { songId: draft.id } });
+    assert.equal(page.data.partScope, 'source');
+    assert.equal(page.data.choirReady, false);
+    assert.deepEqual(page.data.practiceParts, []);
+    assert.ok(page.fullLayout.placed.length > 0);
+    assert.equal(page.data.layoutNotice, '');
+    page.handlePartScopeToggle();
+    assert.equal(page.data.partScope, 'source');
+    page.handlePractice();
+    assert.equal(host.lastNav(), null);
+    assert.equal(await page.handleExportPdf(), null);
+    await page.handleReference();
+    const piano = buildAccompanimentPlan(draft);
+    assert.deepEqual([...new Set(piano.notes.map(({ staff }) => staff))], [1, 2]);
+    assert.equal(host.audio.buffers.length, piano.notes.length);
+    page.unload();
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('opening and sharing a cached PDF fails closed if songstore cannot reread the score', () => {
+  const host = createWxHost();
+  try {
+    host.bootApp();
+    const demo = getDemoSongById('demo-ave-verum');
+    const confirmed = { ...demo, id: 'imp-confirmed' };
+    putSong(confirmed);
+    const page = host.loadPage('pages/scoreview/scoreview.js', { query: { songId: confirmed.id } });
+    assert.equal(page.data.isDraft, false);
+    const calls = [];
+    host.stub.openDocument = () => calls.push('open');
+    host.stub.shareFileMessage = () => calls.push('share');
+    page.lastExportedPdfPath = '/tmp/cached.pdf';
+    page.handleOpenPdf();
+    page.handleSharePdf();
+    assert.deepEqual(calls, ['open', 'share']);
+    host.stub.getStorageSync = () => { throw new Error('storage unreadable'); };
+    page.handleOpenPdf();
+    page.handleSharePdf();
+    assert.deepEqual(calls, ['open', 'share']);
+    assert.ok(page.data.exportNotice);
+    page.unload();
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('mapping requires proofing for clean cloud drafts and refuses outstanding recognition ambiguities', () => {
+  const host = createWxHost();
+  try {
+    host.bootApp();
+    const draft = saveDraft();
+    const flagged = host.loadPage('pages/mapping/mapping.js', { query: { id: draft.id } });
+    assert.equal(flagged.data.omrBlocked, true);
+    flagged.handleCloudProofed({ detail: { value: true } });
+    flagged.handleConfirm();
+    assert.equal(getSong(draft.id).meta.reviewStatus, 'draft');
+    flagged.handleCloudReimport();
+    assert.equal(host.queryOf().get('offline'), '1');
+
+    saveDraft({ hasAmbiguity: false, meta: { ...draft.meta, reviewItems: [], lowConfidenceCount: 0 } });
+    const ready = host.loadPage('pages/mapping/mapping.js', { query: { id: draft.id } });
+    assert.equal(ready.data.omrBlocked, false);
+    assert.equal(ready.data.canConfirm, false);
+    ready.handleCloudProofed({ detail: { value: true } });
+    assert.equal(ready.data.canConfirm, true);
+    ready.handleConfirm();
+    assert.equal(getSong(draft.id).meta.reviewStatus, 'confirmed');
+    assert.equal(buildFullScoreSource(draft.id).isDraft, false);
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('reference audio renders SATB and piano and stops all voices on hide', async () => {
+  const host = createWxHost();
+  try {
+    host.bootApp();
+    const id = 'demo-ave-verum';
+    const page = host.loadPage('pages/scoreview/scoreview.js', { query: { songId: id } });
+    await page.handleReference();
+    assert.equal(page.data.previewing, true);
+    const voiceCount = page.scoreData.roles.reduce((count, role) => count + role.notes.length, 0);
+    const piano = buildAccompanimentPlan(getDemoSongById(id));
+    assert.equal(host.audio.buffers.length, voiceCount + piano.notes.length);
+    const firstPiano = host.audio.buffers[voiceCount];
+    nearly(host.audio.buffers[0].at - firstPiano.at, 480 / 66);
+    page.hide();
+    assert.equal(page.data.previewing, false);
+    assert.ok(host.audio.buffers.every((buffer) => buffer.stopped));
+    page.unload();
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('piano guide feeds the accompaniment at plan zero during the vocal rest introduction', async () => {
+  const host = createWxHost();
+  try {
+    host.bootApp();
+    const practice = host.loadPage('pages/practice/practice.js', { query: { songId: 'demo-jasmine-flower', bpm: '126' } });
+    practice.togglePiano();
+    await practice.handleStart();
+    host.audio.currentTime = practice.planStartClock + 0.02;
+    practice.feedAudio();
+    const accompaniment = practice.accompanimentNotes;
+    assert.ok(accompaniment.length > 1);
+    assert.equal(practice.noteIndex, 0);
+    assert.ok(host.audio.buffers.some((buffer) => Math.abs(buffer.at - practice.planStartClock) < 1e-8));
+    practice.unload();
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('changing BPM from 66 to 132 during sample preparation invalidates the audition', async () => {
+  const host = createWxHost();
+  try {
+    host.bootApp();
+    const page = host.loadPage('pages/practice/practice.js', { query: { songId: 'demo-ave-verum', bpm: '66' } });
+    page.togglePiano();
+    const vocals = [], accompaniment = [];
+    let finishDecode;
+    page.piano = {
+      supported: () => true,
+      prepare: () => new Promise((resolve) => { finishDecode = resolve; }),
+      scheduleAll(notes) { vocals.push(...notes); return notes.length; },
+      scheduleAccompaniment(note) { accompaniment.push(note); },
+      stopAll() {},
+    };
+    const oldPreview = page.handlePreview();
+    await new Promise(setImmediate);
+    assert.equal(typeof finishDecode, 'function');
+    page.handleBpmInput({ detail: { value: '132' } });
+    assert.equal(page.bpm, 132);
+    finishDecode();
+    await oldPreview;
+    assert.deepEqual(vocals, []);
+    assert.deepEqual(accompaniment, []);
+    assert.equal(page.data.previewing, false);
+
+    const preview = page.handlePreview();
+    await new Promise(setImmediate);
+    finishDecode();
+    await preview;
+    assert.deepEqual(vocals, buildImportedPlan(page.model, page.role, 2).notes);
+    assert.deepEqual(accompaniment, buildAccompanimentPlan(page.model, 2).notes);
+    nearly(vocals[0].startSeconds, 480 / 132);
+    page.unload();
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('pausing an in-flight resume leaves the context suspended and cancels both readiness calls', async () => {
+  const host = createWxHost();
+  try {
+    let finishResume;
+    const calls = [];
+    const ctx = {
+      state: 'suspended',
+      resume() {
+        calls.push('resume');
+        return new Promise((resolve) => { finishResume = () => { this.state = 'running'; resolve(); }; });
+      },
+      suspend() { calls.push('suspend'); this.state = 'suspended'; },
+      close() {},
+    };
+    host.stub.createWebAudioContext = () => ctx;
+    const engine = createAudioEngine();
+    const ready = engine.ensureReady();
+    const concurrent = engine.ensureReady();
+    const paused = engine.pause();
+    assert.deepEqual(calls, ['resume']);
+    finishResume();
+    assert.deepEqual(await Promise.all([ready, concurrent]), [false, false]);
+    await paused;
+    assert.equal(ctx.state, 'suspended');
+    assert.deepEqual(calls, ['resume', 'suspend']);
+    const afterPause = engine.ensureReady();
+    finishResume();
+    assert.equal(await afterPause, true);
+    assert.equal(ctx.state, 'running');
+    engine.close();
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('audio resumes a suspended context and piano decode batches and caches its 23 samples', async () => {
+  const host = createWxHost();
+  try {
+    let active = 0;
+    let peak = 0;
+    let decodes = 0;
+    const options = [];
+    const ctx = {
+      state: 'suspended',
+      resume() { this.state = 'running'; },
+      suspend() { this.state = 'suspended'; },
+      decodeAudioData(_, resolve) {
+        peak = Math.max(peak, ++active);
+        decodes += 1;
+        setImmediate(() => {
+          active -= 1;
+          resolve({ duration: 2 });
+        });
+      },
+      close() {},
+    };
+    host.stub.createWebAudioContext = () => ctx;
+    host.stub.setInnerAudioOption = (value) => options.push(value);
+    const engine = createAudioEngine();
+    await engine.ensureReady();
+    assert.equal(ctx.state, 'running');
+    assert.deepEqual(options, [{ obeyMuteSwitch: false }]);
+    const first = createPianoPlayer(engine);
+    await first.ensureLoaded();
+    assert.equal(decodes, 23);
+    assert.equal(decodes, SAMPLE_KEYS.length);
+    assert.equal(peak, 4);
+    engine.pause();
+    await engine.ensureReady();
+    const second = createPianoPlayer(engine);
+    await second.ensureLoaded();
+    assert.equal(second.decodedCount, 23);
+    assert.equal(decodes, 23);
+    engine.close();
+  } finally {
+    host.cleanup();
+  }
+});

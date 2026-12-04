@@ -10,7 +10,7 @@ import type { TextGlyphLookup } from "./textglyphs";
 import { recognizeStaffPage, vectorPageCredits, vectorPageFooters, vectorPageHeaders } from "./pagerun";
 import { buildScore, measureNumbering, restructureSystems, type StaffProfile, type SystemOp } from "./score";
 import { pageTextPt, scoreToMusicXml, type StaffXmlOptions } from "./toxml";
-import type { StaffNote } from "./notedata";
+import type { BarCheck, StaffNote } from "./notedata";
 import { type MarkBox, numberOmrIds } from "./review";
 import type { Staff } from "./model";
 
@@ -22,16 +22,20 @@ import type { Staff } from "./model";
  * 与 `vector.ts::isVectorPdf` 互补：那条判的是「转曲矢量谱」。
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function isStaffPdf(pdf: any, OPS: OpsEnum, sampleCount = 5): Promise<boolean> {
+export async function isStaffPdf(pdf: any, OPS: OpsEnum, sampleCount: number | "all" = 5): Promise<boolean> {
   const n = pdf.numPages as number;
-  const picks: number[] = [];
-  for (let k = 1; k <= sampleCount; k++) picks.push(Math.max(1, Math.min(n, Math.round((n * k) / (sampleCount + 1)))));
+  const picks = sampleCount === "all"
+    ? Array.from({ length: n }, (_, i) => i + 1)
+    : Array.from({ length: sampleCount }, (_, i) => Math.max(1, Math.min(n, Math.round((n * (i + 1)) / (sampleCount + 1)))));
   let musicGlyphs = 0;
   for (const pn of picks) {
     const page = await pdf.getPage(pn);
-    const runs = await extractTextPage(page, OPS, { scale: 1, withOutlines: false });
-    for (const r of runs) if (musicFamily(r.font)) musicGlyphs += r.glyphs.length;
-    page.cleanup?.();
+    try {
+      const runs = await extractTextPage(page, OPS, { scale: 1, withOutlines: false });
+      for (const r of runs) if (musicFamily(r.font)) musicGlyphs += r.glyphs.length;
+    } finally {
+      page.cleanup?.();
+    }
     if (musicGlyphs > 50) return true;
   }
   return false;
@@ -46,7 +50,7 @@ export interface StaffPdfResult {
   skipped: number;
   /** 原图对照与关联表要的东西（同位图那一路的 `RasterSongResult`，坐标是 PDF 点） */
   detail?: {
-    pages: { pn: number; page: Parameters<typeof buildScore>[0][number]["page"]; notes: StaffNote[] }[];
+    pages: { pn: number; page: Parameters<typeof buildScore>[0][number]["page"]; notes: StaffNote[]; bars: BarCheck[]; unknown: number }[];
     noteBoxes: Map<string, { page: number; box: { left: number; right: number; top: number; bottom: number }; step: string; octave: number; alter: number; rest: boolean }>;
     markBoxes: Map<string, MarkBox>;
     score: ReturnType<typeof buildScore>;
@@ -78,7 +82,7 @@ export async function recognizeStaffDoc(
     carryTime = r.carryTime;
     if (r.hasStaff) {
       entries.push({ page: r.page, ctx: r.ctx });
-      detailPages.push({ pn, page: r.page, notes: r.notes });
+      detailPages.push({ pn, page: r.page, notes: r.notes, bars: r.bars, unknown: r.unknown });
       for (const n of r.notes) {
         const a = notesByStaff.get(n.staff) ?? [];
         a.push(n);

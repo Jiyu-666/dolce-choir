@@ -1,0 +1,9 @@
+{
+  "name": "omr-pdf",
+  "version": "0.1.0",
+  "description": "Red Choir Cloud PDF OMR (Vector + Parallel Scanned)",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}

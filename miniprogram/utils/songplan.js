@@ -18,7 +18,9 @@
  */
 
 const { loadScoreDoc } = require('../vendor/score.js');
+const { suggestBindings } = require('./mapping-suggest.js');
 const {
+  compileAccompanimentPlan,
   compilePerformance,
   projectChoir,
   tempoEventsOfDoc,
@@ -74,20 +76,47 @@ function preserveSourceTempos(source, derived) {
   }
 }
 
-function derivedDocOf(model) {
-  if (!model.mapping) throw new Error('声部映射未确认');
+function sourceDocOf(model) {
   let source = docCache.get(model.revision);
   if (!source) {
     source = loadScoreDoc(model.xml);
     docCache.set(model.revision, source);
   }
-  const proj = projectChoir(source, model.mapping, model.revision);
+  return source;
+}
+
+function derivedDocOf(model, options) {
+  if (!model.mapping) throw new Error('声部映射未确认');
+  const draftPreview = options && options.allowDraft === true;
+  if (!draftPreview && model.meta && model.meta.reviewStatus === 'draft') {
+    throw new Error('草稿谱面尚未完成校对');
+  }
+  const source = sourceDocOf(model);
+  const proj = projectChoir(source, model.mapping, model.revision, { draftPreview });
   if (!proj.doc) {
     const codes = proj.issues.map((i) => i.code).join(', ');
     throw new Error('声部映射无效：' + codes);
   }
   preserveSourceTempos(source, proj.doc);
   return { source, derived: proj.doc, issues: proj.issues };
+}
+
+const suggestedPianoParts = new WeakMap();
+
+function pianoPartIdsOf(model, source = sourceDocOf(model)) {
+  const explicit = model.meta?.pianoPartIds ?? model.mapping?.pianoPartIds;
+  if (!suggestedPianoParts.has(source) && !Array.isArray(explicit)) {
+    suggestedPianoParts.set(source, suggestBindings(source).pianoPartIds);
+  }
+  const boundParts = new Set((model.mapping?.bindings || []).map((binding) => binding.partId));
+  return [...new Set(Array.isArray(explicit) ? explicit : suggestedPianoParts.get(source))]
+    .filter((id) => !boundParts.has(id) && source.songs[0].parts.some((part) => part.id === id));
+}
+
+function buildAccompanimentPlan(model, speed = 1) {
+  const source = sourceDocOf(model);
+  const pianoPartIds = pianoPartIdsOf(model, source);
+  return pianoPartIds.length ? compileAccompanimentPlan(source, model.revision, pianoPartIds, { speed }) : null;
 }
 
 /** 查询给定拍位（或默认 0 拍）下的有效 BPM。 */
@@ -162,12 +191,13 @@ function chordIndex(derived, role) {
  */
 function buildImportedPlan(model, role, speed, options) {
   const opts = options || {};
-  const { derived } = derivedDocOf(model);
+  const { source, derived } = derivedDocOf(model, opts);
   const compileOpts = { role, speed: speed || 1 };
   if (opts.octave !== undefined) compileOpts.octave = opts.octave;
   if (opts.fromOccurrence !== undefined) compileOpts.fromOccurrence = opts.fromOccurrence;
   if (opts.toOccurrence !== undefined) compileOpts.toOccurrence = opts.toOccurrence;
-  const plan = compilePerformance(derived, model.revision, compileOpts);
+  const timingSource = pianoPartIdsOf(model, source).length ? source : undefined;
+  const plan = compilePerformance(derived, model.revision, compileOpts, timingSource);
   const chords = chordIndex(derived, role);
 
   // plan.measures[].measure 是 0 起内部序号；视图统一为 1 起显示号（与内置示例曲一致）
@@ -200,6 +230,7 @@ function buildImportedPlan(model, role, speed, options) {
     return {
       key: n.key,
       pitch: n.pitch,
+      velocity: n.velocity,
       startBeat: n.startBeat,
       beats: n.endBeat - n.startBeat,
       startSeconds: n.startSeconds,
@@ -249,6 +280,9 @@ function buildImportedPlan(model, role, speed, options) {
 }
 
 module.exports = {
+  sourceDocOf,
+  buildAccompanimentPlan,
+  pianoPartIdsOf,
   buildImportedPlan,
   derivedDocOf,
   effectiveBpmAt,

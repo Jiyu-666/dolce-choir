@@ -6,7 +6,14 @@
  * 能力缺失（无 canvas 2d 或分包未就绪）时自动降级到 WXML 文本谱面，绝不白屏。
  */
 const app = getApp();
-const { buildScoreData, buildFullScoreSource, buildFallbackSystems } = require('../../utils/scoredata.js');
+const {
+  buildScoreData, buildFullScoreSource, buildFallbackSystems, loadScoreRecord, assertConfirmedScoreModel, isUnconfirmedUnisonDraft,
+} = require('../../utils/scoredata.js');
+const { buildAccompanimentPlan } = require('../../utils/songplan.js');
+const { createAudioEngine } = require('../../utils/audio.js');
+const { createPianoPlayer } = require('../../utils/piano.js');
+const { RELEASE } = require('../../utils/piano-schedule.js');
+const { speedForBpm, clampPracticeBpm } = require('../../utils/metronome.js');
 const {
   layoutScore,
   getScoreCoreSync,
@@ -42,6 +49,7 @@ const ZH_UI = {
   sharePdf: '转发 PDF',
   partScopeChoir: '合唱四部',
   partScopeSource: '原谱全声部',
+  unisonDraftNotice: '当前显示原谱。请前往声部确认页设置齐唱或手动选择声部，再开始练唱或导出 PDF。',
   ambiguityBlocked: '这首导入曲仍存在未解决的声部/记谱歧义，请先完成校对确认',
   layoutFallbackWarning: '五线谱全量排版异常，已临时降级为简略视图',
   fallbackRowPrefix: '第 ',
@@ -70,6 +78,7 @@ const EN_UI = {
   sharePdf: 'Share PDF',
   partScopeChoir: 'SATB',
   partScopeSource: 'Full Score',
+  unisonDraftNotice: 'Showing the original score. Set unison or assign parts manually on the Confirm Parts page before practicing or exporting a PDF.',
   ambiguityBlocked: 'Unresolved score ambiguities remain; please complete proofing first.',
   layoutFallbackWarning: 'Full staff layout failed; degraded to fallback view',
   fallbackRowPrefix: 'Row ',
@@ -119,6 +128,7 @@ Page({
     view: 'mixed',
     pageMode: 'scroll',
     partScope: 'choir',
+    choirReady: false,
     hasExtraParts: false,
     pageIndex: 0,
     pageCount: 1,
@@ -139,6 +149,10 @@ Page({
     exporting: false,
     exportedPdfPath: '',
     exportNotice: '',
+    isDraft: false,
+    draftCount: 0,
+    previewing: false,
+    audioNotice: '',
   },
 
   onLoad(options) {
@@ -164,6 +178,7 @@ Page({
       branding,
       ui,
       songId: opts.songId || '',
+      isDraft: opts.draft === '1',
       fromPractice: opts.fromPractice === '1',
       view: initialView,
       pageMode: initialPageMode,
@@ -177,7 +192,11 @@ Page({
 
     let data;
     try {
-      data = buildScoreData(opts.songId);
+      const model = loadScoreRecord(opts.songId);
+      this.unisonDraft = isUnconfirmedUnisonDraft(model);
+      const isDraft = opts.draft === '1' || model.meta?.reviewStatus === 'draft' || this.unisonDraft;
+      this.setData({ isDraft, draftCount: model.meta?.lowConfidenceCount || 0 });
+      data = buildScoreData(opts.songId, { allowDraft: isDraft });
     } catch (err) {
       const detail = err && err.code === 'SCORE_MAPPING_REQUIRED'
         ? ui.pendingMapping
@@ -190,7 +209,9 @@ Page({
     }
     this.scoreData = data;
     try {
-      this.fullSource = buildFullScoreSource(opts.songId, { partScope: this.data.partScope });
+      this.fullSource = buildFullScoreSource(opts.songId, {
+        partScope: this.data.partScope, allowDraft: this.data.isDraft,
+      });
     } catch (err) {
       this.fullSource = null;
     }
@@ -201,6 +222,8 @@ Page({
     this.setData({
       title: data.title,
       measureCount: data.measureCount,
+      partScope: data.choirReady ? this.fullSource?.partScope || this.data.partScope : 'source',
+      choirReady: data.choirReady,
       practiceParts,
       practicePartIndex,
       hasExtraParts: !!(this.fullSource && this.fullSource.hasExtraParts),
@@ -220,6 +243,7 @@ Page({
     const parts = [];
     if (this.canvasNotice) parts.push(this.canvasNotice);
     if (this.data.layoutNotice) parts.push(this.data.layoutNotice);
+    if (this.unisonDraft) parts.push(this.data.ui.unisonDraftNotice);
     this.setData({ notice: parts.join('；') });
   },
 
@@ -264,10 +288,11 @@ Page({
       }
     }
 
+    const hasNotes = legacy.columns.length > 0 || (!this.data.choirReady && !!this.fullLayout);
     const layoutNotice = fullLayoutError
       || (violations
         ? (ui.overlapWarning || '')
-        : (legacy.columns.length ? '' : (ui.empty || '')));
+        : (hasNotes ? '' : (ui.empty || '')));
     this.setData({
       contentHeight,
       systemCount,
@@ -393,10 +418,10 @@ Page({
   },
 
   handlePartScopeToggle() {
-    if (!this.fullSource) return;
+    if (!this.fullSource?.choirReady) return;
     const next = this.data.partScope === 'source' ? 'choir' : 'source';
     try {
-      this.fullSource = buildFullScoreSource(this.data.songId, { partScope: next });
+      this.fullSource = buildFullScoreSource(this.data.songId, { partScope: next, allowDraft: this.data.isDraft });
       this.scrollTop = 0;
       this.setData({ partScope: next, pageIndex: 0 });
       this.relayout();
@@ -420,7 +445,94 @@ Page({
     this.draw();
   },
 
+  handleReviewDraft() {
+    const id = this.data.songId;
+    if (id && id.startsWith('imp-')) wx.navigateTo({ url: '/pages/mapping/mapping?id=' + encodeURIComponent(id) });
+  },
+
+  async handleReference() {
+    if (this.data.previewing) {
+      this.stopReference();
+      return;
+    }
+    if (!this.scoreData) return;
+    const token = (this.referenceToken || 0) + 1;
+    this.referenceToken = token;
+    if (!this.referenceEngine?.available) {
+      this.referenceEngine = createAudioEngine();
+      this.referencePiano = createPianoPlayer(this.referenceEngine);
+    }
+    const piano = this.referencePiano;
+    this.setData({ previewing: true, audioNotice: '' });
+    try {
+      if (await this.referenceEngine.ensureReady() === false) {
+        if (token === this.referenceToken) this.stopReference();
+        return;
+      }
+      if (token !== this.referenceToken) return;
+      const model = loadScoreRecord(this.scoreData.songId);
+      const bpmDefault = model.meta.bpmDefault;
+      const speed = this.bpm === null ? 1 : speedForBpm(bpmDefault, clampPracticeBpm(bpmDefault, this.bpm));
+      const score = speed === 1 ? this.scoreData
+        : buildScoreData(model.id, { speed, allowDraft: this.data.isDraft });
+      const voices = score.roles.flatMap((part) => part.notes);
+      const accPlan = buildAccompanimentPlan(model, speed);
+      const accompaniment = accPlan?.notes || [];
+      if (voices.length + accompaniment.length === 0) throw new Error('No playable notes');
+      await piano.ensureLoaded([...voices, ...accompaniment]);
+      if (token !== this.referenceToken) return;
+      const start = this.referenceEngine.now() + 0.1;
+      piano.scheduleAll(voices, start, 0.38);
+      for (const note of accompaniment) piano.scheduleAccompaniment(note, start);
+      const duration = Math.max(score.durationSeconds ?? 0, accPlan?.durationSeconds ?? 0);
+      this.referenceTimer = setTimeout(() => this.stopReference(), (duration + RELEASE + 0.1) * 1000);
+    } catch (_) {
+      if (token !== this.referenceToken) return;
+      this.stopReference();
+      this.setData({ audioNotice: this.data.ui.referenceUnavailable });
+    }
+  },
+
+  stopReference() {
+    this.referenceToken = (this.referenceToken || 0) + 1;
+    if (this.referenceTimer) clearTimeout(this.referenceTimer);
+    this.referenceTimer = null;
+    if (this.referencePiano) this.referencePiano.stopAll();
+    if (this.data.previewing) this.setData({ previewing: false });
+  },
+
+  onHide() {
+    this.stopReference();
+    this.referenceEngine?.pause();
+  },
+
+  onUnload() {
+    this.stopReference();
+    this.referenceEngine?.close();
+  },
+
+  blockDraftPdf() {
+    const ui = this.data.ui || ZH_UI;
+    if (this.data.isDraft || this.fullSource?.isDraft || this.fullSource?.choirReady === false) {
+      this.setData({ exportNotice: ui.draftExportBlocked });
+      return true;
+    }
+    try {
+      const model = loadScoreRecord(this.data.songId);
+      assertConfirmedScoreModel(model);
+      if (this.fullSource && (model.revision !== this.fullSource.revision ||
+          JSON.stringify(model.mapping) !== JSON.stringify(this.fullSource.mapping))) {
+        throw new Error(ui.pendingMapping);
+      }
+      return false;
+    } catch (error) {
+      this.setData({ exportNotice: (ui.exportFailed || '') + (error.message || ui.scoreUnavailable || '') });
+      return true;
+    }
+  },
+
   async handleExportPdf() {
+    if (this.blockDraftPdf()) return null;
     if (this.data.exporting) return null;
     const ui = this.data.ui || ZH_UI;
     if (!this.fullSource) {
@@ -451,6 +563,7 @@ Page({
   },
 
   handleOpenPdf() {
+    if (this.blockDraftPdf()) return;
     const ui = this.data.ui || ZH_UI;
     const filePath = this.lastExportedPdfPath || this.data.exportedPdfPath;
     if (!filePath) return;
@@ -468,6 +581,7 @@ Page({
   },
 
   handleSharePdf() {
+    if (this.blockDraftPdf()) return;
     const ui = this.data.ui || ZH_UI;
     const filePath = this.lastExportedPdfPath || this.data.exportedPdfPath;
     if (!filePath) return;
@@ -483,6 +597,7 @@ Page({
   },
 
   handlePractice() {
+    if (!this.data.choirReady) return;
     if (this.data.fromPractice) {
       wx.navigateBack();
       return;
@@ -493,6 +608,7 @@ Page({
     if (this.bpm !== null) {
       url += '&bpm=' + encodeURIComponent(String(this.bpm));
     }
+    if (this.data.isDraft) url += '&draft=1';
     wx.navigateTo({ url });
   },
 });

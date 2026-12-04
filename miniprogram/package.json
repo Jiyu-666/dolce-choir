@@ -7,6 +7,6 @@
   "license": "MIT",
   "scripts": {
     "verify": "node ../scripts/verify-wechat.mjs",
-    "test": "node --test \"../tests/wechat/*.test.cjs\""
+    "test": "node --test --test-concurrency=1 \"../tests/wechat/*.test.cjs\""
   }
 }

@@ -59,6 +59,8 @@ export interface RasterPageResult {
   unit: RasterUnit | null;
   /** 取到的位图（排查、裁图用）。 */
   raster: RasterPage | null;
+  /** 去掉像素的并页结果仍保留页面统计。 */
+  rasterSummary?: Pick<RasterPage, "kind" | "halftone">;
   ctx: Map<Staff, StaffContext>;
   beams: BeamShape[];
   notes: StaffNote[];
@@ -114,6 +116,8 @@ export interface RasterPageResult {
   harmonyStrips: HarmonyStrip[];
   /** 谱表正上方的简谱行（混排谱；`gen-rasterjianpu.mjs` 拿它离线认简谱）。见 `jianpuband.ts`。 */
   jianpuStrips: JianpuStrip[];
+  /** 简谱条像素已剥离时，保留混排判据。 */
+  hasJianpu?: boolean;
   /** 简谱互证改了几处（没有简谱行或缓存没命中为 null）。 */
   jianpuFix?: FuseStats | null;
   /** 切出来的和弦记号（缓存里查得到才有）。已挂到音符的 `chord` 上。 */

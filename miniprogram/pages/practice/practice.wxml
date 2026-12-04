@@ -8,6 +8,7 @@
     <!-- 能力提示：宿主缺少录音/音频接口时如实说明，页面其余部分照常可用 -->
     <view class="notice" wx:if="{{notice}}">{{notice}}</view>
 
+    <view class="notice" wx:if="{{isDraft}}">{{branding.practice.draftNotice}}</view>
     <!-- 简谱区：按小节分组，含拍号、变速、休止与当前小节/拍点实时同步 -->
     <view class="score-meta-bar" wx:if="{{scoreRows.length}}">
         <text class="score-meta-item">{{branding.practice.measureLabel}} {{currentMeasure}}{{branding.practice.measureUnit}} · {{branding.practice.beatLabel}} {{currentBeat}}</text>

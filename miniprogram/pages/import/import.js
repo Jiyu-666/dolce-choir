@@ -1,10 +1,11 @@
 const app = getApp();
 const { songFromMusicXml, confirmMapping } = require('../../utils/songmodel.js');
-const { putSong } = require('../../utils/songstore.js');
+const { getSong, putSong } = require('../../utils/songstore.js');
 const { unpackChoirProject } = require('../../vendor/performance.js');
 const { inspectPdfPages, extractPageImage } = require('../../utils/pdfimage.js');
 const omrstore = require('../../utils/omrstore.js');
 const { mergePageText } = require('../../utils/omr-staff.js');
+const { isCloudOmrAvailable, runCloudPdfOmr } = require('../../utils/cloud-omr.js');
 
 /** PDF 提取的护栏：避免大文件在手机上把内存打爆（超出只取前 N 张并提示）。 */
 const PDF_MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -18,6 +19,10 @@ Page({
         busy: false,
         stageText: '',
         errorText: '',
+        cloudAvailable: false,
+        offline: false,
+        cloudBusy: false,
+        cloudNotice: '',
         unsupported: false,
         // 扫描版 PDF 索引出的页元信息（多页时按需单页解码，或整本进五线谱识别）
         pdfPages: [],
@@ -26,15 +31,39 @@ Page({
         pdfTruncated: false,
     },
 
-    onLoad() {
+    onLoad(options) {
         const branding = app.globalData.branding || {};
         this.setData({
             branding,
             i18n: mergePageText(branding, 'importPage'),
+            cloudAvailable: isCloudOmrAvailable(),
+            offline: options?.offline === '1',
             unsupported: typeof wx.chooseMessageFile !== 'function'
                 || typeof wx.getFileSystemManager !== 'function',
         });
         try { wx.setNavigationBarTitle({ title: (branding.importPage || {}).title || '导入谱子' }); } catch (err) { /* 忽略 */ }
+    },
+
+    onUnload() {
+        if (this.cloudJob) this.cloudJob.signal.aborted = true;
+        this.cloudJob = null;
+    },
+
+    handleOfflineChange(event) {
+        const offline = !!event.detail.value;
+        const pending = this.cloudJob;
+        this.setData({ offline });
+        if (!offline || !pending) return;
+        this.handleCancelCloud();
+        this.setData({ busy: true, cloudNotice: '' });
+        this.readAndExtractPdf(pending.file);
+    },
+
+    handleCancelCloud() {
+        if (!this.cloudJob) return;
+        this.cloudJob.signal.aborted = true;
+        this.cloudJob = null;
+        this.setData({ cloudBusy: false, busy: false, stageText: '', cloudNotice: this.data.i18n.cloudCancelled });
     },
 
     handleChoose() {
@@ -44,7 +73,7 @@ Page({
             this.setData({ errorText: text.unsupported || '' });
             return;
         }
-        this.setData({ busy: true, errorText: '', stageText: text.reading || '' });
+        this.setData({ busy: true, errorText: '', cloudNotice: '', stageText: text.reading || '' });
         wx.chooseMessageFile({
             count: 1,
             type: 'file',
@@ -60,7 +89,7 @@ Page({
                     return;
                 }
                 if (/\.pdf$/i.test(file.name || '')) {
-                    this.readAndExtractPdf(file);
+                    this.readPdf(file);
                     return;
                 }
                 if (/\.dolcechoir$/i.test(file.name || '')) {
@@ -73,6 +102,53 @@ Page({
                 this.setData({ busy: false, stageText: '', errorText: '' }); // 用户取消不视为错误
             },
         });
+    },
+
+    async readPdf(file) {
+        if (!this.data.cloudAvailable || this.data.offline || (file.size && file.size > PDF_MAX_FILE_BYTES)) {
+            this.readAndExtractPdf(file);
+            return;
+        }
+        const text = this.data.i18n;
+        if (this.data.pdfKey) omrstore.clearPendingPdf(this.data.pdfKey);
+        this.pdfBytes = null;
+        this.pdfPageDescs = null;
+        const job = { file, signal: { aborted: false } };
+        this.cloudJob = job;
+        this.setData({
+            busy: true, cloudBusy: true, errorText: '', cloudNotice: '',
+            pdfPages: [], pdfKey: '', pdfTotalCount: 0, pdfTruncated: false,
+        });
+        try {
+            const model = await runCloudPdfOmr({
+                filePath: file.path,
+                title: (file.name || '').replace(/\.pdf$/i, ''),
+                signal: job.signal,
+                onProgress: ({ stage, done, total }) => {
+                    if (this.cloudJob !== job) return;
+                    const label = text.cloudStages[stage];
+                    this.setData({ stageText: total > 0 ? label + ' ' + done + '/' + total : label });
+                },
+            });
+            if (this.cloudJob !== job) return;
+            const previous = getSong(model.id);
+            const alreadyConfirmed = previous?.revision === model.revision
+                && !previous.hasAmbiguity && !previous.meta?.hasAmbiguity && previous.meta?.reviewStatus !== 'draft'
+                && previous.mapping?.revision === model.revision && previous.mapping?.bindings?.length === 4
+                && previous.mapping.bindings.every((binding) => binding.confirmed === true);
+            if (!alreadyConfirmed) putSong(model);
+            this.setData({ busy: false, cloudBusy: false, stageText: '' });
+            const id = encodeURIComponent(model.id);
+            wx.redirectTo({ url: !alreadyConfirmed && !model.mapping
+                ? '/pages/mapping/mapping?id=' + id
+                : '/pages/scoreview/scoreview?songId=' + id + (alreadyConfirmed ? '' : '&draft=1') });
+        } catch (_) {
+            if (this.cloudJob !== job) return;
+            this.setData({ cloudBusy: false, cloudNotice: text.cloudFallback });
+            this.readAndExtractPdf(file);
+        } finally {
+            if (this.cloudJob === job) this.cloudJob = null;
+        }
     },
 
     readAndParse(file) {

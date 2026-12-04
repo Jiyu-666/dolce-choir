@@ -3,7 +3,7 @@
  * 全部为纯 TS 数据变换；structuredClone / TextEncoder 由
  * miniprogram/vendor/shims/polyfill.js 在运行前注入。
  */
-export { compilePerformance, selectPerformance } from "../../choir/performance";
+export { compileAccompanimentPlan, compilePerformance, selectPerformance } from "../../choir/performance";
 export {
   ROLES,
   enumerateLanes,
@@ -22,7 +22,7 @@ export {
   nominalQuarters,
   fillDegreesFromPitch,
 } from "../../model/jianpu";
-export type { PerformanceOptions, PerformancePlan } from "../../choir/performance";
+export type { AccompanimentOptions, AccompanimentPlan, PerformanceOptions, PerformancePlan } from "../../choir/performance";
 export type {
   ChoirRole,
   ChoirMapping,

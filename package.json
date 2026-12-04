@@ -36,6 +36,7 @@
     "tauri": "tauri",
     "release": "bash scripts/release.sh",
     "build:cli": "vite build --config vite.cli.config.ts",
+    "build:cloud-omr": "node scripts/build-cloud-omr.mjs",
     "build:native": "cargo build --release --manifest-path native/textmeasure/Cargo.toml && node native/textmeasure/install.mjs",
     "pack:omr": "node scripts/pack-omr.mjs",
     "test": "vitest run",

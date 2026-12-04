@@ -11,6 +11,8 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { largestPageImageAt, orientPixels } from "./pdf";
 import type { RgbaImage } from "./decode";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { OpsEnum } from "./vector";
 
 /**
  * pdf.js 位图解码器（JBIG2 / CCITT、JPEG2000）的 wasm 目录。**不给就整张图被静默丢掉**：1-bit 扫描本多是 CCITT G4 的 ImageMask
@@ -35,34 +37,56 @@ export interface PdfPages {
   close(): Promise<void>;
 }
 
+export async function openNodePdf(bytes: Uint8Array, strict = false): Promise<{
+  doc: PDFDocumentProxy;
+  OPS: OpsEnum;
+  close(): Promise<void>;
+}> {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = pdfjs.getDocument({
+    data: Uint8Array.from(bytes), isOffscreenCanvasSupported: false, isImageDecoderSupported: false,
+    disableFontFace: true, fontExtraProperties: true, verbosity: 0, wasmUrl: pdfjsWasmUrl(), stopAtErrors: strict,
+  });
+  try {
+    const doc = await task.promise;
+    return { doc, OPS: pdfjs.OPS, close: () => task.destroy() };
+  } catch (error) {
+    await task.destroy().catch(() => undefined);
+    throw error;
+  }
+}
+
+export type PdfImageDecoder = (image: { ref?: unknown; width: number; height: number }) => Promise<(RgbaImage & { kind: 3 }) | null>;
+
+/** 原生 JPEG 像素替换。其他滤镜和解码失败的图由 pdf.js 提供。 */
+export function pdfJpegDecoder(bytes: Uint8Array, decodeJpeg: (jpeg: Uint8Array) => Promise<RgbaImage>): PdfImageDecoder {
+  const raw = rawJpegs(bytes);
+  return async ({ ref, width, height }) => {
+    const jpeg = raw(ref, width, height);
+    if (!jpeg) return null;
+    const img = await decodeJpeg(jpeg).catch(() => null);
+    return img && img.width === width && img.height === height ? { ...img, kind: RGBA_32BPP } : null;
+  };
+}
+
 /** `decodeJpeg`：JPEG 字节 → RGBA（与页图同一个解码器）。不给则一律用 pdf.js 解出的像素。 */
 export async function openPdfPages(bytes: Uint8Array, decodeJpeg?: (jpeg: Uint8Array) => Promise<RgbaImage>): Promise<PdfPages> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const pdfjs: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const raw = decodeJpeg ? rawJpegs(bytes) : null;
-  const task = pdfjs.getDocument({
-    data: decodeJpeg ? bytes.slice() : bytes, isEvalSupported: false, isOffscreenCanvasSupported: false, isImageDecoderSupported: false,
-    disableFontFace: true, verbosity: 0, wasmUrl: pdfjsWasmUrl(),
-  });
-  const doc = await task.promise;
+  const { doc, OPS, close } = await openNodePdf(bytes);
+  const decode = decodeJpeg && pdfJpegDecoder(bytes, decodeJpeg);
   return {
     count: doc.numPages,
     async page(i) {
       const page = await doc.getPage(i + 1);
       try {
-        const hit = await largestPageImageAt(page, pdfjs.OPS, (o) => (o?.data && o.width && o.height ? o.width * o.height : null));
+        const hit = await largestPageImageAt(page, OPS, (o) => (o?.data && o.width && o.height ? o.width * o.height : null));
         if (!hit) throw new Error(`PDF 第 ${i + 1} 页没有内嵌图片（矢量 PDF 请先导出为图片）`);
-        const jpeg = raw?.(hit.obj.ref, hit.obj.width, hit.obj.height);
-        if (jpeg && decodeJpeg) {
-          const img = await decodeJpeg(jpeg).catch(() => null);
-          if (img && img.width === hit.obj.width && img.height === hit.obj.height) return orient(img, hit.ctm);
-        }
-        return orient(toRgba(hit.obj), hit.ctm);
+        const decoded = await decode?.(hit.obj);
+        return orient(decoded ?? toRgba(hit.obj), hit.ctm);
       } finally {
         page.cleanup();
       }
     },
-    async close() { await task.destroy(); },
+    close,
   };
 }
 

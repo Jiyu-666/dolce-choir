@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "openapi": []
+  },
+  "runtime": "Nodejs16.13",
+  "memorySize": 3072,
+  "timeout": 60
+}

@@ -16,6 +16,9 @@ const DEFAULT_SELECT_ZH = {
     scoreEntry: '看四声部混排谱面',
     measureUnit: '小节',
     assumedSuffix: '（假定）',
+    pianoBadge: '含钢琴伴奏',
+    draftBadge: '草稿',
+    reviewParts: '核对声部',
     parts: [
         { id: 'S', name: '女高音 S', hint: '旋律最高声部' },
         { id: 'A', name: '女低音 A', hint: '女声内声部' },
@@ -38,6 +41,9 @@ const DEFAULT_SELECT_EN = {
     scoreEntry: 'View Full SATB Score',
     measureUnit: 'measures',
     assumedSuffix: ' (assumed)',
+    pianoBadge: 'Piano accompaniment',
+    draftBadge: 'Draft',
+    reviewParts: 'Review parts',
     parts: [
         { id: 'S', name: 'Soprano S', hint: 'Highest melody part' },
         { id: 'A', name: 'Alto A', hint: 'Lower treble part' },
@@ -97,7 +103,9 @@ Page({
         this.requestedSongId = options && options.songId;
         this.setData({
             branding,
-            songs: SONGS,
+            songs: isEnglishLocale() ? SONGS.map((song) => ({
+                ...song, title: song.titleEn || song.title, subtitle: song.subtitleEn || song.subtitle,
+            })) : SONGS,
             parts,
             selectedSongId: first ? first.id : '',
             selectedPartId: parts[0] ? parts[0].id : '',
@@ -133,6 +141,8 @@ Page({
                         || (m.revision && bindings.length !== 4)),
                 );
                 const pending = !m.mapping || stale || unconfirmed;
+                const cloudDraft = meta.reviewStatus === 'draft';
+                const isDraft = cloudDraft && !!m.mapping && !stale;
                 const bpmText = meta.bpmDefault !== undefined ? meta.bpmDefault : 90;
                 return {
                     id: m.id,
@@ -141,6 +151,8 @@ Page({
                         + (meta.bpmAssumed ? selectText.assumedSuffix : ''),
                     pending,
                     ambiguous,
+                    cloudDraft,
+                    isDraft,
                 };
             }),
             selectedSongId: imported.some((model) => model.id === requestedId)
@@ -165,39 +177,44 @@ Page({
         wx.navigateTo({ url: '/pages/omr/omr' });
     },
 
+    handleReviewParts(event) {
+        wx.navigateTo({ url: '/pages/mapping/mapping?id=' + encodeURIComponent(event.currentTarget.dataset.id) });
+    },
+
     /** 混排总谱需要四声部齐备；存在歧义禁止放行；未确认声部先去映射页。 */
     handleScore() {
         const { selectedSongId, importedSongs } = this.data;
         if (!selectedSongId) return;
         const imported = importedSongs.find((s) => s.id === selectedSongId);
-        if (imported && imported.ambiguous) {
+        if (imported && imported.ambiguous && !imported.cloudDraft) {
             const selectText = (this.data.branding && this.data.branding.select) || DEFAULT_SELECT_ZH;
             this.setData({ notice: selectText.ambiguityBlocked });
             return;
         }
-        if (imported && imported.pending) {
+        if (imported && (imported.pending || imported.cloudDraft) && !imported.isDraft) {
             wx.navigateTo({ url: '/pages/mapping/mapping?id=' + selectedSongId });
             return;
         }
-        wx.navigateTo({ url: '/pages/scoreview/scoreview?songId=' + selectedSongId });
+        wx.navigateTo({ url: '/pages/scoreview/scoreview?songId=' + selectedSongId + (imported?.isDraft ? '&draft=1' : '') });
     },
 
     handleStart() {
         const { selectedSongId, selectedPartId, importedSongs } = this.data;
         if (!selectedSongId || !selectedPartId) return;
         const imported = importedSongs.find((s) => s.id === selectedSongId);
-        if (imported && imported.ambiguous) {
+        if (imported && imported.ambiguous && !imported.cloudDraft) {
             const selectText = (this.data.branding && this.data.branding.select) || DEFAULT_SELECT_ZH;
             this.setData({ notice: selectText.ambiguityBlocked });
             return;
         }
-        if (imported && imported.pending) {
+        if (imported && (imported.pending || imported.cloudDraft) && !imported.isDraft) {
             // 未确认声部：先去映射页
             wx.navigateTo({ url: '/pages/mapping/mapping?id=' + selectedSongId });
             return;
         }
         wx.navigateTo({
-            url: '/pages/practice/practice?songId=' + selectedSongId + '&role=' + selectedPartId,
+            url: '/pages/practice/practice?songId=' + selectedSongId + '&role=' + selectedPartId
+                + (imported?.isDraft ? '&draft=1' : ''),
         });
     },
 });

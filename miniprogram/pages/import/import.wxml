@@ -7,10 +7,19 @@
     <view class="notice" wx:if="{{unsupported}}">{{branding.importPage.unsupported}}</view>
     <view class="notice warn" wx:if="{{errorText}}">{{errorText}}</view>
     <view class="notice ok" wx:if="{{stageText && !errorText}}">{{stageText}}</view>
+    <view class="notice" wx:if="{{cloudNotice}}">{{cloudNotice}}</view>
+    <view class="card" wx:if="{{cloudAvailable}}">
+        <label>
+            <switch checked="{{offline}}" bindchange="handleOfflineChange" disabled="{{busy && !cloudBusy}}" />
+            <text>{{i18n.offlineMode}}</text>
+        </label>
+        <view class="hero-hint" wx:if="{{!offline}}">{{i18n.cloudHint}}</view>
+    </view>
 
     <button class="btn-primary choose-btn" bindtap="handleChoose" disabled="{{busy || unsupported}}">
         {{busy ? stageText : branding.importPage.chooseButton}}
     </button>
+    <button class="btn-secondary choose-btn" wx:if="{{cloudBusy}}" bindtap="handleCancelCloud">{{i18n.cloudCancel}}</button>
 
     <!-- 多页扫描版 PDF：优先提供全本离线五线谱识别，同时保留单页选择 -->
     <block wx:if="{{pdfPages.length}}">

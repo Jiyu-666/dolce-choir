@@ -77,6 +77,11 @@ function requiresOmrSidecar(model) {
     return !isLegacyJianpuFixtureXml(model.xml || '');
 }
 
+function cloudDraftHasAmbiguity(model) {
+    return Boolean(model.hasAmbiguity || model.meta.hasAmbiguity || model.meta.lowConfidenceCount > 0
+        || model.meta.reviewItems?.some((item) => !item.resolved));
+}
+
 Page({
     data: {
         branding: null,
@@ -89,6 +94,9 @@ Page({
         unisonAllowed: false,
         canConfirm: false,
         omrBlocked: false,
+        cloudDraft: false,
+        cloudProofed: false,
+        cloudReviewItems: [],
         excludedInfo: '',
         polyphonyItems: [],
         unassignedItems: [],
@@ -114,14 +122,16 @@ Page({
         // 检查 OMR 溯源与修订一致性
         const omrCheck = omrstore.getOmr(model.id, model.revision);
         this.omrStatus = omrCheck;
+        const cloudDraft = model.meta?.reviewStatus === 'draft';
         let omrBlocked = false;
         if (omrCheck.status === 'stale') {
             omrBlocked = true;
         } else if (omrCheck.status === 'ok' && (!omrCheck.data.confirmed || omrCheck.data.hasAmbiguity)) {
             omrBlocked = true;
-        } else if (omrCheck.status === 'missing' && requiresOmrSidecar(model)) {
+        } else if (omrCheck.status === 'missing' && !cloudDraft && requiresOmrSidecar(model)) {
             omrBlocked = true;
         }
+        if (cloudDraft && cloudDraftHasAmbiguity(model)) omrBlocked = true;
 
         const suggested = suggestBindings(this.doc);
         this.excludedKeys = new Set((suggested.excludedLanes || []).map((l) => this.laneKey(l)));
@@ -134,8 +144,15 @@ Page({
             songTitle: model.title,
             omrBlocked,
             excludedInfo,
+            cloudDraft,
+            cloudReviewItems: cloudDraft ? (model.meta.reviewItems || []).filter((item) => !item.resolved) : [],
         });
-        this.applyRows(suggested.suggestions);
+        const draftBindings = cloudDraft && model.mapping?.revision === model.revision ? model.mapping.bindings : [];
+        this.applyRows(suggested.suggestions.map((suggestion) => {
+            const binding = draftBindings?.find((b) => b.role === suggestion.role);
+            const lane = binding && this.lanes.find((item) => sameLane(item, binding));
+            return lane ? { ...suggestion, lane } : suggestion;
+        }));
         try { wx.setNavigationBarTitle({ title: model.title }); } catch (err) { /* 忽略 */ }
     },
 
@@ -216,7 +233,8 @@ Page({
         let blockingMsg = '';
 
         if (this.data.omrBlocked) {
-            blockingMsg = i18n.ambiguityOmrBlocked || '五线谱校对歧义未消除或修订已变更';
+            blockingMsg = this.data.cloudDraft
+                ? i18n.cloudReviewBlocked : (i18n.ambiguityOmrBlocked || '五线谱校对歧义未消除或修订已变更');
         } else if (!allSet) {
             blockingMsg = text.missingLane || '';
         } else if (hasUnison && !this.data.unisonAllowed) {
@@ -282,7 +300,8 @@ Page({
             polyphonyItems,
             unassignedItems,
             errorText: blockingMsg,
-            canConfirm: Boolean(!this.data.omrBlocked && allSet && (!hasUnison || this.data.unisonAllowed) && projValid),
+            canConfirm: Boolean(!this.data.omrBlocked && allSet && (!hasUnison || this.data.unisonAllowed) && projValid
+                && (!this.data.cloudDraft || this.data.cloudProofed)),
         });
     },
 
@@ -454,6 +473,16 @@ Page({
                 source: oldModel.source,
                 fallbackTitle: oldModel.title,
             });
+            if (this.data.cloudDraft) {
+                Object.assign(newModel.meta, {
+                    reviewStatus: 'draft',
+                    omrEngine: oldModel.meta.omrEngine,
+                    pianoPartIds: oldModel.meta.pianoPartIds,
+                    reviewItems: oldModel.meta.reviewItems,
+                    lowConfidenceCount: oldModel.meta.lowConfidenceCount,
+                });
+                newModel.hasAmbiguity = oldModel.hasAmbiguity;
+            }
             const oldOmr = omrstore.getOmr(oldModel.id, oldModel.revision);
             let songWritten = false;
             let omrWritten = false;
@@ -500,6 +529,7 @@ Page({
             this.lanes = newModel.lanes && newModel.lanes.length ? newModel.lanes : [];
             this.noteChoices = new Map();
             this.omrStatus = omrstore.getOmr(newModel.id, newModel.revision);
+            if (this.data.cloudDraft) this.setData({ cloudProofed: false });
             this.refreshState();
         } finally {
             this._splitting = false;
@@ -511,6 +541,15 @@ Page({
         this.refreshState();
     },
 
+    handleCloudProofed(event) {
+        this.setData({ cloudProofed: !!event.detail.value });
+        this.refreshState();
+    },
+
+    handleCloudReimport() {
+        wx.navigateTo({ url: '/pages/import/import?offline=1' });
+    },
+
     handleConfirm() {
         if (this._splitting || this._confirming || !this.data.canConfirm || this.data.omrBlocked) return;
         this._confirming = true;
@@ -519,10 +558,12 @@ Page({
             const i18n = this.data.i18n || {};
 
             const omrCheck = omrstore.getOmr(this.model.id, this.model.revision);
+            const cloudDraft = this.model.meta?.reviewStatus === 'draft';
             if (
                 omrCheck.status === 'stale' ||
                 (omrCheck.status === 'ok' && (!omrCheck.data.confirmed || omrCheck.data.hasAmbiguity)) ||
-                (omrCheck.status === 'missing' && requiresOmrSidecar(this.model))
+                (omrCheck.status === 'missing' && !cloudDraft && requiresOmrSidecar(this.model)) ||
+                (cloudDraft && (!this.data.cloudProofed || cloudDraftHasAmbiguity(this.model)))
             ) {
                 this.setData({ errorText: i18n.ambiguityOmrBlocked || '五线谱校对尚未确认或存在歧义', omrBlocked: true, canConfirm: false });
                 return;
@@ -543,8 +584,22 @@ Page({
                 return;
             }
             const confirmed = confirmMapping(this.model, bindings);
-            putSong(confirmed);
-            omrstore.markMappingConfirmed(confirmed.id, confirmed.revision, true);
+            if (cloudDraft) {
+                try {
+                    omrstore.putOmr({
+                        songId: confirmed.id, revision: confirmed.revision, mode: confirmed.meta.omrEngine,
+                        confirmed: true, mappingConfirmed: true,
+                    });
+                    confirmed.meta = { ...confirmed.meta, reviewStatus: 'confirmed' };
+                    putSong(confirmed);
+                } catch (_) {
+                    this.setData({ errorText: i18n.cloudSaveFailed });
+                    return;
+                }
+            } else {
+                putSong(confirmed);
+                omrstore.markMappingConfirmed(confirmed.id, confirmed.revision, true);
+            }
             wx.redirectTo({ url: '/pages/select/select?songId=' + confirmed.id });
         } finally {
             this._confirming = false;

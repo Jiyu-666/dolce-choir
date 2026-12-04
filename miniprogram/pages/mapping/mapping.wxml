@@ -6,6 +6,14 @@
 
     <view class="notice info" wx:if="{{excludedInfo}}">{{excludedInfo}}</view>
     <view class="notice warn" wx:if="{{errorText}}">{{errorText}}</view>
+    <view class="notice" wx:if="{{cloudDraft && omrBlocked}}">
+        <view wx:for="{{cloudReviewItems}}" wx:key="id">{{item.message}}</view>
+        <button size="mini" class="btn-secondary" bindtap="handleCloudReimport">{{i18n.cloudReimport}}</button>
+    </view>
+    <label class="unison" wx:if="{{cloudDraft && !omrBlocked}}">
+        <switch checked="{{cloudProofed}}" bindchange="handleCloudProofed" />
+        <text>{{i18n.cloudProofed}}</text>
+    </label>
 
     <view class="rows card">
         <view class="row" wx:for="{{rows}}" wx:key="role" data-role="{{item.role}}" bindtap="handleRowTap">

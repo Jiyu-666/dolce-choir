@@ -21,11 +21,12 @@ export async function isOutlinedStaffPdf(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pdf: any,
   OPS: OpsEnum,
-  sampleCount = 3,
+  sampleCount: number | "all" = 3,
 ): Promise<boolean> {
   const n = pdf.numPages as number;
-  const picks = new Set<number>();
-  for (let k = 1; k <= sampleCount; k++) picks.add(Math.max(1, Math.min(n, Math.round((n * k) / (sampleCount + 1)))));
+  const picks = sampleCount === "all"
+    ? Array.from({ length: n }, (_, i) => i + 1)
+    : new Set(Array.from({ length: sampleCount }, (_, i) => Math.max(1, Math.min(n, Math.round((n * (i + 1)) / (sampleCount + 1))))));
   for (const pn of picks) {
     const page = await pdf.getPage(pn);
     try {
@@ -73,7 +74,7 @@ export async function recognizeOutlinedDoc(
     if (r.hasStaff) {
       if (!entries.length) header = r.header;
       entries.push({ page: r.page, ctx: r.ctx });
-      detailPages.push({ pn, page: r.page, notes: r.notes });
+      detailPages.push({ pn, page: r.page, notes: r.notes, bars: r.bars, unknown: r.unknown });
       for (const n of r.notes) notesByStaff.set(n.staff, [...(notesByStaff.get(n.staff) ?? []), n]);
       stats.notes += r.notes.length;
       stats.harmonies += r.harmonies;

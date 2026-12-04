@@ -1,6 +1,6 @@
 {
-  "builtAt": "2026-12-01T12:00:05.610Z",
-  "commit": "f019544f",
+  "builtAt": "2026-12-04T17:36:05.641Z",
+  "commit": "494bdea6",
   "bundles": {
     "score": {
       "entry": "src/wechat/entries/score.ts",
@@ -9,8 +9,8 @@
     },
     "performance": {
       "entry": "src/wechat/entries/performance.ts",
-      "bytes": 91325,
-      "sha256": "68d18d26462750c7d414d708521f1b6efacf8ee38e01604d5353be52b6628ba1"
+      "bytes": 93167,
+      "sha256": "5ef5ed2e875930452af4c1fa06be16c17bec84645c8d7dd49f372cb00f44ff4e"
     },
     "inflate": {
       "entry": "src/wechat/entries/inflate.ts",
@@ -22,5 +22,14 @@
     "source": "public/choir/demo.musicxml",
     "output": "miniprogram/data/demo-xml.js",
     "sha256": "577a690dc0bd32165bd1371faad6b661e7b7b6a7894d586c69fde0cb08f7f32a"
+  },
+  "demoCatalog": {
+    "sources": {
+      "demo-ave-verum": "public/choir/ave-verum.musicxml",
+      "demo-jasmine-flower": "public/choir/jasmine-flower.musicxml"
+    },
+    "output": "miniprogram/data/demo-catalog.js",
+    "bytes": 154549,
+    "sha256": "b93957fb99cbb89a94c6cd0167145bf9889abbc1dc319527b7503846f52e69e9"
   }
 }

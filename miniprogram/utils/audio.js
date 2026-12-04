@@ -14,6 +14,16 @@ function frequencyOfMidi(midi) { return 440 * Math.pow(2, (midi - 69) / 12); }
 function createAudioEngine() {
   let ctx = null;
   let available = false;
+  let lifecycleGen = 0;
+  let resuming;
+  let suspending;
+  let accompanimentBus;
+  const tones = new Set();
+  if (typeof wx !== 'undefined' && typeof wx.setInnerAudioOption === 'function') {
+    try {
+      wx.setInnerAudioOption({ obeyMuteSwitch: false })?.catch?.(() => {});
+    } catch (_) { /* 旧基础库可继续使用默认音频选项。 */ }
+  }
   try {
     if (typeof wx !== 'undefined' && wx.createWebAudioContext) {
       ctx = wx.createWebAudioContext();
@@ -24,6 +34,40 @@ function createAudioEngine() {
     available = false;
   }
   const startWallClock = Date.now();
+
+  function ensureReady() {
+    const gen = lifecycleGen;
+    if (suspending) return suspending.then(() => gen === lifecycleGen ? ensureReady() : false);
+    if (!resuming && ctx?.state === 'suspended' && typeof ctx.resume === 'function') {
+      resuming = Promise.resolve(ctx.resume()).finally(() => { resuming = null; });
+    }
+    if (!resuming) return;
+    return resuming.then(() => gen === lifecycleGen, (error) => {
+      if (gen !== lifecycleGen) return false;
+      throw error;
+    });
+  }
+
+  function trackTone(node) {
+    tones.add(node);
+    node.onended = () => tones.delete(node);
+  }
+
+  function pause() {
+    lifecycleGen++;
+    for (const node of tones) stopSource(node);
+    tones.clear();
+    if (suspending) return suspending;
+    if (ctx && typeof ctx.suspend === 'function' && typeof ctx.resume === 'function') {
+      const context = ctx;
+      suspending = (async () => {
+        if (resuming) await resuming.catch(() => {});
+        if (ctx === context) await context.suspend();
+      })().catch(close).finally(() => { suspending = null; });
+      return suspending;
+    }
+    close();
+  }
 
   /** 统一时钟（秒）。WebAudio 用 currentTime，否则用墙钟。 */
   function now() {
@@ -55,6 +99,8 @@ function createAudioEngine() {
     osc2.connect(g2);
     g2.connect(gain);
     gain.connect(ctx.destination);
+    trackTone(osc);
+    trackTone(osc2);
     osc.start(t);
     osc2.start(t);
     osc.stop(t + durationSeconds + 0.1);
@@ -74,6 +120,7 @@ function createAudioEngine() {
     gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.06);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    trackTone(osc);
     osc.start(at);
     osc.stop(at + 0.1);
     return true;
@@ -107,14 +154,14 @@ function createAudioEngine() {
    * spec: { at, offset, duration, rate, points:[{at,value,ramp}] }
    * 返回 AudioBufferSourceNode（可供取消）；ctx 不可用时返回 null。
    */
-  function scheduleBuffer(buffer, spec) {
+  function scheduleBuffer(buffer, spec, output) {
     if (!ctx || !buffer) return null;
     const src = ctx.createBufferSource();
     const amp = ctx.createGain();
     src.buffer = buffer;
     if (spec.rate && src.playbackRate) src.playbackRate.value = spec.rate;
     src.connect(amp);
-    amp.connect(ctx.destination);
+    amp.connect(output || ctx.destination);
     const points = spec.points && spec.points.length
       ? spec.points
       : [{ at: 0, value: 1, ramp: 'set' }];
@@ -123,8 +170,22 @@ function createAudioEngine() {
       if (p.ramp === 'linear') amp.gain.linearRampToValueAtTime(p.value, t);
       else amp.gain.setValueAtTime(p.value, t);
     }
+    src.onended = () => {
+      if (typeof src.disconnect === 'function') src.disconnect();
+      if (typeof amp.disconnect === 'function') amp.disconnect();
+    };
     src.start(spec.at, spec.offset || 0, spec.duration);
     return src;
+  }
+
+  function scheduleAccompanimentBuffer(buffer, spec) {
+    if (!ctx) return null;
+    if (!accompanimentBus) {
+      accompanimentBus = ctx.createGain();
+      accompanimentBus.gain.value = 0.25;
+      accompanimentBus.connect(ctx.destination);
+    }
+    return scheduleBuffer(buffer, spec, accompanimentBus);
   }
 
   function stopSource(node) {
@@ -133,11 +194,14 @@ function createAudioEngine() {
   }
 
   function close() {
+    lifecycleGen++;
     if (ctx && ctx.close) {
       try { ctx.close(); } catch (err) { /* 已关闭 */ }
     }
     ctx = null;
+    accompanimentBus = null;
     available = false;
+    tones.clear();
   }
 
   /** 支持解码 MP3 采样需要 decodeAudioData + base64ToArrayBuffer 两个接口。 */
@@ -150,11 +214,14 @@ function createAudioEngine() {
     get available() { return available; },
     get canDecodeSamples() { return canDecodeSamples(); },
     get context() { return ctx; },
+    ensureReady,
+    pause,
     now,
     playTone,
     playClick,
     decodeMp3Base64,
     scheduleBuffer,
+    scheduleAccompanimentBuffer,
     stopSource,
     close,
   };

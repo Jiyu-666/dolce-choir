@@ -1,0 +1,237 @@
+const { unzlibSync } = require('../vendor/inflate.js');
+const { songFromMusicXml } = require('./songmodel.js');
+
+const CLOUD_ENV_ID = 'dolce-d0g4g643258589ae3';
+const FUNCTION_NAME = 'omr-pdf';
+const CLOUD_CONFIG = { env: CLOUD_ENV_ID };
+const initialized = new WeakMap();
+const REQUIRED_APIS = ['init', 'callFunction', 'uploadFile', 'downloadFile'];
+
+function hostCloud() {
+  return typeof wx === 'undefined' ? undefined : wx.cloud;
+}
+
+function isCloudOmrAvailable() {
+  const cloud = hostCloud();
+  return !!cloud && REQUIRED_APIS.every((key) => key in cloud && typeof cloud[key] === 'function');
+}
+
+function failure(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+function ensureActive(signal) {
+  if (signal?.aborted) throw failure('OMR_CANCELLED', '已取消云端识谱');
+}
+
+function decodeBase64(text) {
+  if (typeof wx !== 'undefined' && typeof wx.base64ToArrayBuffer === 'function') {
+    return new Uint8Array(wx.base64ToArrayBuffer(text));
+  }
+  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(text, 'base64'));
+  throw failure('OMR_RESULT_INVALID', '当前环境无法解码云识谱结果');
+}
+
+async function unpackCloudResult(payload, cloudApi) {
+  if (payload?.resultZlibBase64) {
+    const json = unzlibSync(decodeBase64(payload.resultZlibBase64));
+    return JSON.parse(new TextDecoder().decode(json));
+  }
+  if (payload?.resultFileID) {
+    const cloud = cloudApi || hostCloud();
+    const downloaded = await cloud.downloadFile({ fileID: payload.resultFileID, config: CLOUD_CONFIG });
+    if (downloaded?.fileContent instanceof Uint8Array || downloaded?.fileContent instanceof ArrayBuffer) {
+      return JSON.parse(new TextDecoder().decode(downloaded.fileContent));
+    }
+    if (downloaded?.tempFilePath && typeof wx !== 'undefined') {
+      const fs = wx.getFileSystemManager();
+      try {
+        return JSON.parse(fs.readFileSync(downloaded.tempFilePath, 'utf8'));
+      } finally {
+        try { fs.unlinkSync(downloaded.tempFilePath); } catch (_) { /* 微信临时文件可能已被回收。 */ }
+      }
+    }
+  }
+  throw failure('OMR_RESULT_INVALID', '云端未返回可读取的识谱结果');
+}
+
+/** 比较云传输后的 carry，忽略对象字段顺序与尾部空松叶行。 */
+function carryKey(carry) {
+  const wedges = (carry?.openWedges || []).map((wedge) => wedge || null);
+  while (wedges.length && wedges[wedges.length - 1] === null) wedges.pop();
+  function canonical(value) {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+  }
+  return JSON.stringify(canonical({ ...carry, wantHeader: !!carry?.wantHeader, openWedges: wedges }));
+}
+
+function modelFromResult(result, title) {
+  if (typeof result?.xml !== 'string') throw failure('OMR_RESULT_INVALID', '云端识谱结果缺少 MusicXML');
+  const model = songFromMusicXml(result.xml, { source: 'omr', fallbackTitle: title });
+  const review = result.reviewMeta || {};
+  const mapping = result.draftMapping || null;
+  if (mapping && (mapping.revision !== model.revision || !Array.isArray(mapping.bindings))) {
+    throw failure('OMR_RESULT_INVALID', '云端声部映射与谱面修订不一致');
+  }
+  const reviewItems = Array.isArray(review.items) ? review.items : [];
+  const lowConfidenceCount = Math.max(review.lowConfidenceCount || 0, reviewItems.filter((item) => !item.resolved).length);
+  return {
+    ...model,
+    mapping,
+    hasAmbiguity: lowConfidenceCount > 0,
+    meta: {
+      ...model.meta,
+      reviewStatus: 'draft',
+      omrEngine: review.engine,
+      pianoPartIds: review.pianoPartIds || mapping?.pianoPartIds || [],
+      lowConfidenceCount,
+      reviewItems,
+    },
+  };
+}
+
+async function runCloudPdfOmr({ filePath, title, onProgress, signal, cloudApi }) {
+  ensureActive(signal);
+  if (!cloudApi && !isCloudOmrAvailable()) throw failure('OMR_CLOUD_UNAVAILABLE', '当前环境不支持云端识谱');
+  const cloud = cloudApi || hostCloud();
+  if (!initialized.has(cloud) && typeof cloud.init === 'function') {
+    const init = Promise.resolve(cloud.init({ env: CLOUD_ENV_ID, traceUser: true })).catch((err) => {
+      initialized.delete(cloud);
+      throw err;
+    });
+    initialized.set(cloud, init);
+  }
+  await initialized.get(cloud);
+  ensureActive(signal);
+
+  const jobId = 'pdf-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+  const temporary = new Set();
+  const cleanupFileIDs = new Set();
+  let resultFileID;
+  let delivered = false;
+  let model;
+  let fileID;
+
+  async function call(action, fields = {}) {
+    const response = await cloud.callFunction({
+      name: FUNCTION_NAME,
+      config: CLOUD_CONFIG,
+      data: { jobId, action, ...fields },
+    });
+    const payload = response?.result;
+    if (payload?.resultFileID) resultFileID = payload.resultFileID;
+    if (payload?.manifestFileID) temporary.add(payload.manifestFileID);
+    for (const id of payload?.cleanupPendingFileIDs || []) cleanupFileIDs.add(id);
+    if (!payload?.ok) throw failure(payload?.code || 'OMR_CLOUD_FAILED', payload?.message || '云端识谱调用失败');
+    return payload;
+  }
+
+  function progress(stage, done, total) {
+    ensureActive(signal);
+    if (onProgress) onProgress({ stage, done, total });
+  }
+
+  async function scanPage(pageIndex, carryHint) {
+    ensureActive(signal);
+    const page = await call('scanPage', { fileID, pageIndex, carryHint });
+    if (page.pageFileID) temporary.add(page.pageFileID);
+    ensureActive(signal);
+    if (page.pageIndex !== pageIndex || !page.pageFileID || !page.carryOut) {
+      throw failure('OMR_RESULT_INVALID', '云端扫描页结果不完整');
+    }
+    return page;
+  }
+
+  try {
+    progress('upload');
+    const init = await call('initJob');
+    ensureActive(signal);
+    if (init.jobId !== jobId || !/^[A-Za-z0-9_-]+$/.test(init.openid || '')
+        || init.uploadPath !== 'omr-tmp/' + init.openid + '/' + jobId + '/input.pdf') {
+      throw failure('OMR_RESULT_INVALID', '云端未分配有效的上传路径');
+    }
+    const uploaded = await cloud.uploadFile({ cloudPath: init.uploadPath, filePath, config: CLOUD_CONFIG });
+    fileID = uploaded?.fileID;
+    if (!fileID) throw failure('OMR_CLOUD_FAILED', '云端未返回上传文件 ID');
+    temporary.add(fileID);
+
+    progress('inspect');
+    let result = await call('inspect', { fileID, title, runVectorImmediately: true });
+    ensureActive(signal);
+    if (!result.resultZlibBase64 && !result.resultFileID) {
+      if (result.mode === 'vector' || result.mode === 'outlined') {
+        progress('vector', 0, result.pageCount);
+        result = await call('recognizeVector', { fileID, title, mode: result.mode });
+      } else if (result.mode === 'scanned') {
+        const total = result.pageCount;
+        if (!Number.isInteger(total) || total < 1 || total > 30) {
+          throw failure('OMR_RESULT_INVALID', '云端返回的扫描页数无效');
+        }
+        progress('scan', 0, total);
+        const pages = [await scanPage(0)];
+        const seed = pages[0].carryOut;
+        let next = 1;
+        let done = 1;
+        let workerError;
+        progress('scan', done, total);
+        async function scanWorker() {
+          try {
+            while (!workerError && next < total) {
+              const index = next++;
+              pages[index] = await scanPage(index, seed);
+              progress('scan', ++done, total);
+            }
+          } catch (err) {
+            workerError ||= err;
+          }
+        }
+        // 等待已发出的调用返回，确保取消和失败时也能清理其产物。
+        await Promise.all(Array.from({ length: Math.min(4, total - 1) }, scanWorker));
+        if (workerError) throw workerError;
+
+        let carry = seed;
+        const seedKey = carryKey(seed);
+        for (let index = 1; index < total; index++) {
+          let page = pages[index];
+          if (carryKey(carry) !== seedKey) {
+            progress('rescan', index + 1, total);
+            const replacement = await scanPage(index, carry);
+            if (page.pageFileID !== replacement.pageFileID) cleanupFileIDs.add(page.pageFileID);
+            pages[index] = page = replacement;
+          }
+          carry = page.carryOut;
+        }
+        progress('merge', total, total);
+        result = await call('merge', { pageFileIDs: pages.map((p) => p.pageFileID), inputFileID: fileID, title });
+      } else {
+        throw failure('OMR_RESULT_INVALID', '云端未返回支持的 PDF 识别模式');
+      }
+    }
+
+    progress('unpack', result.pageCount, result.pageCount);
+    const payload = await unpackCloudResult(result, cloud);
+    ensureActive(signal);
+    model = modelFromResult(payload, title);
+    delivered = true;
+  } finally {
+    if (!delivered) for (const id of temporary) cleanupFileIDs.add(id);
+    if (cleanupFileIDs.size || resultFileID) {
+      // 替换页超过 50 个时按云函数的单批限制重试清理。
+      const ids = [...cleanupFileIDs];
+      for (let i = 0; i < ids.length || i === 0; i += 50) {
+        try {
+          await call('cleanup', {
+            fileIDs: ids.slice(i, i + 50),
+            ...(i === 0 && resultFileID ? { resultFileID } : {}),
+          });
+        } catch (_) { /* 清理失败不覆盖识谱结果、取消或原错误。 */ }
+      }
+    }
+  }
+  ensureActive(signal);
+  return model;
+}
+
+module.exports = { CLOUD_ENV_ID, isCloudOmrAvailable, unpackCloudResult, runCloudPdfOmr };

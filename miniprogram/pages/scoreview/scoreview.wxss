@@ -21,6 +21,14 @@
     padding: 4rpx 18rpx;
 }
 
+.draft-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12rpx;
+}
+
 .toolbar {
     display: flex;
     flex-direction: column;

@@ -6,13 +6,13 @@
 
 import type { RasterGlyphLookup } from "./rasterglyphs";
 import type { RasterPage } from "./rasterpage";
-import { recognizeRasterPage, type RasterStage, type RasterProbe, type CarryKey, type PageCarry, type RasterLiveOcr, type RasterPageResult } from "./recognize";
+import { recognizeRasterPage, type RasterStage, type RasterProbe, type PageCarry, type RasterLiveOcr, type RasterPageResult } from "./recognize";
 import { pageImageOf, type PageImage } from "./rasterpage";
 import { composeHeaderStrip } from "./pagecompose";
 import type { PagePool } from "./pagepool";
 import type { OcrChar } from "./lyric";
 import type { JianpuRow } from "./jianpufuse";
-import type { HeaderCredit, WordLine } from "../omrkit/headertext";
+import type { WordLine } from "../omrkit/headertext";
 import type { Rect } from "../omrkit/types";
 import { markSplitBars } from "../staffomr/notedata";
 import { buildScore, restructureSystems, type StaffProfile } from "../staffomr/score";
@@ -21,7 +21,6 @@ import { pageTextPt, scoreToMusicXml } from "../staffomr/toxml";
 import type { SPage, Staff } from "../staffomr/model";
 import type { LyricLine } from "../staffomr/textanalyze";
 import type { StaffNote } from "../staffomr/notedata";
-import type { WedgeOpen } from "../staffomr/notations";
 import { settleLyricVerses } from "./lyricpost";
 
 /** 离线缓存（回归脚本用）：按条的内容指纹寻址。 */
@@ -69,77 +68,20 @@ export async function recognizeRasterSong(
     probe?: (pageSeq: number, step: string, view: Parameters<RasterProbe>[1]) => void;
   } = {},
 ): Promise<RasterSongResult> {
-  const entries: Parameters<typeof buildScore>[0] = [];
-  const notesByStaff = new Map<Staff, StaffNote[]>();
-  const stats: RasterSongStats = {
-    notes: 0, harmonies: 0, lyricLines: 0, lyricStats: { rows: 0, hit: 0, parity: 0 },
-    bars: 0, full: 0, unknown: 0, staves: 0, pages: 0, halftone: null, kind: null,
-    jianpuFix: { pairs: 0, pitch: 0, duration: 0, removed: 0, inserted: 0 },
-  };
   const pages: RasterSongResult["pages"] = [];
-  let carryTime: { beats: number; beatType: number } | undefined;
-  let carryKey: CarryKey | undefined;
-  let openWedges: (WedgeOpen | null)[] | undefined;
-  /** 上一页末系统「可能」续出的松叶那截写了止的音：这一页认了续段就撤掉 */
-  let openStops: (StaffNote | null)[] = [];
-  const barPages: Parameters<typeof markSplitBars>[0] = [];
-  /** 闭合人声谱：两行谱之间印着歌词的上一行（见 `buildScore` 的同名选项） */
-  const lyricsBelow = new Set<Staff>();
-  /** 谱面印的声部标签（`recognize.ts` 的 `staffLabels`，按谱行认回对象） */
-  const labelOf = new Map<Staff, string>();
   const total = sources.reduce((n, s) => n + (s.pdf.numPages as number), 0);
   let done = 0;
-  /** 曲首页（第一页有谱的）的页眉 */
-  let header: HeaderCredit[] | null = null;
-  let headerPage: SPage | null = null;
-  /** 整页文字框：离线给的缓存，在线识别时逐页现检补进来 */
+  let carry: PageCarry = { wantHeader: true };
   const pageTexts = opts.pageTexts ?? new Map<string, Rect[]>();
   const caches: RasterOcrCaches = { lyricOcr: opts.lyricOcr, labelOcr: opts.labelOcr, timeOcr: opts.timeOcr, harmonyOcr: opts.harmonyOcr, jianpuOcr: opts.jianpuOcr, wordOcr: opts.wordOcr, headerOcr: opts.headerOcr, pageTexts };
-  /** 收一页结果（按页序）：记账、留页，交出下一页的沿用 */
-  const consume = (r: RasterPageResult, si: number, pn: number, wantHeader: boolean): void => {
-    if (r.jianpuFix) for (const k of Object.keys(stats.jianpuFix) as (keyof RasterSongStats["jianpuFix"])[]) stats.jianpuFix[k] += r.jianpuFix[k];
-    carryTime = r.carryTime;
-    carryKey = r.carryKey;
-    for (const row of r.wedgeRows?.took ?? []) {
-      const n = openStops[row];
-      if (!n) continue;
-      delete n.wedgeStop;
-      delete n.wedgeStopAfter;
-      delete n.wedgeStopAt;
-    }
-    openWedges = r.wedgeRows?.open;
-    openStops = r.wedgeRows?.stops ?? [];
-    if (r.hasStaff) {
-      if (wantHeader) {
-        header = r.header;
-        headerPage = r.page;
-      }
-      // 页眉带近乎半页像素，读完就不留
-      r.headerStrips = [];
-      stats.pages++;
-      stats.notes += r.notes.length;
-      stats.harmonies += r.harmonies?.length ?? 0;
-      stats.lyricLines += r.lyricLines.length;
-      for (const k of Object.keys(stats.lyricStats) as (keyof RasterSongStats["lyricStats"])[]) stats.lyricStats[k] += r.lyricStats?.[k] ?? 0;
-      stats.bars += r.bars.length;
-      barPages.push({ page: r.page, bars: r.bars });
-      stats.unknown += r.unknown;
-      stats.staves += r.page.staves.length;
-      stats.halftone ??= r.raster?.halftone ?? null;
-      stats.kind ??= r.raster?.kind ?? null;
-      entries.push({ page: r.page, ctx: r.ctx });
-      markLyricsBelow(r.page, r.lyricLines, lyricsBelow);
-      for (const st of r.page.staves) {
-        const lb = r.staffLabels.get(st.index);
-        if (lb) labelOf.set(st, lb);
-      }
-      for (const n of r.notes) {
-        const a = notesByStaff.get(n.staff) ?? [];
-        a.push(n);
-        notesByStaff.set(n.staff, a);
-      }
-      pages.push({ source: si, pn, result: r });
-    }
+  const consume = (r: RasterPageResult, si: number, pn: number): void => {
+    // 页眉带近乎半页像素，读完就不留。
+    if (r.hasStaff) r.headerStrips = [];
+    carry = {
+      carryTime: r.carryTime, carryKey: r.carryKey, openWedges: r.wedgeRows?.open,
+      wantHeader: carry.wantHeader && !r.hasStaff,
+    };
+    pages.push({ source: si, pn, result: r.hasStaff ? r : { ...r, raster: null } });
   };
   const order = sources.flatMap(({ pdf }, si) => Array.from({ length: pdf.numPages as number }, (_, i) => ({ si, pn: i + 1 })));
   if (!opts.pool || opts.probe) {
@@ -148,9 +90,8 @@ export async function recognizeRasterSong(
       const { pdf, OPS } = sources[si];
       const page = await pdf.getPage(pn);
       try {
-        const wantHeader = header === null;
-        const r = await recognizeRasterPage(page, OPS, look, pn, { carryTime, carryKey, openWedges, ...caches, live: opts.live, raster: opts.rastered?.(si, pn), wantHeader, pageSeq: k, trace: opts.trace && ((st, d) => opts.trace!(k, st, d)), probe: opts.probe && ((st, v) => opts.probe!(k, st, v)) });
-        consume(r, si, pn, wantHeader);
+        const r = await recognizeRasterPage(page, OPS, look, pn, { ...carry, ...caches, live: opts.live, raster: opts.rastered?.(si, pn), pageSeq: k, trace: opts.trace && ((st, d) => opts.trace!(k, st, d)), probe: opts.probe && ((st, v) => opts.probe!(k, st, v)) });
+        consume(r, si, pn);
       } finally {
         page.cleanup?.();
       }
@@ -166,7 +107,7 @@ export async function recognizeRasterSong(
       const promise = new Promise<PageCarry>((r) => (resolve = r));
       return { promise, resolve };
     });
-    carries[0]?.resolve({ carryTime, carryKey, wantHeader: true });
+    carries[0]?.resolve(carry);
     const start = async (k: number): Promise<RasterPageResult> => {
       const { si, pn } = order[k];
       const { pdf, OPS } = sources[si];
@@ -207,13 +148,72 @@ export async function recognizeRasterSong(
     for (let k = 0; k < order.length; k++) {
       if (opts.cancelled?.()) throw new Error("已取消");
       const r = await running[k];
-      const wantHeader = header === null;
-      consume(r, order[k].si, order[k].pn, wantHeader);
-      carries[k + 1]?.resolve({ carryTime, carryKey, wantHeader: header === null, openWedges });
+      consume(r, order[k].si, order[k].pn);
+      carries[k + 1]?.resolve(carry);
       done++;
       void opts.onPage?.(done, total);
       fill();
     }
+  }
+  return finalizeRasterPages(pages, opts);
+}
+
+/** 按源页顺序收尾。入参含无谱页，且尚未执行跨页修正；音符与小节会被就地更新。 */
+export function finalizeRasterPages(
+  input: readonly RasterSongResult["pages"][number][],
+  opts: { title?: string; noteIds?: boolean } = {},
+): RasterSongResult {
+  const entries: Parameters<typeof buildScore>[0] = [];
+  const notesByStaff = new Map<Staff, StaffNote[]>();
+  const stats: RasterSongStats = {
+    notes: 0, harmonies: 0, lyricLines: 0, lyricStats: { rows: 0, hit: 0, parity: 0 },
+    bars: 0, full: 0, unknown: 0, staves: 0, pages: 0, halftone: null, kind: null,
+    jianpuFix: { pairs: 0, pitch: 0, duration: 0, removed: 0, inserted: 0 },
+  };
+  const pages: RasterSongResult["pages"] = [];
+  /** 上一页末系统「可能」续出的松叶那截写了止的音：这一页认了续段就撤掉 */
+  let openStops: (StaffNote | null)[] = [];
+  const barPages: Parameters<typeof markSplitBars>[0] = [];
+  /** 闭合人声谱：两行谱之间印着歌词的上一行（见 `buildScore` 的同名选项） */
+  const lyricsBelow = new Set<Staff>();
+  /** 谱面印的声部标签（`recognize.ts` 的 `staffLabels`，按谱行认回对象） */
+  const labelOf = new Map<Staff, string>();
+  for (const item of input) {
+    const r = item.result;
+    if (r.jianpuFix) for (const k of Object.keys(stats.jianpuFix) as (keyof RasterSongStats["jianpuFix"])[]) stats.jianpuFix[k] += r.jianpuFix[k];
+    for (const row of r.wedgeRows?.took ?? []) {
+      const n = openStops[row];
+      if (!n) continue;
+      delete n.wedgeStop;
+      delete n.wedgeStopAfter;
+      delete n.wedgeStopAt;
+    }
+    openStops = r.wedgeRows?.stops ?? [];
+    if (!r.hasStaff) continue;
+    stats.pages++;
+    stats.notes += r.notes.length;
+    stats.harmonies += r.harmonies?.length ?? 0;
+    stats.lyricLines += r.lyricLines.length;
+    for (const k of Object.keys(stats.lyricStats) as (keyof RasterSongStats["lyricStats"])[]) stats.lyricStats[k] += r.lyricStats?.[k] ?? 0;
+    stats.bars += r.bars.length;
+    barPages.push({ page: r.page, bars: r.bars });
+    stats.unknown += r.unknown;
+    stats.staves += r.page.staves.length;
+    const raster = r.raster ?? r.rasterSummary;
+    stats.halftone ??= raster?.halftone ?? null;
+    stats.kind ??= raster?.kind ?? null;
+    entries.push({ page: r.page, ctx: r.ctx });
+    markLyricsBelow(r.page, r.lyricLines, lyricsBelow);
+    for (const st of r.page.staves) {
+      const lb = r.staffLabels.get(st.index);
+      if (lb) labelOf.set(st, lb);
+    }
+    for (const n of r.notes) {
+      const a = notesByStaff.get(n.staff) ?? [];
+      a.push(n);
+      notesByStaff.set(n.staff, a);
+    }
+    pages.push(item);
   }
   settleEdgeSlurStarts(entries.map((e) => e.page), notesByStaff);
   // 自检：凑满拍的，加上结构上的半截小节（弱起、乐句中间劈开的两半，见 `notedata.ts::markSplitBars`）
@@ -239,9 +239,10 @@ export async function recognizeRasterSong(
     return { lyric: ns.some((n) => n.lyrics?.length), pitch: ps.length ? ps[ps.length >> 1]! : null, label: labelOf.get(st) ?? null };
   };
   // 简线混排谱（认出了简谱行）：单行谱表的系统都归 P1
-  const soloToFirst = pages.some((p) => p.result.jianpuStrips.length > 0);
+  const soloToFirst = pages.some((p) => p.result.hasJianpu ?? (p.result.jianpuStrips.length > 0));
   let score = buildScore(entries, { lyricsBelow, profileOf, soloToFirst });
-  const credits = (header ?? []).map(({ text, type, justify, size, box }) => ({ text, type, justify, box, ...(headerPage ? { size: pageTextPt(headerPage, size) } : {}) }));
+  const { header, page: headerPage } = pages[0].result;
+  const credits = header.map(({ text, type, justify, size, box }) => ({ text, type, justify, box, size: pageTextPt(headerPage, size) }));
   // 没给标题（编辑器里打开的图、PDF）就拿页眉的头一个标题
   const title = opts.title ?? credits.find((c) => c.type === "title")?.text;
   const xml = scoreToMusicXml(score, notesOf, { title, credits, crossPageTies: true, ...idOpts });

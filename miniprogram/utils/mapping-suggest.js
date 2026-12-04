@@ -113,6 +113,7 @@ function scanLanePolyphony(song, lane, role) {
  *   suggestions: {role: string, lane: object|null, reason: string}[],
  *   structure: string,
  *   excludedLanes: object[],
+ *   pianoPartIds: string[],
  *   divisiLanes: object[],
  *   polyphony: object[],
  *   hasAmbiguity: boolean
@@ -126,6 +127,7 @@ function suggestBindings(doc) {
       suggestions: empty,
       structure: 'unknown',
       excludedLanes: [],
+      pianoPartIds: [],
       divisiLanes: [],
       polyphony: [],
       hasAmbiguity: true,
@@ -161,6 +163,7 @@ function suggestBindings(doc) {
       excludedPartIds.add(p.id);
     }
   }
+  const pianoPartIds = [...excludedPartIds];
   let vocalParts = parts.filter((p) => !excludedPartIds.has(p.id));
   if (vocalParts.length === 0) {
     excludedPartIds.clear();
@@ -183,6 +186,7 @@ function suggestBindings(doc) {
             suggestions: empty,
             structure: 'conflict',
             excludedLanes,
+            pianoPartIds,
             divisiLanes,
             polyphony: [],
             hasAmbiguity: true,
@@ -211,6 +215,7 @@ function suggestBindings(doc) {
       suggestions: out,
       structure: structureTag || 'ok',
       excludedLanes,
+      pianoPartIds,
       divisiLanes,
       polyphony,
       hasAmbiguity,
@@ -273,6 +278,7 @@ function suggestBindings(doc) {
     suggestions: empty,
     structure: 'unsupported',
     excludedLanes,
+    pianoPartIds,
     divisiLanes: [],
     polyphony: [],
     hasAmbiguity: true,
