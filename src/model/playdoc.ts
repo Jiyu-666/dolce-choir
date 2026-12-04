@@ -102,7 +102,7 @@ function playOrderOfDoc(song: Song, lead: number, view: ReturnType<typeof phrase
 }
 
 /** `<direction>` 处的游标（divisions）：它前面元素的终点，遵循 MusicXML 文档序。 */
-function cursorAt(m: Measure, d: Direction): Fraction {
+function cursorAt(m: Measure, d: Pick<Direction, "onset" | "afterElements">): Fraction {
   if (d.onset !== undefined) return new Fraction(d.onset);
   let end = 0;
   const n = Math.min(d.afterElements ?? 0, m.elements.length);
@@ -260,6 +260,14 @@ function timelinePartOf(
     const div = divisions;
     if (m.attrs?.time) time = { beats: m.attrs.time.beats, beatType: m.attrs.time.beatType };
     if (m.attrs?.transpose) shift = m.attrs.transpose.chromatic + 12 * (m.attrs.transpose.octaveChange ?? 0);
+    const transposes = (m.laterAttrs ?? []).flatMap((la) => {
+      const transpose = la.attrs.transpose;
+      if (!transpose) return [];
+      return [{
+        at: cursorAt(m, la).toFloat(), afterElements: la.afterElements,
+        shift: transpose.chromatic + 12 * (transpose.octaveChange ?? 0),
+      }];
+    }).sort((a, b) => a.at - b.at || a.afterElements - b.afterElements);
     const dyn = (m.directions ?? [])
       .filter((d) => d.type === "dynamics" && d.text !== undefined && VELOCITY[d.text] !== undefined)
       .map((d) => ({ at: cursorAt(m, d).toFloat() + (d.offset ?? 0), v: VELOCITY[d.text!]! }))
@@ -286,10 +294,17 @@ function timelinePartOf(
       if (el.cue) continue;
       let v = velocity;
       for (const e of dyn) if (e.at <= onset) v = e.v;
-      const entry = chordEntry(el, onset, div, v, lead && el.voice <= mainVoice, shift, lyrics?.get(el.id));
+      // XML document order can return to an earlier beat via <backup>.
+      let noteShift = shift;
+      for (const change of transposes) {
+        if (change.at > onset) break;
+        noteShift = change.shift;
+      }
+      const entry = chordEntry(el, onset, div, v, lead && el.voice <= mainVoice, noteShift, lyrics?.get(el.id));
       entries.push(slurs ? { ...entry, slurStart: slurs.starts.has(el.id), slurEnds: slurs.ends.get(el.id) ?? 0 } : entry);
     }
     if (dyn.length) velocity = dyn[dyn.length - 1]!.v;
+    if (transposes.length) shift = transposes[transposes.length - 1]!.shift;
     const t = time;
     measures.push({
       entries,

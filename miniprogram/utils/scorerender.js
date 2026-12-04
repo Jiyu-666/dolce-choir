@@ -259,6 +259,71 @@ function isHighlightedChoirLabel(text, highlightRole) {
   return text === highlightRole || text.indexOf(highlightRole + ' · ') === 0;
 }
 
+function noteBoxes(target) {
+  const boxes = [[target.xPt, target.yPt, target.wPt, target.hPt]];
+  if (Number.isFinite(target.jpXPt)) boxes.push([target.jpXPt, target.jpYPt, target.jpWPt, target.jpHPt]);
+  return boxes;
+}
+
+function findHitNoteTarget(fullLayout, tap, options = {}) {
+  const pages = fullLayout?.pages || [];
+  const paged = (options.pageMode || fullLayout?.pageMode) === 'paged';
+  const index = paged ? options.pageIndex ?? 0 : 0;
+  const page = pages[index];
+  if (!page || !Number.isFinite(tap?.xPx) || !Number.isFinite(tap?.yPx)) return null;
+  const scale = (options.viewportWidth || fullLayout.viewportWidth || page.widthPt) / page.widthPt;
+  const x = tap.xPx / scale;
+  const y = (tap.yPx + (paged ? 0 : options.scrollTop || 0)) / scale;
+  if (x < 0 || x > page.widthPt || y < 0 || y > page.heightPt) return null;
+
+  let exact = null;
+  let nearest = null;
+  let exactDistance = Infinity;
+  let nearestDistance = 22 ** 2;
+  for (const target of fullLayout.noteHitTargets?.[index] || []) {
+    for (const [left, top, width, height] of noteBoxes(target)) {
+      const distance = (x - left - width / 2) ** 2 + (y - top - height / 2) ** 2;
+      if (x >= left && x <= left + width && y >= top && y <= top + height && distance < exactDistance) {
+        exact = target;
+        exactDistance = distance;
+      }
+      if (distance < nearestDistance || (distance === nearestDistance && !nearest)) {
+        nearest = target;
+        nearestDistance = distance;
+      }
+    }
+  }
+  return exact || nearest;
+}
+
+function drawSelectedNote(ctx, target, scale, offX, offY) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(211, 138, 52, 0.25)';
+  for (const [left, top, width, height] of noteBoxes(target)) {
+    const x = left * scale + offX - 3;
+    const y = top * scale + offY - 3;
+    const w = width * scale + 6;
+    const h = height * scale + 6;
+    const r = 3;
+    if (typeof ctx.quadraticCurveTo !== 'function') {
+      ctx.fillRect(x, y, w, h);
+      continue;
+    }
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 /**
  * 将布局页面树（PageItem）直接绘制到 Canvas 2D（零 wx.loadFontFace 依赖）：
  * SMuFL 记号走 Bravura/BravuraText 预提取轮廓 M/L/C/Z，其余线条/曲线/文本原样绘制。
@@ -277,6 +342,9 @@ function renderPageToCanvas(ctx, page, options) {
   const offX = opts.offsetX || 0;
   const offY = opts.offsetY || 0;
   const baseMat = [k, 0, 0, k, offX, offY];
+  if (opts.selectedNote?.pageNo === page.pageNo) {
+    drawSelectedNote(ctx, opts.selectedNote, displayScale, offX, offY);
+  }
 
   const hasCull = Number.isFinite(opts.cullTop) && Number.isFinite(opts.cullBottom);
   const cullTop = hasCull ? opts.cullTop : -Infinity;
@@ -413,7 +481,7 @@ function renderPageToCanvas(ctx, page, options) {
         return;
       }
 
-      const fontSizePt = Math.max(6, ((it.font && it.font.size) || 10) * scaleOfMat(m));
+      const fontSizePt = Math.max(0.5, ((it.font && it.font.size) || 10) * scaleOfMat(m));
       const bold = !!(it.font && it.font.bold);
       const italic = !!(it.font && it.font.italic);
       const highlighted = isHighlightedChoirLabel(it.text, opts.highlightRole);
@@ -444,10 +512,11 @@ function renderPageToCanvas(ctx, page, options) {
 function renderVisibleFull(ctx, fullLayout, scrollTop, viewportHeight, options) {
   const opts = options || {};
   const pages = fullLayout && fullLayout.pages ? fullLayout.pages : [];
-  const pageIndex = Math.max(0, Math.min(pages.length - 1, opts.pageIndex || 0));
+  const paged = fullLayout?.pageMode === 'paged';
+  const pageIndex = paged ? Math.max(0, Math.min(pages.length - 1, opts.pageIndex || 0)) : 0;
   const page = pages[pageIndex];
   const width = opts.width || (page ? page.widthPt : 360);
-  const top = scrollTop || 0;
+  const top = paged ? 0 : scrollTop || 0;
   const pad = Number.isFinite(opts.paddingScreens) ? opts.paddingScreens : 1;
 
   ctx.save();
@@ -457,6 +526,7 @@ function renderVisibleFull(ctx, fullLayout, scrollTop, viewportHeight, options) 
   const stat = page
     ? renderPageToCanvas(ctx, page, {
         ...opts,
+        displayScale: width / page.widthPt,
         cullTop: top - pad * viewportHeight,
         cullBottom: top + (1 + pad) * viewportHeight,
       })
@@ -476,4 +546,5 @@ module.exports = {
   renderVisible,
   renderPageToCanvas,
   renderVisibleFull,
+  findHitNoteTarget,
 };

@@ -16,11 +16,11 @@ import { syllableRun } from "../engrave/syllable";
 import type { HarmonySeg } from "../engrave/chord";
 import type { AccidentalSide, AccidentalStyleKind } from "../engrave/spacing";
 import { STACK_GAP_DEFAULT, stackTop } from "../engrave/stack";
-import { graceBlockTop, mainRow } from "./jprow";
+import { graceBlockTop, graceRow, mainRow } from "./jprow";
 import { beatGroupIndex, beatGroupSize, pickupOffset } from "../engrave/beatgroup";
 import { MetaData, GlyphCodes } from "../smufl/smufl";
-import type { Chord as DocChord, Direction as DocDirection, Harmony as DocHarmony, Lyric as DocLyric, Mark as DocMark, Note as DocNote, Song } from "../model/doc";
-import { beamCount } from "../model/jianpu";
+import type { Accidental, Chord as DocChord, Direction as DocDirection, Harmony as DocHarmony, Lyric as DocLyric, Mark as DocMark, Note as DocNote, Song } from "../model/doc";
+import { beamCount, type SolfegeMode } from "../model/jianpu";
 import { xmlAlign } from "../model/xmlsurface";
 import type { HeaderFonts } from "../style/header";
 
@@ -147,7 +147,14 @@ export class ClefSig {
 export class KeySig {
   fifths = 0;
   cancel = 0;
+  mode?: string;
 }
+
+export function keyChangeWidthCalc(cancel: number, key: number): number {
+  return 5 + (cancel * key < 0 ? Math.abs(cancel) + Math.abs(key) : Math.max(Math.abs(key), Math.abs(cancel))) * 10;
+}
+
+export const INLINE_CLEF_WIDTH = 24;
 
 /** model.cpp::accidentalSym — acc 取 -1/0/1，csym 时用小号字形。 */
 export function accidentalSym(acc: number, csym: boolean): string {
@@ -272,6 +279,22 @@ export class PartStaff {
   }
   clefChange(t: Fraction): boolean {
     return this.clef.changeAt(t);
+  }
+  /** 只取小节内部的谱号、调号，边界由小节标头处理。 */
+  inlineAttributes(m: MeasureLayout): { offset: Fraction; clef?: ClefSig; key?: KeySig; width: number }[] {
+    const end = m.endTick();
+    const changes = new TickMap<{ clef?: ClefSig; key?: KeySig }>();
+    for (const { t, v } of this.clef.entries) {
+      if (fLt(m.offset, t) && fLt(t, end)) changes.set(t, { clef: v });
+    }
+    for (const { t, v } of this.key.entries) {
+      if (fLt(m.offset, t) && fLt(t, end) && (v.fifths || v.cancel)) {
+        changes.set(t, { ...changes.entries.find((entry) => fEq(entry.t, t))?.v, key: v });
+      }
+    }
+    return changes.entries.map(({ t, v }) => ({ ...v, offset: t.minus(m.offset),
+      width: (v.clef ? INLINE_CLEF_WIDTH : 0) + (v.key ? keyChangeWidthCalc(v.key.cancel, v.key.fifths) : 0),
+    }));
   }
   keyChange(t: Fraction): boolean {
     return this.key.changeAt(t);
@@ -427,11 +450,9 @@ export class NoteLayout {
     if (this.chord.rest) return 0;
     return this.src?.degree?.octaveShift ?? 0;
   }
-  /** 简谱面上要印的临时记号（1 升 / -1 降 / 0 还原），不印为 null。延续规则在语义层（`AccidentalCarry`） */
-  jpAccidental(): number | null {
-    const acc = this.src?.degree?.accidental;
-    if (!acc) return null;
-    return acc.includes("sharp") ? 1 : acc.includes("flat") ? -1 : 0;
+  /** 简谱面上要印的临时记号，含重升和重降。不印为 null。 */
+  jpAccidental(): Accidental | null {
+    return this.src?.degree?.accidental ?? null;
   }
 
   static sortByPitchWr(v: NoteLayout[]): void {
@@ -3278,6 +3299,10 @@ export interface LineWidths {
 export const JP_FONT_FAMILY = "Source Han Sans SC, PingFang SC, Microsoft YaHei, sans-serif";
 
 export class MixedOptions {
+  solfegeMode?: SolfegeMode;
+  /** Zero-based layout part indices. When omitted, use the original staff spacing. */
+  jianpuPadParts?: ReadonlySet<number>;
+
   // Engraver（model.hpp:1049）常量原样照搬
   mixStaffHeight = 30;
   mixStaffDist = 5;
@@ -3597,19 +3622,20 @@ export function slurTiedPos(
 /** 简谱层一个弧端点：数字墨心 x（系统坐标）与那一摞的墨迹顶（数字、高音点；`isEnd` 时再算上临时记号——
  *  起点的临时记号在弧外侧）。口径同另两条简谱路（engrave/arc.ts）。 */
 function jpArcEnd(eng: MixedOptions, ch: ChordLayout, isEnd: boolean): { x: number; top: number } {
-  const x = ch.stemNote().cx(eng.meta) + ch.measure.xpos();
+  const dynamic = eng.jianpuPadParts?.size;
+  const melody = dynamic ? ch.notes.find((n) => n.jpMelody) : undefined;
+  const x = (melody ?? ch.stemNote()).cx(eng.meta) + ch.measure.xpos();
   let dot = 0;
-  let acc: number | null = null;
+  let acc: Accidental | null = null;
   for (const nt of ch.notes) {
     if (!nt.jpMelody) continue;
     dot = Math.max(dot, nt.octaveJp());
     if (isEnd && acc === null) acc = nt.jpAccidental();
   }
-  const row = mainRow(eng);
+  const row = dynamic && ch.grace ? graceRow(eng, ch.measure, ch) : mainRow(eng);
   let top = stackTop(row.inkTop, dot, row.st);
   if (acc !== null) {
-    const kind = acc > 0 ? "sharp" : acc < 0 ? "flat" : "natural";
-    top = Math.min(top, row.inkTop - accidentalRise(kind, row.inkBottom - row.inkTop, eng.accidentalScale));
+    top = Math.min(top, row.inkTop - accidentalRise(acc, row.inkBottom - row.inkTop, eng.accidentalScale));
   }
   return { x, top };
 }
@@ -3788,6 +3814,15 @@ export function slurEnds(
     const inner: ArcObstacle[] = [];
     const part = refCh.measure.part;
     const within = (a: Fraction, b: Fraction): boolean => !fLt(a, slur.startTick) && !fGt(b, slur.endTick);
+    if (eng.jianpuPadParts?.size) {
+      for (const m of sys.measures) {
+        for (const ch of part.measures[m.index]?.chords ?? []) {
+          if (ch === chl || ch === chr || ch.cue || ch.slash || !ch.notes.some((n) => n.jpMelody && n.visible)) continue;
+          const { x, top } = jpArcEnd(eng, ch, true);
+          if (x > x0 && x < x1) inner.push({ x, y: top });
+        }
+      }
+    }
     // 只认简谱层上真画出来的延音线（同谱表、旋律音，与 `render.ts` 画简谱层延音线同一条件）：
     // 别的谱表、别的声部的延音线不在这一层，当障碍会把弧无故抬高
     for (const t of part.tied) {

@@ -348,6 +348,7 @@ interface FrameItem {
   bottomY: number;
   height: number;
   musicYOffset: number;
+  scale: number;
   credits: ScoreCredit[];
 }
 
@@ -368,6 +369,7 @@ function getFrames(score: StaffLayout): FrameItem[] {
       bottomY,
       height: topY - bottomY,
       musicYOffset: 0,
+      scale: 1,
       credits: [],
     });
   }
@@ -659,7 +661,7 @@ function drawFrames(
     // System group positioned at (leftMargin+sys.leftMargin, topMargin+ypos+topY+musicYOffset)
     const sysGrp = drawSystem(page, sys);
     const m = new Matrix33();
-    m.setAffine([1, 0, 0, 1,
+    m.setAffine([data.scale, 0, 0, data.scale,
       leftMargin + sys.leftMargin,
       topMargin + it.ypos + data.topY + data.musicYOffset,
     ]);
@@ -716,7 +718,7 @@ function footerCredits(credits: readonly ScoreCredit[], pageHeight: number): Set
 /** 排好的五线谱页：各页页面树，连同各系统落在第几页（0 基）、首谱表顶线离页顶多远（tenths）。 */
 export interface StaffPages {
   pages: Group[];
-  placed: { sys: Sys; page: number; top: number }[];
+  placed: { sys: Sys; page: number; top: number; scale?: number }[];
 }
 
 /** 一份已读入的 `StaffLayout` 排成页（`showJianpuLayer` = 混排叠简谱层）。长图会改写 `score.defaults.pageHeight`。 */
@@ -749,6 +751,21 @@ export function layoutStaffPages(score: StaffLayout, showJianpuLayer: boolean, j
   const d = score.defaults;
   let pageHeight = d.pageHeight ?? PAGE_HEIGHT_FALLBACK;
   const phOf = contentLimit(score, [...footers], pageHeight);
+  if (score.options.jianpuPadParts !== undefined) {
+    const width = d.pageWidth - d.leftMargin - d.rightMargin;
+    const height = score.longImage ? Infinity : Math.min(phOf(-1), ...[...footers].map((credit) => phOf(credit.page)));
+    for (const frame of items) {
+      // A system that cannot fit by reflowing whole measures keeps its
+      // clearances and scales as one unit, including its staff and digits.
+      const xRoom = width - frame.system.leftMargin - frame.system.rightMargin;
+      const yRoom = height - frame.musicYOffset;
+      frame.scale = Math.min(1, Math.max(1, xRoom) / Math.max(1, frame.system.width()),
+        Math.max(1, yRoom) / Math.max(1, frame.topY - frame.bottomY));
+      frame.topY *= frame.scale;
+      frame.bottomY *= frame.scale;
+      frame.height = frame.topY - frame.bottomY + frame.musicYOffset;
+    }
+  }
   const layout = score.keepBreaks
     ? sourceFlow(score, items, phOf)
     : flowLayout(
@@ -767,7 +784,8 @@ export function layoutStaffPages(score: StaffLayout, showJianpuLayer: boolean, j
   let pageNo = -1;
   const placed = items.map((it, i) => {
     if (layout[i]!.newPage) pageNo++;
-    return { sys: it.system, page: pageNo, top: d.topMargin + layout[i]!.ypos + it.topY + it.musicYOffset };
+    const top = d.topMargin + layout[i]!.ypos + it.topY + it.musicYOffset;
+    return { sys: it.system, page: pageNo, top, ...(it.scale !== 1 && { scale: it.scale }) };
   });
   const pages = drawFrames(
     score, items, layout, d.leftMargin, d.topMargin, pageHeight, d.pageWidth ?? 1200, [...footers],
@@ -778,6 +796,7 @@ export function layoutStaffPages(score: StaffLayout, showJianpuLayer: boolean, j
 /** Multi-part layout is opt-in. Existing book and single-layer geometry stays intact. */
 export function formatChoirScore(score: StaffLayout, parts: readonly number[], groupGap: number): void {
   const chosen = new Set(parts);
+  const measureByStaff = score.options.jianpuPadParts !== undefined;
   for (const [i, part] of score.parts.entries()) {
     if (chosen.has(i) && part.staves[0]) part.staves[0].notation.set(new Fraction(0), Notation.Mixed);
     placePartAboveStaff(score, part, chosen.has(i));
@@ -785,14 +804,20 @@ export function formatChoirScore(score: StaffLayout, parts: readonly number[], g
   for (const sys of score.systems) {
     for (const st of sys.staves) {
       if (!st.staffVisible) continue;
+      const sub = measureByStaff ? st.subIndex() : undefined;
+      const measureLines = (group: Group) => {
+        const lines = new Group();
+        group.add(lines);
+        lines.y = -sys.yposPart(st.part(), sub);
+        drawLineObjs(lines, sys, st.part(), sub);
+      };
       const t = sys.measures[0].offset;
       const mixed = st.partStaff.getNotation(t) === Notation.Mixed;
       if (mixed) {
         // Match the requested net gap to actual digits/dots/beams and actual staff ink.
         st.partStaff.notation.set(t, Notation.Normal);
         const normal = new Group(); drawSysStaff(normal, sys, st, 0);
-        const lines = new Group(); normal.add(lines); lines.y = -sys.yposPart(st.part());
-        drawLineObjs(lines, sys, st.part());
+        measureLines(normal);
         const staffTop = inkBounds(normal).top;
         st.partStaff.notation.set(t, Notation.Mixed);
         const overlay = new Group();
@@ -802,8 +827,7 @@ export function formatChoirScore(score: StaffLayout, parts: readonly number[], g
         placePartAboveStaff(score, st.part(), true, false, false);
       }
       const ink = new Group(); drawSysStaff(ink, sys, st, 0);
-      const lines = new Group(); ink.add(lines); lines.y = -sys.yposPart(st.part());
-      drawLineObjs(lines, sys, st.part());
+      measureLines(ink);
       const b = inkBounds(ink);
       st.choirLabelY = b.top - 6 - new Font(score.options.wordFont, 10 / score.scaling).charBound("Hg").bottom;
       drawChoirLabel(ink, sys, st, 0);

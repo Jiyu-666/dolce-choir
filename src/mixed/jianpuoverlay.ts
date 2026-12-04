@@ -30,8 +30,16 @@ import {
   SysStaff,
 } from "./model";
 import { addLine, chordGroup, translated } from "./prims";
+import { inkBounds } from "./ink";
+import { keySpelling } from "../model/jianpu";
+import type { Accidental, Key } from "../model/doc";
 
 const BLACK = 0xff000000;
+export const JIANPU_ROW = "jianpu-row";
+export const JIANPU_COLUMN = "jianpu-column";
+export const JIANPU_DIGIT = "jianpu-digit";
+export const JIANPU_KEY = "jianpu-key";
+export const JIANPU_TIME = "jianpu-time";
 
 /** 一个小节的简谱叠层。`grp` 是这个小节在五线谱层里的组（原点在谱表顶线、小节左缘）。 */
 export function drawJianpuOverlay(grp: Group, sys: Sys, st: SysStaff, m: MeasureLayout): void {
@@ -42,17 +50,29 @@ export function drawJianpuOverlay(grp: Group, sys: Sys, st: SysStaff, m: Measure
   if (!md) return;
   const jpOffY = st.minY - eng.mixStaffDist - eng.mixStaffHeight;
   const grpJp = translated(0, jpOffY);
+  grpJp.classes.add(JIANPU_ROW);
+  grpJp.data = st.partStaff.order;
   grp.add(grpJp);
 
   // jianpu key「1=X」at first measure overall or on key change (drawn in main group)
-  if (eng.showKeyChangeJp && (m.index === 0 || ps.keyChange(m.offset)) && m.keyPos !== null) {
+  const showKey = eng.showKeyChangeJp && (m.index === 0 || ps.keyChange(m.offset)) && m.keyPos !== null;
+  const fixedKey = showKey && eng.solfegeMode === "fixed";
+  const inlineKey = fixedKey && eng.jianpuPadParts?.has(scr.parts.indexOf(ps.part));
+  if (inlineKey) {
+    const { label, font } = fixedJianpuKey(eng, ps.getKey(m.offset));
+    const header = textAt(label, font, -font.charBound(label).left, eng.mixFont.size);
+    header.classes.add(JIANPU_KEY);
+    grpJp.add(header);
+  } else if (showKey && !fixedKey) {
     drawJpKey(eng, grp, m, ps, st);
   }
 
   // jp 拍号：曲首及任何拍号变更处（对齐 render.cpp drawSysStaff mixed 分支，
   // 条件统一为 timeChange——layoutAttr 仅在变更时分配 timePos）。
   if (ps.timeChange(m.offset) && m.timePos !== null) {
-    drawJpTimeSignature(eng, grpJp, m, ps, m.timePos);
+    const time = jianpuTimeSignature(eng, ps.getTime(m.offset), m.timePos);
+    if (inlineKey) time.classes.add(JIANPU_TIME);
+    grpJp.add(time);
   }
   // 系统末尾的预告拍号（下一系统起始的新拍号）——与主谱 trailing 一致，
   // 对齐 render.cpp:2361-2363 的 if(mixed) drawTime(...Mixed...)。
@@ -62,12 +82,14 @@ export function drawJianpuOverlay(grp: Group, sys: Sys, st: SysStaff, m: Measure
     m.index + 1 < scr.measures.length
   ) {
     const next = scr.measures[m.index + 1];
-    drawJpTimeSignature(eng, grpJp, next, ps, m.width - sys.timeChangeWidth);
+    grpJp.add(jianpuTimeSignature(eng, ps.getTime(next.offset), m.width - sys.timeChangeWidth));
   }
 
   for (const ch of md.chords) {
     for (const n of ch.notes) {
       const col = chordGroup(ch.src.id); // 带身份标签：播放线、点选按它认（`prims.ts::chordGroup`）
+      col.classes.add(JIANPU_COLUMN);
+      col.data = n;
       const alt = accidentalOf(ch, n, ps.subIndex);
       if (alt !== null) drawAccidental(eng, col, md, ch, n, alt);
       drawColumn(eng, col, md, ch, n, ps.subIndex);
@@ -75,10 +97,14 @@ export function drawJianpuOverlay(grp: Group, sys: Sys, st: SysStaff, m: Measure
     }
   }
   drawJpBeams(eng, grpJp, md);
+  if (fixedKey && !inlineKey) {
+    const fixedKeyY = Math.min(inkBounds(grpJp).top, -st.harmonyY);
+    drawJpKey(eng, grp, m, ps, st, fixedKeyY);
+  }
 }
 
 /** 这个音在简谱层要印的临时记号：语义层按旋律延续算好的（`Degree.accidental`），不照搬 MusicXML 的 <accidental>。 */
-function accidentalOf(ch: ChordLayout, n: NoteLayout, subStaff: number): number | null {
+function accidentalOf(ch: ChordLayout, n: NoteLayout, subStaff: number): Accidental | null {
   // 与 `drawColumn` 同一组条件：不画数字的音（slash、cue）也不印升降号
   if (ch.rest || ch.slash || ch.cue || n.staff !== subStaff || !n.visible || !n.jpMelody || n.x < 0) return null;
   return n.jpAccidental();
@@ -86,17 +112,16 @@ function accidentalOf(ch: ChordLayout, n: NoteLayout, subStaff: number): number 
 
 /** 临时记号：画法与定位走公共那一份（engrave/accidental.ts：csym 字形、贴数字墨迹盒左缘）。
  *  数字的落点与 `drawColumn` 同一套（倚音缩小并上移，升降号跟着它的数字走）。 */
-function drawAccidental(eng: MixedOptions, col: Group, md: PartMeasureLayout, ch: ChordLayout, n: NoteLayout, alt: number): void {
+function drawAccidental(eng: MixedOptions, col: Group, md: PartMeasureLayout, ch: ChordLayout, n: NoteLayout, kind: Accidental): void {
   const font = eng.mixFont;
   const str = String(n.number());
   const row = ch.grace ? graceRow(eng, md, ch) : mainRow(eng);
   const digit = { font, text: str, x: n.cx(eng.meta) - font.measureText(str) / 2, y: row.y, scale: row.scale };
-  const kind = alt > 0 ? "sharp" : alt < 0 ? "flat" : "natural";
   col.add(new AccidentalGlyph(kind, digit, { music: eng.musicFont, color: BLACK, meta: eng.meta, kind: eng.accidentalStyle, scale: eng.accidentalScale }).item);
 }
 
 /** 一个音的数字、八度点、增时线或附点（render.cpp::drawNotesJianPu）。 */
-function drawColumn(eng: MixedOptions, col: Group, md: PartMeasureLayout, ch: ChordLayout, n: NoteLayout, subStaff: number): void {
+function drawColumn(eng: MixedOptions, col: Group, md: PartMeasureLayout, ch: ChordLayout, n: NoteLayout, subStaff: number, measureInk = false): void {
   if (ch.slash) return;
   if (n.staff !== subStaff) return;
   if (!n.visible) return;
@@ -112,7 +137,8 @@ function drawColumn(eng: MixedOptions, col: Group, md: PartMeasureLayout, ch: Ch
     if (ch.dur.compareTo(mif.dur) === 0) measureRest = true;
   }
 
-  if (measureRest) {
+  const dynamic = eng.jianpuPadParts?.has(md.part.score.parts.indexOf(md.part));
+  if (measureRest && !dynamic) {
     x = mif.dataPos + 5;
     // 宽小节再右移 10（render.cpp:834-839）。
     const dataWidth = mif.dataEnd - mif.dataPos;
@@ -131,15 +157,18 @@ function drawColumn(eng: MixedOptions, col: Group, md: PartMeasureLayout, ch: Ch
   // 数字与它那一摞的落点（倚音缩小、整块抬到主音那一摞之上，见 graceRow）
   const row = ch.grace ? graceRow(eng, md, ch) : mainRow(eng);
   const ypos = row.y;
+  const digit = textAt(str, font, ch.grace ? 0 : x, ch.grace ? 0 : ypos);
   if (ch.grace) {
     const g = new Group();
+    g.classes.add(JIANPU_DIGIT);
     const mtx = new Matrix33();
     mtx.setAffine([row.scale, 0, 0, row.scale, x, ypos]);
     g.matrix = mtx;
-    g.add(textAt(str, font, 0, 0));
+    g.add(digit);
     col.add(g);
   } else {
-    col.add(textAt(str, font, x, ypos));
+    digit.classes.add(JIANPU_DIGIT);
+    col.add(digit);
   }
 
   // 八度点：**实心矢量圆**，落点走公共那一份（engrave/stack.ts：墨迹到墨迹等距，低音点挂在减时线之下），
@@ -155,6 +184,7 @@ function drawColumn(eng: MixedOptions, col: Group, md: PartMeasureLayout, ch: Ch
   }
 
   if (ch.noteType.compareTo(new Fraction(1)) > 0) {
+    if (measureInk) return; // 增时线的落点取时值终点，横向余量由节奏槽预留。
     // 长于四分音符：增时线（休止写 0）
     const end = ch.dur.plus(ch.offset);
     const endPos = mif.getEntPos(end);
@@ -177,6 +207,19 @@ function drawColumn(eng: MixedOptions, col: Group, md: PartMeasureLayout, ch: Ch
       col.add(jpDot(p.cx, p.cy, row.st.dotRadius, BLACK));
     }
   }
+}
+
+/** Engrave the beat-local column at its trial x; measure exactly the glyphs that will be painted. */
+export function jianpuColumnReach(eng: MixedOptions, n: NoteLayout) {
+  const ch = n.chord;
+  const col = new Group();
+  const x = n.x;
+  if (ch.grace) n.x = 0; // 倚音尚未落位，用相对符头原点的墨迹量间距。
+  const alt = accidentalOf(ch, n, 0);
+  if (alt !== null) drawAccidental(eng, col, ch.measure, ch, n, alt);
+  drawColumn(eng, col, ch.measure, ch, n, 0, true);
+  n.x = x;
+  return inkBounds(col);
 }
 
 const textAt = (text: string, font: Font, x: number, y: number): TextFrame => textItem(text, font, BLACK, x, y);
@@ -258,14 +301,7 @@ function drawGraceHook(eng: MixedOptions, container: Group, md: PartMeasureLayou
 }
 
 /** Draw time signature for jp/mixed staff（render.cpp::drawTime Mixed branch）。 */
-function drawJpTimeSignature(
-  eng: MixedOptions,
-  container: Group,
-  mif: MeasureLayout,
-  ps: PartStaff,
-  x: number,
-): void {
-  const time = ps.getTime(mif.offset);
+export function jianpuTimeSignature(eng: MixedOptions, time: ReturnType<PartStaff["getTime"]>, x = 0): Group {
   const staffHeight = eng.mixStaffHeight;
   const font = eng.mixFont;
 
@@ -298,8 +334,7 @@ function drawJpTimeSignature(
     grp.add(top);
     grp.add(bottom);
     grp.add(rule);
-    container.add(grp);
-    return;
+    return grp;
   }
 
   // 拍号走公共那一份（engrave/timesig.ts::TimeSigGlyph）：两个数字**横向居中**于分数线，
@@ -331,7 +366,15 @@ function drawJpTimeSignature(
     item.y += staffHeight;
     grp.add(item);
   }
-  container.add(grp);
+  return grp;
+}
+
+/** ASCII accidentals also render directly in PDF standard fonts. */
+export function fixedJianpuKey(eng: MixedOptions, key: Key) {
+  const spelling = keySpelling(key, "mode");
+  const minor = key.mode === "minor" || key.mode === "aeolian";
+  const tonic = spelling.replace(/^([#b])([A-G])$/, "$2$1");
+  return { label: "1=C [" + tonic + (minor ? "m" : "") + "]", font: eng.jpKeyJianpuFont ? eng.jianpuFont : eng.mixFont };
 }
 
 /** Draw jianpu key indicator「1=X」for jp/mixed staff（render.cpp::drawKey JianPu/Mixed 分支）。 */
@@ -341,6 +384,7 @@ function drawJpKey(
   mif: MeasureLayout,
   ps: PartStaff,
   st: SysStaff,
+  fixedKeyY?: number,
 ): void {
   const key = ps.getKey(mif.offset);
 
@@ -363,6 +407,13 @@ function drawJpKey(
   // 画法走公共那一份（engrave/keysig.ts）：升降号是 csym 字形（render.cpp::drawKey 的
   // accidentalSym(acc, true)），写在音名之前并抬高。
   const jpFont = eng.jpKeyJianpuFont ? eng.jianpuFont : eng.mixFont;
+  if (fixedKeyY !== undefined) {
+    const { label } = fixedJianpuKey(eng, key);
+    const ink = jpFont.charBound(label);
+    x = Math.max(-ink.left, x - (center ? ink.width / 2 : 0));
+    container.add(textAt(label, jpFont, x, fixedKeyY - mainRow(eng).st.gap - ink.bottom));
+    return;
+  }
   const k = new KeyLabel("1", keyNameOfFifths(key.fifths), {
     font: jpFont,
     music: eng.musicFont,

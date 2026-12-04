@@ -6,6 +6,8 @@ import { Fraction } from "../common/fraction";
 import { Font } from "../pagetree/font";
 import { GlyphCodes, type MetaData } from "../smufl/smufl";
 import { xmlPos } from "../model/xmlsurface";
+import { fixedJianpuKey, jianpuColumnReach, jianpuTimeSignature } from "./jianpuoverlay";
+import { inkBounds } from "./ink";
 import {
   BarGlyph,
   Encoder,
@@ -26,6 +28,7 @@ import {
   Tuplet,
   ARPEGGIO_RESERVE,
   arcExtent,
+  keyChangeWidthCalc,
   slurEnds,
   smuflBottom,
   smuflTop,
@@ -204,6 +207,7 @@ type Slot = {
   tight: number;
 };
 const slotCache = new WeakMap<StaffLayout, Slot[][]>();
+const graceOffsets = new WeakMap<ChordLayout, number>();
 
 /** 某小节内所有声部音符的节奏槽：offset(measure-relative) → 自然累计 x + 该 offset 的槽宽。
  *  槽宽按时值给，但至少放得下挂在这一拍上的歌词（各段取最宽）与和弦符号——否则字挤在一起。 */
@@ -224,6 +228,8 @@ function autoMeasureSlots(score: StaffLayout, mi: number): Slot[] {
   const lyricTail = new Map<string, number>();
   /** 只算和弦符号要的槽宽（连音段里歌词按各自的行另算） */
   const harmAt = new Map<string, number>();
+  const jpReach = new Map<string, { left: number; right: number; dashHalf: number; count: number }>();
+  const inlineAttrWidth = new Map<string, number>();
   const harms: { t: number; w: number }[] = [];
   const minText = (key: string, w: number) => textAt.set(key, Math.max(textAt.get(key) ?? 0, w));
   const minHarm = (key: string, w: number) => {
@@ -232,9 +238,19 @@ function autoMeasureSlots(score: StaffLayout, mi: number): Slot[] {
   };
   const eng = score.options;
   const harmFont = new Font(eng.wordFont, eng.harmonySize / score.scaling);
+  const inkByStaff = new Map<string, { offset: Fraction; left: number; ink: number }[]>();
+  const reach = entryReach(score, mi, inkByStaff);
   for (const part of score.parts) {
     const md = part.measures[mi];
     if (!md) continue;
+    for (const staff of part.staves) {
+      for (const { offset, width } of staff.inlineAttributes(md.measureInfo)) {
+        const key = offset.toString();
+        inlineAttrWidth.set(key, Math.max(inlineAttrWidth.get(key) ?? 0, width));
+        if (!durAt.has(key)) durAt.set(key, { offset, dur: 0 });
+      }
+    }
+    const dynamic = eng.jianpuPadParts?.has(score.parts.indexOf(part));
     for (const ch of md.chords) {
       if (ch.grace) continue;
       const key = ch.offset.toString();
@@ -243,9 +259,31 @@ function autoMeasureSlots(score: StaffLayout, mi: number): Slot[] {
       // 同 offset 多声部/和弦取最短时值定间距（较密者主导）。
       if (!prev || dq < prev.dur) durAt.set(key, { offset: ch.offset, dur: dq });
       // 倚音要的地方：前倚音占这个音**前面**那一截，后倚音占它后面那一截
-      const nb = gracesOf(md, ch, false).length, na = gracesOf(md, ch, true).length;
-      const lead = nb ? nb * AUTO_GRACE_STEP + AUTO_GRACE_GAP : 0;
-      const tail = na ? na * AUTO_GRACE_STEP + AUTO_GRACE_GAP : 0;
+      const reserveGraces = (after: boolean): number => {
+        const group = gracesOf(md, ch, after);
+        if (!group.length) return 0;
+        if (!dynamic) return group.length * AUTO_GRACE_STEP + AUTO_GRACE_GAP;
+        if (!after) group.reverse();
+        const direction = after ? 1 : -1;
+        let distance = AUTO_GRACE_GAP;
+        let outerReach = 0;
+        const column = (c: ChordLayout) => {
+          const note = c.notes.find((n) => n.jpMelody && n.staff === 0);
+          return note && jianpuColumnReach(eng, note);
+        };
+        const mainInk = column(ch);
+        if (mainInk && !mainInk.isEmpty) outerReach = after ? mainInk.right : -mainInk.left;
+        for (const grace of group) {
+          const ink = column(grace);
+          const innerReach = !ink || ink.isEmpty ? 0 : after ? -ink.left : ink.right;
+          distance += Math.max(AUTO_GRACE_STEP, outerReach + innerReach + AUTO_ACC_CLEAR - (grace === group[0] ? AUTO_GRACE_GAP : 0));
+          graceOffsets.set(grace, direction * distance);
+          outerReach = !ink || ink.isEmpty ? 0 : after ? ink.right : -ink.left;
+        }
+        return distance + Math.max(0, outerReach) + AUTO_ACC_CLEAR;
+      };
+      const lead = reserveGraces(false);
+      const tail = reserveGraces(true);
       if (lead) graceLead.set(key, Math.max(graceLead.get(key) ?? 0, lead));
       if (tail) graceTail.set(key, Math.max(graceTail.get(key) ?? 0, tail));
     }
@@ -299,19 +337,52 @@ function autoMeasureSlots(score: StaffLayout, mi: number): Slot[] {
   }
   const slots: Slot[] = [];
   /** 各谱表（声部:谱表）逐拍位的墨迹：压缩的最小宽按同一谱表相邻两个音算（左手的附点不该撑宽右手的十六分音符槽） */
-  const inkByStaff = new Map<string, { offset: Fraction; left: number; ink: number }[]>();
-  const reach = entryReach(score, mi, inkByStaff);
+  for (const pi of eng.jianpuPadParts ?? []) {
+    const md = score.parts[pi]?.measures[mi];
+    if (!md) continue;
+    for (const ch of md.chords) {
+      if (ch.grace) continue;
+      for (const n of ch.notes) {
+        if (!n.jpMelody || n.staff !== 0) continue;
+        const ink = jianpuColumnReach(eng, n);
+        if (ink.isEmpty) continue;
+        const key = ch.offset.toString();
+        const r = jpReach.get(key) ?? { left: 0, right: 0, dashHalf: 0, count: 0 };
+        r.left = Math.min(r.left, ink.left);
+        r.right = Math.max(r.right, ink.right);
+        const count = ch.measureRest ? md.measureInfo.dur.numerator : ch.dur.toInt();
+        if (ch.noteType.toFloat() > 1 && count > 1) {
+          const dash = eng.mixFont.charBound(ch.rest ? "0" : "-");
+          r.dashHalf = Math.max(r.dashHalf, ch.rest ? dash.width / 2 : (dash.width + dash.height) / 2);
+          r.count = Math.max(r.count, count);
+        }
+        jpReach.set(key, r);
+      }
+    }
+    for (const lyric of md.lyrics) {
+      if (lyric.empty) continue;
+      const key = lyric.offset.toString();
+      const r = jpReach.get(key) ?? { left: 0, right: 0, dashHalf: 0, count: 0 };
+      const prefix = lyric.prefix ? lyric.font.run(lyric.prefix, lyric.compress).width + lyric.font.size * 0.3 : 0;
+      r.left = Math.min(r.left, lyric.xOffset - prefix);
+      r.right = Math.max(r.right, lyric.xOffset + lyric.width);
+      jpReach.set(key, r);
+    }
+  }
   /** 拍位上的音往左伸出去的那截（临时记号、左翻符头），带上离前面东西的净空；没有就是 0 */
   const leadAt = (key: string): number => {
-    const l = -(reach.get(key)?.left ?? 0);
+    const l = -Math.min(reach.get(key)?.left ?? 0, jpReach.get(key)?.left ?? 0);
     return l > 0 ? l + AUTO_ACC_CLEAR : 0;
   };
   // 首音带前倚音：整串往右让出那截；首音的临时记号也让出来（从前升号贴着小节线）
-  let nat = entries.length ? (graceLead.get(entries[0]!.offset.toString()) ?? 0) + leadAt(entries[0]!.offset.toString()) : 0;
-  /** 后倚音与**下一个音的前倚音**要的那截（倚音不挤占音符之间的节奏距离） */
-  const gracesAfter = (k: number): number => {
+  const first = entries[0]?.offset.toString();
+  let nat = first === undefined ? 0 : (graceLead.get(first) ?? 0) + leadAt(first) + (inlineAttrWidth.get(first) ?? 0);
+  /** 本拍后倚音，以及下一拍的前倚音、谱号和调号的留白。 */
+  const extraAfter = (k: number): number => {
     const next = entries[k + 1];
-    return (graceTail.get(entries[k]!.offset.toString()) ?? 0) + (next ? graceLead.get(next.offset.toString()) ?? 0 : 0);
+    const nextKey = next?.offset.toString();
+    const beforeNext = nextKey === undefined ? 0 : (graceLead.get(nextKey) ?? 0) + (inlineAttrWidth.get(nextKey) ?? 0);
+    return (graceTail.get(entries[k]!.offset.toString()) ?? 0) + beforeNext;
   };
   /** 这个槽至少要多宽：本拍位的墨迹右缘 + 下一个音的临时记号那截（槽宽按时值给时，短音后面跟着带升号的音会压上去） */
   const inkNeed = (k: number): number => {
@@ -319,6 +390,19 @@ function autoMeasureSlots(score: StaffLayout, mi: number): Slot[] {
     if (!next) return 0;
     const lead = leadAt(next.offset.toString());
     return lead ? (reach.get(entries[k]!.offset.toString())?.right ?? 0) + lead : 0;
+  };
+  const jianpuNeed = (k: number): number => {
+    const here = jpReach.get(entries[k]!.offset.toString());
+    const next = entries[k + 1];
+    const there = next && jpReach.get(next.offset.toString());
+    if (!here && !there) return 0;
+    const leftOfNext = -(there?.left ?? 0);
+    const reach = (here?.right ?? 0) + leftOfNext + AUTO_ACC_CLEAR;
+    if (!here?.count) return reach;
+    // Each dash has one more subdivision before the next onset. Reserve a
+    // full subdivision for its ink and the next column's left overhang.
+    const dashGap = Math.max(here.dashHalf * 2, here.dashHalf + leftOfNext);
+    return Math.max(reach, here.count * (dashGap + AUTO_ACC_CLEAR));
   };
   const spans = tupletSpans(score, mi);
   for (let k = 0; k < entries.length; k++) {
@@ -329,8 +413,15 @@ function autoMeasureSlots(score: StaffLayout, mi: number): Slot[] {
       // 逐拍位累加槽宽的话，三连音八分（0、⅓、⅔）与另一声部的普通八分（0、½）合成四个槽，三个音排得一疏一密
       let j = k;
       while (j + 1 < entries.length && entries[j + 1]!.offset.compareTo(span.e) < 0) j++;
-      const w = tupletSpanWidth(score, mi, span, entries.slice(k, j + 2).map((x) => x.offset), (i) => gracesAfter(k + i), harmAt);
+      let w = tupletSpanWidth(score, mi, span, entries.slice(k, j + 2).map((x) => x.offset), (i) => extraAfter(k + i), harmAt);
       const s = span.s.toFloat(), len = span.e.toFloat() - s;
+      if (jpReach.size) {
+        for (let i = k; i <= j; i++) {
+          const end = Math.min(entries[i + 1]?.offset.toFloat() ?? span.e.toFloat(), span.e.toFloat());
+          const duration = end - entries[i]!.offset.toFloat();
+          if (duration > 0) w = Math.max(w, (jianpuNeed(i) + extraAfter(i)) * len / duration);
+        }
+      }
       const x0 = nat;
       for (let i = k; i <= j; i++) {
         const at = x0 + (w * (entries[i]!.offset.toFloat() - s)) / len;
@@ -339,7 +430,7 @@ function autoMeasureSlots(score: StaffLayout, mi: number): Slot[] {
       }
       // 组尾之后：组尾正好是下一个拍位就落在段末；不是（另一声部的长音跨过组尾）就照常按末音的槽宽再取大
       const last = slots[slots.length - 1]!;
-      const tail = Math.max(autoSlotWidth(entries[j]!.dur), textAt.get(entries[j]!.offset.toString()) ?? 0) + gracesAfter(j);
+      const tail = Math.max(autoSlotWidth(entries[j]!.dur), textAt.get(entries[j]!.offset.toString()) ?? 0) + extraAfter(j);
       nat = Math.max(x0 + w, last.nat + tail);
       last.slot = last.min = last.hard = last.tight = nat - last.nat;
       k = j;
@@ -347,14 +438,16 @@ function autoMeasureSlots(score: StaffLayout, mi: number): Slot[] {
     }
     const key = e.offset.toString();
     const text = textAt.get(key) ?? 0;
-    const ink = inkNeed(k);
-    const slot = Math.max(autoSlotWidth(e.dur), text, ink) + gracesAfter(k);
+    const jp = jianpuNeed(k);
+    const ink = Math.max(inkNeed(k), jp);
+    const extra = extraAfter(k);
+    const slot = Math.max(autoSlotWidth(e.dur), text, ink) + extra;
     const harm = harmAt.get(key) ?? 0;
     const tail = lyricTail.get(key);
     // 墨迹（符头、附点、符尾、临时记号）在下面按各谱表相邻两个音另算（`inkByStaff`）
-    const min = Math.min(slot, Math.max(SQUEEZE_MIN_SLOT, harm, tail === undefined ? 0 : tail + AUTO_LYRIC_SPACE) + gracesAfter(k));
-    const hard = Math.min(min, Math.max(HARD_MIN_SLOT, harm, tail === undefined ? 0 : tail + HARD_LYRIC_SPACE) + gracesAfter(k));
-    const tight = Math.min(hard, Math.max(TIGHT_MIN_SLOT, harm, tail ?? 0) + gracesAfter(k));
+    const min = Math.min(slot, Math.max(SQUEEZE_MIN_SLOT, jp, harm, tail === undefined ? 0 : tail + AUTO_LYRIC_SPACE) + extra);
+    const hard = Math.min(min, Math.max(HARD_MIN_SLOT, jp, harm, tail === undefined ? 0 : tail + HARD_LYRIC_SPACE) + extra);
+    const tight = Math.min(hard, Math.max(TIGHT_MIN_SLOT, jp, harm, tail ?? 0) + extra);
     slots.push({ offset: e.offset, nat, slot, min, hard, tight });
     nat += slot;
   }
@@ -650,7 +743,9 @@ function autoLead(score: StaffLayout, mi: number): number {
       if (mi === 0 || ps.timeChange(mif.offset)) time = Math.max(time, timeSigWidthCalc(ps.getTime(mif.offset), score.options.meta));
     }
   }
-  return 5 + 32 + key + time + AUTO_ATTR_GAP;
+  const keyEnd = 5 + 32 + key;
+  const pad = fixedHeaderPadding(score, mif, keyEnd, time);
+  return keyEnd + pad.key + time + pad.time + AUTO_ATTR_GAP;
 }
 
 /** 行中（不在行首）的转调、转拍号要占的宽：`layoutAttr` 从数据区里扣，自然宽不算它的话，那一小节留给音符的地方
@@ -669,7 +764,33 @@ function midAttrWidth(score: StaffLayout, mi: number): number {
       if (ps.timeChange(mif.offset)) time = Math.max(time, timeSigWidthCalc(ps.getTime(mif.offset), score.options.meta));
     }
   }
-  return key + time;
+  const pad = fixedHeaderPadding(score, mif, 5 + key, time);
+  return key + pad.key + time + pad.time;
+}
+
+function fixedHeaderPadding(score: StaffLayout, mif: MeasureLayout, keyEnd: number, timeWidth: number) {
+  const eng = score.options;
+  let headerWidth = 0;
+  let timeLeft = 0;
+  let timeRight = 0;
+  if (eng.solfegeMode === "fixed" && eng.showKeyChangeJp) {
+    for (const pi of eng.jianpuPadParts ?? []) {
+      const ps = score.parts[pi]?.staves[0];
+      if (!ps || (mif.index !== 0 && !ps.keyChange(mif.offset))) continue;
+      const { label, font } = fixedJianpuKey(eng, ps.getKey(mif.offset));
+      headerWidth = Math.max(headerWidth, font.charBound(label).width);
+      if (ps.timeChange(mif.offset)) {
+        const box = inkBounds(jianpuTimeSignature(eng, ps.getTime(mif.offset)));
+        timeLeft = Math.min(timeLeft, box.left);
+        timeRight = Math.max(timeRight, box.right);
+      }
+    }
+  }
+  if (!headerWidth) return { key: 0, time: 0 };
+  return {
+    key: Math.max(0, Math.ceil(headerWidth - timeLeft + AUTO_ACC_CLEAR - keyEnd)),
+    time: Math.max(0, Math.ceil(timeRight - timeWidth + AUTO_ACC_CLEAR)),
+  };
 }
 
 /** 折行后拉伸每个 system 的小节宽度以铺满页宽（末行保持自然宽，不拉伸）。 */
@@ -689,7 +810,7 @@ function autoJustifySystems(score: StaffLayout): void {
     const attrSum = attr.reduce((a, b) => a + b, 0);
     let scale = Math.max(0, avail - attrSum) / sum;
     // 源文写明的硬断点（`hardBreaks`）过满的行也照源谱版面档压
-    if (score.keepBreaks || (score.hardBreaks && scale < 1)) {
+    if (score.keepBreaks || ((score.hardBreaks || score.options.jianpuPadParts?.size) && scale < 1)) {
       justifySourceSystem(score, sys, avail, attr);
       continue;
     }
@@ -745,7 +866,8 @@ function justifySourceSystem(score: StaffLayout, sys: Sys, avail: number, attr: 
   const shrink = lead - leadOf(sq);
   ws.forEach((w, k) => {
     squeezeOf.set(sys.measures[k]!, sq);
-    set(k, (sq.mode === 4 ? (w * Math.max(0, room + shrink)) / (sumW || 1) : w) - (k === 0 ? shrink : 0));
+    const compressBelowMinimum = sq.mode === 4 && !score.options.jianpuPadParts?.size;
+    set(k, (compressBelowMinimum ? (w * Math.max(0, room + shrink)) / (sumW || 1) : w) - (k === 0 ? shrink : 0));
   });
 }
 
@@ -814,6 +936,12 @@ function autoPlaceNotes(score: StaffLayout): void {
     for (const part of score.parts) {
       const md = part.measures[i];
       if (!md) continue;
+      for (const staff of part.staves) {
+        for (const { offset } of staff.inlineAttributes(mif)) {
+          const x = xOf.get(offset.toString());
+          if (x !== undefined) mif.entPos.set(offset, x);
+        }
+      }
       for (const ch of md.chords) {
         if (ch.grace) continue;
         const x = xOf.get(ch.offset.toString());
@@ -824,10 +952,12 @@ function autoPlaceNotes(score: StaffLayout): void {
         // 倚音挨着主音排：前倚音在左、由近到远一个一个往左数，后倚音在右（地方在槽宽里留过了）
         const before = gracesOf(md, ch, false);
         before.forEach((g, k) => {
-          for (const nt of g.notes) nt.x = x - AUTO_GRACE_GAP - (before.length - k) * AUTO_GRACE_STEP;
+          const offset = graceOffsets.get(g) ?? -AUTO_GRACE_GAP - (before.length - k) * AUTO_GRACE_STEP;
+          for (const nt of g.notes) nt.x = x + offset;
         });
         gracesOf(md, ch, true).forEach((g, k) => {
-          for (const nt of g.notes) nt.x = x + AUTO_GRACE_GAP + (k + 1) * AUTO_GRACE_STEP;
+          const offset = graceOffsets.get(g) ?? AUTO_GRACE_GAP + (k + 1) * AUTO_GRACE_STEP;
+          for (const nt of g.notes) nt.x = x + offset;
         });
       }
       // NoteEntry（加线/附点/临时记号）在解析期 layoutNotes 时按未定位的 x(-1) 算过一次，
@@ -1302,7 +1432,10 @@ function layoutAttr(score: StaffLayout): void {
     let xpos = 5;
     if (hasClef) { mif.clefPos = xpos; xpos += 32; }
     if (hasKey || keyChange) { mif.keyPos = xpos; xpos = Math.trunc(xpos + keyWidth); }
+    const pad = fixedHeaderPadding(score, mif, xpos, timeWidth);
+    xpos += pad.key;
     if (timeChange) { mif.timePos = xpos; xpos = Math.trunc(xpos + timeWidth); }
+    xpos += pad.time;
     if (mif.forward && nsys) { mif.leftBarlinePos = xpos + 20; xpos += 30; }
     mif.dataPos = xpos;
     mif.dataEnd = mif.width;
@@ -1344,19 +1477,6 @@ function layoutAttr(score: StaffLayout): void {
       mif.dataEnd -= blw;
     }
   }
-}
-
-function keyChangeWidthCalc(cancel: number, key: number): number {
-  let res = 5;
-  if (cancel * key < 0) {
-    res += (Math.abs(cancel) + Math.abs(key)) * 10;
-  } else {
-    res += Math.max(Math.abs(key), Math.abs(cancel)) * 10;
-    if (Math.abs(cancel) > 0 && Math.abs(key) > 0 && Math.sign(cancel) !== Math.sign(key)) {
-      res += Math.min(Math.abs(key), Math.abs(cancel)) * 10;
-    }
-  }
-  return res;
 }
 
 /** parser.cpp::timeChangeWidth：分子、分母各自逐位累加 timeSigN 字形 bbox 宽（TimeSig::width），取大者。 */

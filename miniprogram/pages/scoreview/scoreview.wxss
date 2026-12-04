@@ -69,6 +69,14 @@ button.seg-btn.seg-active {
     color: #ffffff;
 }
 
+.solfege-switch {
+    display: flex;
+    gap: 4rpx;
+    padding: 4rpx;
+    border-radius: 18rpx;
+    background: #f3e5de;
+}
+
 button.font-btn {
     width: 64rpx;
     min-width: 64rpx;
@@ -196,6 +204,46 @@ button.export-button {
     left: 0;
     width: 100%;
     pointer-events: none;
+}
+
+.note-popup {
+    position: absolute;
+    z-index: 1;
+    right: 16rpx;
+    bottom: 16rpx;
+    max-width: calc(100% - 32rpx);
+    box-sizing: border-box;
+    padding: 14rpx 18rpx;
+    border: 1rpx solid #e8d6c9;
+    border-radius: 18rpx;
+    background: #fffaf6;
+    color: #71362b;
+    box-shadow: 0 4rpx 16rpx rgba(113, 54, 43, 0.14);
+    font-size: 24rpx;
+}
+
+.note-popup-top {
+    top: 16rpx;
+    bottom: auto;
+}
+
+.note-heading,
+.note-solfege,
+.note-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8rpx 16rpx;
+}
+
+.note-pitch {
+    font-size: 34rpx;
+    font-weight: 700;
+}
+
+.note-actions {
+    justify-content: flex-end;
+    margin-top: 10rpx;
 }
 
 .fallback-scroll {

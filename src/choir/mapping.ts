@@ -102,10 +102,11 @@ export function projectChoir(
       nm.duration = Math.max(m.duration ?? 0, ...m.elements.map((e, i) => starts[i] + (e.kind === "chord" && e.grace ? 0 : e.duration?.divisions ?? 0)));
       const attrs = (a: NonNullable<Measure["attrs"]>) => {
         delete a.staves;
-        a.clefs = a.clefs?.filter(c => (c.staff ?? 1) === binding.staff).map(c => ({ ...c, staff: 1 }));
+        const clefs = a.clefs?.filter(c => (c.staff ?? 1) === binding.staff);
+        if (clefs?.length) a.clefs = clefs.map(c => ({ ...c, staff: 1 }));
+        else delete a.clefs;
       };
       if (nm.attrs) attrs(nm.attrs);
-      nm.laterAttrs?.forEach(a => attrs(a.attrs));
       // Resolve direction anchors before filtering notes; divisions remain unchanged.
       nm.directions = (m.directions ?? []).filter(d => (d.staff === undefined || d.staff === binding.staff) && (d.voice === undefined || d.voice === binding.voice)).map(d => {
         const k = d.afterElements ?? 0, prev = k > 0 ? m.elements[k - 1] : undefined;
@@ -117,7 +118,6 @@ export function projectChoir(
         const k = after ?? 0, prev = k > 0 ? m.elements[k - 1] : undefined;
         return prev ? starts[k - 1] + (prev.kind === "chord" && prev.grace ? 0 : prev.duration?.divisions ?? 0) : 0;
       };
-      nm.laterAttrs = nm.laterAttrs?.map(a => ({ ...a, afterElements: 0, onset: anchorTime(a.afterElements, a.onset) }));
       // Middle barlines only have an element-count anchor. Relocate after notes are selected below.
       let end = 0;
       m.elements.forEach((e, ei) => {
@@ -147,6 +147,16 @@ export function projectChoir(
         links.push({ role, derivedId: c.id, sourceId: e.id, noteIndex: ni, measure: mi, entry: ei, signature: chordSignature(e), revision });
         nm.elements.push(c);
       });
+      if (nm.laterAttrs) {
+        nm.laterAttrs = nm.laterAttrs.flatMap(la => {
+          attrs(la.attrs);
+          if (!Object.keys(la.attrs).length) return [];
+          const onset = anchorTime(la.afterElements, la.onset);
+          const afterElements = nm.elements.filter(c => (c.onset ?? 0) < onset).length;
+          return [{ ...la, afterElements, onset }];
+        });
+        if (!nm.laterAttrs.length) delete nm.laterAttrs;
+      }
       nm.barlines = nm.barlines?.map(b => {
         if (b.location !== "middle") return b;
         const at = anchorTime(b.afterElements, undefined);

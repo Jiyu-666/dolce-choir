@@ -300,7 +300,7 @@ function sanitizeFileName(name) {
   return clean || 'score';
 }
 
-function savePdfToWechatFs(bytes, title, view, customFileName) {
+function savePdfToWechatFs(bytes, title, view, customFileName, beforeWrite) {
   if (typeof wx === 'undefined' || typeof wx.getFileSystemManager !== 'function') {
     const err = new Error('当前环境不支持文件系统，无法保存 PDF');
     err.code = 'SCORE_PDF_NO_FS';
@@ -315,6 +315,11 @@ function savePdfToWechatFs(bytes, title, view, customFileName) {
   const fname = customFileName || `${sanitizeFileName(title)}-${view}.pdf`;
   const filePath = `${dir}/${fname}`;
   const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  if (beforeWrite?.() === false) {
+    const err = new Error('PDF write cancelled');
+    err.code = 'SCORE_PDF_WRITE_CANCELLED';
+    throw err;
+  }
   fs.writeFileSync(filePath, ab, 'binary');
   return filePath;
 }
@@ -328,7 +333,9 @@ function savePdfToWechatFs(bytes, title, view, customFileName) {
  *   widthPt?: number, heightPt?: number, marginsPt?: number[],
  *   fontSize?: number, choirLayout?: object, hiddenParts?: number[]|Set<number>,
  *   jianpuParts?: number|number[], saveToFile?: boolean, fileName?: string,
- *   rasterizeTextSpan?: Function
+ *   solfegeMode?: 'movable'|'fixed', pianoPartIds?: string[], showPiano?: boolean,
+ *   focusPartIndices?: number[], hiddenParts?: Set<number>|number[],
+ *   rasterizeTextSpan?: Function, beforeWrite?: () => boolean | void
  * }
  * @returns Promise<{ bytes: Uint8Array, pageCount: number, view: 'staff'|'mixed', title: string, filePath?: string, overlaps: Array }>
  */
@@ -621,11 +628,13 @@ async function exportScorePdf(sourceOrDoc, options) {
     pageCount: layoutResult.pageCount,
     view: layoutResult.view,
     title,
+    solfegeMode: layoutResult.solfegeMode,
     overlaps: layoutResult.overlaps || [],
+    jianpuOverlaps: layoutResult.jianpuOverlaps || [],
   };
 
   if (opts.saveToFile) {
-    result.filePath = savePdfToWechatFs(bytes, title, layoutResult.view, opts.fileName);
+    result.filePath = savePdfToWechatFs(bytes, title, layoutResult.view, opts.fileName, opts.beforeWrite);
   }
   return result;
 }

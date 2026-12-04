@@ -394,6 +394,7 @@ function layoutFullScoreWithCore(core, sourceOrDoc, options) {
     ? opts.heightPt
     : (opts.pageMode === 'paged' ? Math.max(360, opts.pageHeightPt || Math.round(widthPt * Math.SQRT2)) : null);
   const choirLayout = opts.choirLayout || choirLayoutForFontSize(opts.fontSize);
+  const solfegeMode = opts.solfegeMode ?? sourceOrDoc?.solfegeMode ?? 'movable';
 
   const result = core.layoutChoirPages({
     doc,
@@ -406,6 +407,11 @@ function layoutFullScoreWithCore(core, sourceOrDoc, options) {
     staffSizeMm: opts.staffSizeMm,
     lyricPt: opts.lyricPt,
     jianpuParts: opts.jianpuParts,
+    solfegeMode,
+    pianoPartIds: opts.pianoPartIds ?? sourceOrDoc?.pianoPartIds,
+    showPiano: opts.showPiano,
+    focusPartIndices: opts.focusPartIndices,
+    dynamicJianpuSpacing: opts.dynamicJianpuSpacing,
     choirLayout,
     hiddenParts: opts.hiddenParts,
     measureCtx: opts.measureCtx || null,
@@ -414,6 +420,7 @@ function layoutFullScoreWithCore(core, sourceOrDoc, options) {
 
   return {
     ...result,
+    solfegeMode,
     fontSize: Number.isFinite(opts.fontSize) ? opts.fontSize : 28,
     viewportWidth: widthPt,
     pageMode: heightPt === null ? 'scroll' : 'paged',

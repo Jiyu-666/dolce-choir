@@ -42,6 +42,7 @@ function createPianoPlayer(engine) {
   const cache = context ? contextSamples.get(context) : emptyCache();
   const { buffers, pending, queue } = cache;
   const nodes = new Set();
+  let singleNote = null;
 
   /** 是否具备真实采样播放能力（WebAudio + decodeAudioData + base64ToArrayBuffer）。 */
   function supported() {
@@ -95,7 +96,7 @@ function createPianoPlayer(engine) {
   }
 
   /** 调度单个音符。baseAt 为「计划 0 秒」对应的音频绝对时刻。 */
-  function scheduleNote(note, baseAt, gain = 1, fromSeconds = note.startSeconds, accompaniment = false) {
+  function scheduleNote(note, baseAt, gain = 1, fromSeconds = note.startSeconds, accompaniment = false, fadeOnStop = false) {
     const schedule = accompaniment ? engine.scheduleAccompanimentBuffer : engine.scheduleBuffer;
     if (!schedule) return null;
     const key = chooseSampleKey(note.pitch, SAMPLE_KEYS);
@@ -113,12 +114,14 @@ function createPianoPlayer(engine) {
       duration: win.playDuration * rate,
       rate,
       points,
+      fadeOnStop,
     });
     if (node) {
       nodes.add(node);
       const onended = node.onended;
       node.onended = () => {
         nodes.delete(node);
+        if (singleNote === node) singleNote = null;
         if (typeof onended === 'function') onended();
       };
     }
@@ -134,6 +137,19 @@ function createPianoPlayer(engine) {
     return scheduleNote({ startSeconds: 0, endSeconds: 0.6, pitch: midi, velocity: 100 }, at);
   }
 
+  function stopSingleNote(fadeSeconds = 0) {
+    if (singleNote) engine.stopSource(singleNote, fadeSeconds);
+    singleNote = null;
+  }
+
+  function playSingleNote(midi, durationSeconds = 0.85) {
+    if (!Number.isFinite(midi) || !Number.isFinite(durationSeconds) || durationSeconds <= 0) return null;
+    stopSingleNote(0.025);
+    const note = { pitch: midi, velocity: 100, startSeconds: 0, endSeconds: durationSeconds };
+    singleNote = scheduleNote(note, engine.now(), 1, 0, false, true);
+    return singleNote;
+  }
+
   /** 试听整段旋律：一次性把全部音符排到音频时钟上。 */
   function scheduleAll(notes, baseAt, gain) {
     let count = 0;
@@ -145,6 +161,7 @@ function createPianoPlayer(engine) {
   function stopAll() {
     for (const node of nodes) engine.stopSource(node);
     nodes.clear();
+    singleNote = null;
   }
 
   return {
@@ -154,6 +171,8 @@ function createPianoPlayer(engine) {
     scheduleNote,
     scheduleAccompaniment,
     scheduleCue,
+    playSingleNote,
+    stopSingleNote,
     scheduleAll,
     stopAll,
     durationOf: pianoDuration,

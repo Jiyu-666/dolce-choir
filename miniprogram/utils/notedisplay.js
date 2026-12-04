@@ -22,11 +22,20 @@ const ACCIDENTAL_TEXT = {
   'double-flat': 'bb',
 };
 
-function noteDisplay(note) {
+const FIXED_ACCIDENTAL_TEXT = {
+  sharp: '♯',
+  flat: '♭',
+  natural: '♮',
+  'double-sharp': '𝄪',
+  'double-flat': '𝄫',
+};
+
+function noteDisplay(note, solfegeMode) {
   if (note.degree && note.degree.number) {
+    const signs = solfegeMode === 'fixed' ? FIXED_ACCIDENTAL_TEXT : ACCIDENTAL_TEXT;
     return {
       digit: String(note.degree.number),
-      accidental: ACCIDENTAL_TEXT[note.degree.accidental] || '',
+      accidental: signs[note.degree.accidental] || '',
       dotsAbove: Math.max(0, note.degree.octaveShift),
       dotsBelow: Math.max(0, -note.degree.octaveShift),
       dashes: note.shape ? note.shape.sustains : 0,

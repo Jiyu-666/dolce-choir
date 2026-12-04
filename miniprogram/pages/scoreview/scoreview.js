@@ -15,12 +15,13 @@ const { createPianoPlayer } = require('../../utils/piano.js');
 const { RELEASE } = require('../../utils/piano-schedule.js');
 const { speedForBpm, clampPracticeBpm } = require('../../utils/metronome.js');
 const {
+  ROLES,
   layoutScore,
   getScoreCoreSync,
   loadScoreCore,
   layoutFullScore,
 } = require('../../utils/scorelayout.js');
-const { renderVisible, renderVisibleFull } = require('../../utils/scorerender.js');
+const { renderVisible, renderVisibleFull, findHitNoteTarget } = require('../../utils/scorerender.js');
 const { exportScorePdf } = require('../../utils/scorepdf.js');
 
 const FONT_MIN = 20;
@@ -54,6 +55,7 @@ const ZH_UI = {
   layoutFallbackWarning: '五线谱全量排版异常，已临时降级为简略视图',
   fallbackRowPrefix: '第 ',
   fallbackRowSuffix: ' 行',
+  fallbackPiano: '钢琴伴奏已开启。',
 };
 
 const EN_UI = {
@@ -83,6 +85,7 @@ const EN_UI = {
   layoutFallbackWarning: 'Full staff layout failed; degraded to fallback view',
   fallbackRowPrefix: 'Row ',
   fallbackRowSuffix: '',
+  fallbackPiano: 'Piano accompaniment is on.',
 };
 
 function isEnglishBranding(branding) {
@@ -128,6 +131,11 @@ Page({
     view: 'mixed',
     pageMode: 'scroll',
     partScope: 'choir',
+    solfegeMode: 'movable',
+    displayScope: 'all',
+    hasPiano: false,
+    showPiano: true,
+    selectedNote: null,
     choirReady: false,
     hasExtraParts: false,
     pageIndex: 0,
@@ -169,6 +177,8 @@ Page({
     this.fullLayout = null;
     this.legacyLayout = null;
     this.lastExportedPdfPath = '';
+    this.pdfViewVersion = 0;
+    this.pageHidden = false;
     const parsedBpm = opts.bpm !== undefined && opts.bpm !== '' ? Number(opts.bpm) : NaN;
     this.bpm = Number.isFinite(parsedBpm) && parsedBpm > 0 ? parsedBpm : null;
     const initialView = opts.view === 'staff' ? 'staff' : 'mixed';
@@ -196,7 +206,7 @@ Page({
       this.unisonDraft = isUnconfirmedUnisonDraft(model);
       const isDraft = opts.draft === '1' || model.meta?.reviewStatus === 'draft' || this.unisonDraft;
       this.setData({ isDraft, draftCount: model.meta?.lowConfidenceCount || 0 });
-      data = buildScoreData(opts.songId, { allowDraft: isDraft });
+      data = buildScoreData(opts.songId, { allowDraft: isDraft, solfegeMode: this.data.solfegeMode });
     } catch (err) {
       const detail = err && err.code === 'SCORE_MAPPING_REQUIRED'
         ? ui.pendingMapping
@@ -210,7 +220,7 @@ Page({
     this.scoreData = data;
     try {
       this.fullSource = buildFullScoreSource(opts.songId, {
-        partScope: this.data.partScope, allowDraft: this.data.isDraft,
+        partScope: this.data.partScope, allowDraft: this.data.isDraft, solfegeMode: this.data.solfegeMode,
       });
     } catch (err) {
       this.fullSource = null;
@@ -227,6 +237,7 @@ Page({
       practiceParts,
       practicePartIndex,
       hasExtraParts: !!(this.fullSource && this.fullSource.hasExtraParts),
+      hasPiano: this.fullSource?.hasPiano ?? data.hasPiano,
     });
 
     this.relayout();
@@ -247,11 +258,36 @@ Page({
     this.setData({ notice: parts.join('；') });
   },
 
+  scoreViewOptions() {
+    let focusPartIndices;
+    if (this.data.displayScope === 'single' && this.fullSource?.partScope === 'choir') {
+      const selected = ROLES.indexOf(this.highlightRole);
+      focusPartIndices = [selected < 0 ? 0 : selected];
+      this.fullSource.doc.songs[0].parts.forEach((part, index) => {
+        if (this.fullSource.pianoPartIds.includes(part.id)) focusPartIndices.push(index);
+      });
+    }
+    return {
+      view: this.data.view,
+      fontSize: this.data.fontSize,
+      solfegeMode: this.data.solfegeMode,
+      pianoPartIds: this.fullSource?.pianoPartIds,
+      showPiano: this.data.showPiano,
+      focusPartIndices,
+    };
+  },
+
   /** 视图/分页/字号变化必须整体重排：从 ScoreDoc 重新排版，不做局部缩放。 */
   relayout() {
     if (!this.scoreData) return;
+    this.clearSelectedNote();
+    this.pdfViewVersion++;
+    this.lastExportedPdfPath = '';
+    if (this.data.exportedPdfPath) this.setData({ exportedPdfPath: '', exportNotice: '' });
     const ui = this.data.ui || (this.data.branding && this.data.branding.scorePage) || {};
-    const legacy = layoutScore(this.scoreData.roles, {
+    const roles = this.data.displayScope === 'single'
+      ? this.scoreData.roles.filter((part) => part.role === (this.highlightRole || 'S')) : this.scoreData.roles;
+    const legacy = layoutScore(roles, {
       fontSize: this.data.fontSize,
       viewportWidth: this.data.viewportWidth,
     });
@@ -269,8 +305,7 @@ Page({
     if (core && this.fullSource) {
       try {
         const full = layoutFullScore(this.fullSource, {
-          view: this.data.view,
-          fontSize: this.data.fontSize,
+          ...this.scoreViewOptions(),
           viewportWidth: this.data.viewportWidth,
           pageMode: this.data.pageMode,
           pageHeightPt: this.data.viewportHeight,
@@ -363,6 +398,7 @@ Page({
             width: this.data.viewportWidth,
             pageIndex: this.data.pageIndex,
             highlightRole: this.highlightRole,
+            selectedNote: this.selectedNote,
           },
         );
         this.setData({
@@ -395,7 +431,6 @@ Page({
       ? 'staff'
       : 'mixed';
     if (next === this.data.view) return;
-    this.scrollTop = 0;
     this.setData({ view: next, pageIndex: 0 });
     this.relayout();
   },
@@ -412,6 +447,7 @@ Page({
     const maxIdx = Math.max(0, (this.data.pageCount || 1) - 1);
     const next = Math.max(0, Math.min(maxIdx, (this.data.pageIndex || 0) + delta));
     if (next === this.data.pageIndex) return;
+    this.clearSelectedNote();
     this.scrollTop = 0;
     this.setData({ pageIndex: next });
     this.draw();
@@ -421,11 +457,39 @@ Page({
     if (!this.fullSource?.choirReady) return;
     const next = this.data.partScope === 'source' ? 'choir' : 'source';
     try {
-      this.fullSource = buildFullScoreSource(this.data.songId, { partScope: next, allowDraft: this.data.isDraft });
-      this.scrollTop = 0;
-      this.setData({ partScope: next, pageIndex: 0 });
+      this.fullSource = buildFullScoreSource(this.data.songId, {
+        partScope: next, allowDraft: this.data.isDraft, solfegeMode: this.data.solfegeMode,
+      });
+      this.setData({ partScope: next, displayScope: 'all', pageIndex: 0 });
       this.relayout();
     } catch (err) { /* ignore */ }
+  },
+
+  handleSolfegeChange(event) {
+    const mode = event?.currentTarget?.dataset?.mode;
+    if (!this.scoreData || (mode !== 'movable' && mode !== 'fixed') || mode === this.data.solfegeMode) return;
+    this.scoreData = buildScoreData(this.data.songId, { allowDraft: this.data.isDraft, solfegeMode: mode });
+    if (this.fullSource) this.fullSource = { ...this.fullSource, solfegeMode: mode };
+    this.setData({ solfegeMode: mode });
+    this.relayout();
+  },
+
+  handleDisplayScopeToggle() {
+    if (!this.data.choirReady) return;
+    const displayScope = this.data.displayScope === 'single' ? 'all' : 'single';
+    if (this.data.partScope === 'source') {
+      this.fullSource = buildFullScoreSource(this.data.songId, {
+        partScope: 'choir', allowDraft: this.data.isDraft, solfegeMode: this.data.solfegeMode,
+      });
+    }
+    this.setData({ displayScope, partScope: 'choir', pageIndex: 0 });
+    this.relayout();
+  },
+
+  handlePianoToggle() {
+    if (!this.data.hasPiano) return;
+    this.setData({ showPiano: !this.data.showPiano, pageIndex: 0 });
+    this.relayout();
   },
 
   handleFontStep(event) {
@@ -442,6 +506,78 @@ Page({
     if (!part) return;
     this.highlightRole = part.role;
     this.setData({ practicePartIndex: index });
+    if (this.data.displayScope === 'single') this.relayout();
+    else this.draw();
+  },
+
+  async handleScoreTap(event) {
+    const layout = this.fullLayout;
+    if (!layout || this.pageHidden) return;
+    const tapToken = (this.scoreTapToken || 0) + 1;
+    this.scoreTapToken = tapToken;
+    const { pageMode, pageIndex, viewportWidth, viewportHeight } = this.data;
+    const scrollTop = this.scrollTop;
+    const detail = event?.detail || event || {};
+    let { xPx, yPx } = detail;
+    if (!Number.isFinite(xPx) || !Number.isFinite(yPx)) {
+      const touch = event?.changedTouches?.[0];
+      const x = touch?.clientX ?? detail.x;
+      const y = touch?.clientY ?? detail.y;
+      if (!Number.isFinite(x) || !Number.isFinite(y) || typeof wx.createSelectorQuery !== 'function') return;
+      const rect = await new Promise((resolve) => {
+        wx.createSelectorQuery().in(this).select('#score-canvas').fields({ rect: true, size: true })
+          .exec((res) => resolve(res?.[0]));
+      });
+      if (!rect?.width || !rect.height || !Number.isFinite(rect.left) || !Number.isFinite(rect.top)) return;
+      xPx = (x - rect.left) * viewportWidth / rect.width;
+      yPx = (y - rect.top) * viewportHeight / rect.height;
+    }
+    if (tapToken !== this.scoreTapToken || xPx < 0 || xPx > viewportWidth || yPx < 0 || yPx > viewportHeight) return;
+    const target = findHitNoteTarget(layout, { xPx, yPx }, { pageMode, pageIndex, scrollTop, viewportWidth });
+    if (!target) return;
+    const part = this.fullSource.doc.songs[0].parts[target.partIndex];
+    this.selectedNote = target;
+    this.setData({ selectedNote: {
+      ...target,
+      partLabel: target.isPiano ? this.data.ui.pianoName : part?.abbrev || part?.name || target.partId,
+      popupTop: yPx > viewportHeight / 2,
+    } });
+    this.draw();
+    return this.handleReplayNote();
+  },
+
+  async handleReplayNote() {
+    const target = this.selectedNote;
+    if (!target || this.pageHidden) return;
+    if (this.data.previewing) this.stopReference();
+    const token = (this.noteAudioToken || 0) + 1;
+    this.noteAudioToken = token;
+    this.ensureAudioPlayer();
+    const engine = this.referenceEngine;
+    const piano = this.referencePiano;
+    if (this.data.audioNotice) this.setData({ audioNotice: '' });
+    try {
+      if (await engine.ensureReady() === false || token !== this.noteAudioToken) return;
+      await piano.prepare([{ pitch: target.midi }]);
+      if (token !== this.noteAudioToken) return;
+      if (!piano.playSingleNote(target.midi)) throw new Error('Piano sample unavailable');
+    } catch (_) {
+      if (token === this.noteAudioToken) this.setData({ audioNotice: this.data.ui.noteAudioUnavailable });
+    }
+  },
+
+  clearSelectedNote() {
+    this.scoreTapToken = (this.scoreTapToken || 0) + 1;
+    this.noteAudioToken = (this.noteAudioToken || 0) + 1;
+    this.referencePiano?.stopSingleNote?.();
+    this.selectedNote = null;
+    if (this.data.selectedNote) this.setData({ selectedNote: null });
+  },
+
+  handleNotePopupTap() {},
+
+  handleCloseNote() {
+    this.clearSelectedNote();
     this.draw();
   },
 
@@ -450,26 +586,37 @@ Page({
     if (id && id.startsWith('imp-')) wx.navigateTo({ url: '/pages/mapping/mapping?id=' + encodeURIComponent(id) });
   },
 
-  async handleReference() {
+  ensureAudioPlayer() {
+    if (!this.referenceEngine?.available) {
+      this.referenceEngine = createAudioEngine();
+      this.referencePiano = createPianoPlayer(this.referenceEngine);
+    }
+  },
+
+  handleReference() {
+    return this.handlePreviewToggle();
+  },
+
+  async handlePreviewToggle() {
+    if (this.pageHidden) return;
     if (this.data.previewing) {
       this.stopReference();
       return;
     }
     if (!this.scoreData) return;
+    this.handleCloseNote();
     const token = (this.referenceToken || 0) + 1;
     this.referenceToken = token;
-    if (!this.referenceEngine?.available) {
-      this.referenceEngine = createAudioEngine();
-      this.referencePiano = createPianoPlayer(this.referenceEngine);
-    }
+    this.ensureAudioPlayer();
     const piano = this.referencePiano;
     this.setData({ previewing: true, audioNotice: '' });
     try {
-      if (await this.referenceEngine.ensureReady() === false) {
-        if (token === this.referenceToken) this.stopReference();
+      const ready = await this.referenceEngine.ensureReady();
+      if (this.pageHidden || token !== this.referenceToken) return;
+      if (ready === false) {
+        this.stopReference();
         return;
       }
-      if (token !== this.referenceToken) return;
       const model = loadScoreRecord(this.scoreData.songId);
       const bpmDefault = model.meta.bpmDefault;
       const speed = this.bpm === null ? 1 : speedForBpm(bpmDefault, clampPracticeBpm(bpmDefault, this.bpm));
@@ -480,14 +627,14 @@ Page({
       const accompaniment = accPlan?.notes || [];
       if (voices.length + accompaniment.length === 0) throw new Error('No playable notes');
       await piano.ensureLoaded([...voices, ...accompaniment]);
-      if (token !== this.referenceToken) return;
+      if (this.pageHidden || token !== this.referenceToken) return;
       const start = this.referenceEngine.now() + 0.1;
       piano.scheduleAll(voices, start, 0.38);
       for (const note of accompaniment) piano.scheduleAccompaniment(note, start);
       const duration = Math.max(score.durationSeconds ?? 0, accPlan?.durationSeconds ?? 0);
       this.referenceTimer = setTimeout(() => this.stopReference(), (duration + RELEASE + 0.1) * 1000);
     } catch (_) {
-      if (token !== this.referenceToken) return;
+      if (this.pageHidden || token !== this.referenceToken) return;
       this.stopReference();
       this.setData({ audioNotice: this.data.ui.referenceUnavailable });
     }
@@ -502,11 +649,20 @@ Page({
   },
 
   onHide() {
+    this.pageHidden = true;
+    this.handleCloseNote();
     this.stopReference();
     this.referenceEngine?.pause();
   },
 
+  onShow() {
+    this.pageHidden = false;
+  },
+
   onUnload() {
+    this.pageHidden = true;
+    this.clearSelectedNote();
+    this.pdfViewVersion++;
     this.stopReference();
     this.referenceEngine?.close();
   },
@@ -540,12 +696,30 @@ Page({
       return null;
     }
     this.setData({ exporting: true, exportNotice: ui.exportingPdf || '正在生成 PDF…' });
+    const version = this.pdfViewVersion;
+    const { solfegeMode, displayScope, showPiano, partScope } = this.data;
+    const isCurrentView = () => version === this.pdfViewVersion &&
+      solfegeMode === this.data.solfegeMode && displayScope === this.data.displayScope &&
+      showPiano === this.data.showPiano && partScope === this.data.partScope;
+    let blockedBeforeWrite = false;
     try {
       const res = await exportScorePdf(this.fullSource, {
-        view: this.data.view,
-        fontSize: this.data.fontSize,
+        ...this.scoreViewOptions(),
         saveToFile: true,
+        beforeWrite: () => {
+          if (!isCurrentView()) return false;
+          blockedBeforeWrite = this.blockDraftPdf();
+          return !blockedBeforeWrite;
+        },
       });
+      if (!isCurrentView()) {
+        this.setData({ exporting: false, exportNotice: '' });
+        return null;
+      }
+      if (this.blockDraftPdf()) {
+        this.setData({ exporting: false });
+        return null;
+      }
       this.lastExportedPdfPath = res.filePath || '';
       this.setData({
         exporting: false,
@@ -554,6 +728,14 @@ Page({
       });
       return res;
     } catch (err) {
+      if (blockedBeforeWrite) {
+        this.setData({ exporting: false });
+        return null;
+      }
+      if (!isCurrentView()) {
+        this.setData({ exporting: false, exportNotice: '' });
+        return null;
+      }
       const msg = err && err.code === 'SCORE_PDF_NO_FS'
         ? (ui.exportNoFs || err.message)
         : (ui.exportFailed || '') + (err ? err.message || String(err) : '');

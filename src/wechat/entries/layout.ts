@@ -14,7 +14,12 @@ import {
   PAGE_HEIGHT_FALLBACK,
   type StaffPages,
 } from "../../mixed/staffpages";
-import { MixedOptions, DEFAULT_SCALING, StaffLayout, Sys, Notation, LCR } from "../../mixed/model";
+import { MixedOptions, DEFAULT_SCALING, StaffLayout, Sys, Notation, LCR, type NoteLayout } from "../../mixed/model";
+import { STAFF_SYSTEM } from "../../mixed/prims";
+import { inkBounds } from "../../mixed/ink";
+import { JIANPU_COLUMN, JIANPU_DIGIT, JIANPU_KEY, JIANPU_ROW, JIANPU_TIME } from "../../mixed/jianpuoverlay";
+import { staffNoteheadPosition } from "../../mixed/render";
+import { musicInk } from "../../engrave/prims";
 import { applyStaffStyle } from "../../style/staff";
 import { headerRoleOfCredit } from "../../style/header";
 import { headerRoleFont } from "../../engrave/header";
@@ -22,8 +27,9 @@ import { computeStyleForPaper, THEMES } from "../../style/themes";
 import { DEFAULT_CHOIR_LAYOUT, type ChoirLayout } from "../../choir/project";
 import { projectChoir, ROLES } from "../../choir/mapping";
 import { loadScoreDoc } from "../../model/fromxml";
-import { withVisibleParts } from "../../model/parts";
-import type { ScoreDoc } from "../../model/doc";
+import { stavesOf, withVisibleParts } from "../../model/parts";
+import { applySolfegeMode, describeNoteSolfege, jianpuMeasures, type JianpuChordContext, type SolfegeMode } from "../../model/jianpu";
+import type { Chord, Part, ScoreDoc } from "../../model/doc";
 import { MetaData, GlyphCodes, glyphCodeName, type GlyphBBox } from "../../smufl/smufl";
 import {
   setMeasureBackend,
@@ -225,6 +231,14 @@ export function createWechatMeasureBackend(measureCtx?: CanvasMeasureLike | null
         return { width, bbox: new Rect() };
       }
 
+      // These ink heights also set the diameter of vector dots and the stroke of sustain dashes.
+      if (asc === undefined && (collapsed === "." || collapsed === "-")) {
+        const dot = collapsed === ".";
+        const halfWidth = dot ? Math.min(width / 2, size * 0.06) : width * 0.4;
+        const left = width / 2 - halfWidth;
+        const right = width / 2 + halfWidth;
+        return { width, bbox: new Rect(left, -size * (dot ? 0.12 : 0.36), right, -size * (dot ? 0 : 0.28)) };
+      }
       const top = asc !== undefined ? -asc : -size * 0.80;
       const bottom = desc !== undefined ? desc : size * 0.18;
       const left = bLeft !== undefined ? bLeft : Math.min(width * 0.05, size * 0.04);
@@ -302,7 +316,7 @@ export function checkPageOverlaps(placed: StaffPages["placed"], minGap = -1e-3):
       const prevSys = placed[i - 1]!;
       const [, prevBot] = prevSys.sys.getYBound();
       const [curTop] = sys.getYBound();
-      const sysGap = (cur.top - curTop) - (prevSys.top - prevBot);
+      const sysGap = (cur.top - curTop * (cur.scale ?? 1)) - (prevSys.top - prevBot * (prevSys.scale ?? 1));
       if (sysGap < minGap) {
         violations.push({ kind: "system-overlap", page: cur.page, systemIndex: i, gap: sysGap });
       }
@@ -322,6 +336,12 @@ export interface LayoutChoirParams {
   staffSizeMm?: number | null;
   lyricPt?: number | null;
   jianpuParts?: number | readonly number[];
+  solfegeMode?: SolfegeMode;
+  pianoPartIds?: readonly string[];
+  showPiano?: boolean;
+  /** Indices in the source document, like hiddenParts. */
+  focusPartIndices?: readonly number[];
+  dynamicJianpuSpacing?: boolean;
   choirLayout?: ChoirLayout | null;
   hiddenParts?: ReadonlySet<number> | readonly number[];
   measureCtx?: CanvasMeasureLike | null;
@@ -349,6 +369,203 @@ export interface LayoutChoirResult {
   readonly placed: StaffPages["placed"];
   readonly score: StaffLayout;
   readonly overlaps: readonly OverlapViolation[];
+  readonly jianpuOverlaps: readonly JianpuOverlap[];
+  readonly noteHitTargets: readonly PageNoteHitTarget[][];
+}
+
+export interface JianpuOverlap {
+  readonly pageNo: number;
+  readonly systemIndex: number;
+  readonly staffOrder: number;
+  readonly previousId?: number;
+  readonly nextId?: number;
+  readonly kind?: "key-time" | "key-column";
+  readonly gapPt: number;
+}
+
+/** All rectangles use top-left page coordinates in pt. Indices are zero-based. */
+export interface PageNoteHitTarget {
+  pageNo: number;
+  xPt: number;
+  yPt: number;
+  wPt: number;
+  hPt: number;
+  jpXPt?: number;
+  jpYPt?: number;
+  jpWPt?: number;
+  jpHPt?: number;
+  midi: number;
+  pitchName: string;
+  movableLabel: string;
+  fixedLabel: string;
+  measureNumber: string;
+  partId: string;
+  partIndex: number;
+  staffIndex: number;
+  isPiano: boolean;
+}
+
+function jianpuRows(system: PageItem): Map<number, PageItem[]> {
+  const rows = new Map<number, PageItem[]>();
+  for (const measure of system.children) {
+    for (const row of measure.children) {
+      if (!row.classes.has(JIANPU_ROW) || row.classes.has(INVISIBLE)) continue;
+      const staffOrder = row.data as number;
+      const columns = rows.get(staffOrder) ?? [];
+      for (const col of row.children) {
+        if (col.classes.has(JIANPU_COLUMN) && !col.classes.has(INVISIBLE)) columns.push(col);
+      }
+      rows.set(staffOrder, columns);
+    }
+  }
+  return rows;
+}
+
+/** Systems may be uniformly scaled to fit a small page. Descendants of a
+ * system down to the columns only translate. The digit itself may also scale. */
+function systemBox(box: Rect, parent: PageItem, system: PageItem): Rect {
+  const pos = parent === system ? new Point(0, 0) : parent.pos(system);
+  const scale = system.matrix.scaleY;
+  return new Rect(
+    system.x + (pos.x + box.left) * scale, system.y + (pos.y + box.top) * scale,
+    system.x + (pos.x + box.right) * scale, system.y + (pos.y + box.bottom) * scale,
+  );
+}
+
+/** Measure the painted columns, including accidentals, dots and sustain strokes. */
+export function checkJianpuOverlaps(pages: readonly LaidOutPage[], minGapPt = -1e-3): JianpuOverlap[] {
+  const overlaps: JianpuOverlap[] = [];
+  for (const page of pages) {
+    const systems = page.root.children.filter((it) => it.classes.has(STAFF_SYSTEM));
+    for (const [systemIndex, system] of systems.entries()) {
+      for (const measure of system.children) {
+        for (const row of measure.children) {
+          if (!row.classes.has(JIANPU_ROW) || row.classes.has(INVISIBLE)) continue;
+          const header = row.children.find((item) => item.classes.has(JIANPU_KEY));
+          if (!header) continue;
+          const headerBox = inkBounds(header);
+          const time = row.children.find((item) => item.classes.has(JIANPU_TIME));
+          const columns = row.children.filter((item) => item.classes.has(JIANPU_COLUMN) && !item.classes.has(INVISIBLE));
+          const first = columns.reduce<PageItem | undefined>((leftmost, col) =>
+            !leftmost || inkBounds(col).left < inkBounds(leftmost).left ? col : leftmost, undefined);
+          const check = (item: PageItem | undefined, kind: "key-time" | "key-column") => {
+            if (!item) return;
+            const gapPt = (inkBounds(item).left - headerBox.right) * system.matrix.scaleY * page.geometry.ptPerUnit;
+            if (gapPt < minGapPt) overlaps.push({
+              pageNo: page.pageNo, systemIndex, staffOrder: row.data as number, kind, gapPt,
+              ...(kind === "key-column" && { nextId: (item.data as NoteLayout).chord.src.id }),
+            });
+          };
+          check(time, "key-time");
+          check(first, "key-column");
+        }
+      }
+      for (const [staffOrder, columns] of jianpuRows(system)) {
+        const ink = columns.map((col) => {
+          return { box: systemBox(inkBounds(col), col.parent!, system), note: col.data as NoteLayout };
+        }).sort((a, b) => a.box.left - b.box.left);
+        for (let i = 1; i < ink.length; i++) {
+          const a = ink[i - 1]!;
+          const b = ink[i]!;
+          const gapPt = (b.box.left - a.box.right) * page.geometry.ptPerUnit;
+          if (gapPt < minGapPt) {
+            overlaps.push({ pageNo: page.pageNo, systemIndex, staffOrder, previousId: a.note.chord.src.id, nextId: b.note.chord.src.id, gapPt });
+          }
+        }
+      }
+    }
+  }
+  return overlaps;
+}
+
+function pianoPartsOf(parts: readonly Part[], ids?: readonly string[]): Set<string> {
+  if (ids !== undefined) return new Set(ids);
+  const piano = new Set<string>();
+  for (const part of parts) {
+    if ((part.staffCount ?? 1) > 1 || stavesOf(part) > 1 || /\b(?:piano|pno)\b|钢琴|伴奏/i.test(`${part.name ?? ""} ${part.abbrev ?? ""}`)) {
+      piano.add(part.id);
+    }
+    if (part.staffOf) {
+      piano.add(part.staffOf);
+      piano.add(part.id);
+    }
+  }
+  return piano;
+}
+
+function pageNoteTargets(
+  pages: readonly LaidOutPage[], placed: StaffPages["placed"], sourceIndices: readonly number[], piano: ReadonlySet<string>,
+): PageNoteHitTarget[][] {
+  const targets = pages.map((): PageNoteHitTarget[] => []);
+  const digits = new Map<NoteLayout, Rect>();
+  const { score } = placed[0]?.sys ?? {};
+  if (!score) return targets;
+  const attrsByChord = new Map<Chord, JianpuChordContext>();
+  for (const part of score.song.parts) {
+    for (const { entries } of jianpuMeasures(part, score.song.key ?? { fifths: 0 })) {
+      for (const entry of entries) attrsByChord.set(entry.chord, entry);
+    }
+  }
+  for (const page of pages) {
+    for (const system of page.root.children.filter((it) => it.classes.has(STAFF_SYSTEM))) {
+      for (const columns of jianpuRows(system).values()) {
+        for (const col of columns) {
+          const digit = col.children.find((it) => it.classes.has(JIANPU_DIGIT));
+          if (!digit) continue;
+          digits.set(col.data as NoteLayout, systemBox(inkBounds(digit), col, system));
+        }
+      }
+    }
+  }
+  for (const { sys, page, top, scale: systemScale = 1 } of placed) {
+    const { score } = sys;
+    const eng = score.options;
+    const scale = pages[page]!.geometry.ptPerUnit;
+    const x0 = score.defaults.leftMargin + sys.leftMargin;
+    for (const st of sys.staves) {
+      if (!st.staffVisible) continue;
+      const part = st.part();
+      const pi = score.parts.indexOf(part);
+      const sourcePart = score.song.parts[pi]!;
+      const staffIndex = st.partStaff.subIndex;
+      const staffY = sys.yposPart(part, staffIndex);
+      for (const m of sys.measures) {
+        const md = part.measures[m.index];
+        if (!md) continue;
+        for (const ch of md.chords) {
+          const code = ch.sym();
+          if (!code || ch.rest) continue;
+          for (const n of ch.notes) {
+            const pitch = n.src?.pitch;
+            if (!pitch || n.staff !== staffIndex || !n.visible) continue;
+            const pos = staffNoteheadPosition(eng, n, code);
+            if (pos.x < 0) continue;
+            const ink = musicInk(code, eng.musicFont.makeWithSize(eng.musicFont.size * pos.scale), eng.meta);
+            const x = x0 + (m.xpos() + pos.x + ink.left) * systemScale;
+            const y = top + (staffY + n.cy() + ink.top) * systemScale;
+            const jp = digits.get(n);
+            const attrs = attrsByChord.get(ch.src)!;
+            const tone = describeNoteSolfege(pitch, attrs.key, attrs.octaveChange);
+            const transpose = attrs.transpose;
+            targets[page]!.push({
+              pageNo: pages[page]!.pageNo,
+              xPt: x * scale, yPt: y * scale,
+              wPt: ink.width * scale * systemScale, hPt: ink.height * scale * systemScale,
+              ...(jp && {
+                jpXPt: jp.left * scale, jpYPt: jp.top * scale,
+                jpWPt: jp.width * scale, jpHPt: jp.height * scale,
+              }),
+              midi: tone.midi + (transpose ? transpose.chromatic + 12 * (transpose.octaveChange ?? 0) : 0),
+              pitchName: tone.pitchName, movableLabel: tone.movable.label, fixedLabel: tone.fixed.label,
+              measureNumber: sourcePart.measures[m.index]!.number, partId: part.pid,
+              partIndex: sourceIndices[pi]!, staffIndex, isPiano: piano.has(part.pid),
+            });
+          }
+        }
+      }
+    }
+  }
+  return targets;
 }
 
 function wrapTextToWidth(text: string, font: Font, maxWidth: number): string[] {
@@ -467,10 +684,18 @@ export function layoutChoirPages(params: LayoutChoirParams): LayoutChoirResult {
   const meta = ensureWechatEnv(params.measureCtx);
   const view: "staff" | "mixed" = params.view === "staff" ? "staff" : "mixed";
 
-  const hidden = params.hiddenParts instanceof Set
-    ? params.hiddenParts
-    : new Set<number>(params.hiddenParts ?? []);
-  const visibleDoc = withVisibleParts(params.doc, hidden);
+  const solfegeMode = params.solfegeMode ?? "movable";
+  const sourceParts = params.doc.songs[0]?.parts ?? [];
+  const piano = pianoPartsOf(sourceParts, params.pianoPartIds);
+  const hidden = new Set(params.hiddenParts);
+  const focus = params.focusPartIndices && new Set(params.focusPartIndices);
+  const sourceIndices: number[] = [];
+  sourceParts.forEach((part, i) => {
+    if ((focus && !focus.has(i)) || (params.showPiano === false && piano.has(part.id))) hidden.add(i);
+    if (!hidden.has(i)) sourceIndices.push(i);
+  });
+  const filtered = withVisibleParts(params.doc, hidden);
+  const visibleDoc = params.solfegeMode ? applySolfegeMode(filtered, solfegeMode) : filtered;
   const song = visibleDoc.songs[0];
   if (!song || !song.parts.length) {
     throw new Error("谱面没有可排版的声部");
@@ -480,6 +705,10 @@ export function layoutChoirPages(params: LayoutChoirParams): LayoutChoirResult {
   const options = new MixedOptions(meta);
   applyStaffStyle(options, sheet);
   options.hideBarNumber = params.hideBarNumber ?? false;
+  options.solfegeMode = solfegeMode;
+  const requested = typeof params.jianpuParts === "number" ? [params.jianpuParts] : params.jianpuParts;
+  const jianpuParts = song.parts.flatMap((part, i) => piano.has(part.id) || (requested && !requested.includes(i)) ? [] : [i]);
+  if (view === "mixed" && params.dynamicJianpuSpacing !== false) options.jianpuPadParts = new Set(jianpuParts);
 
   const widthPt = params.widthPt ?? 595.276;
   const heightPt = params.heightPt === undefined ? null : params.heightPt;
@@ -508,8 +737,6 @@ export function layoutChoirPages(params: LayoutChoirParams): LayoutChoirResult {
   if (params.snippet) score.credits = [];
   else fitNarrowHeaderCredits(score);
 
-  const partCount = song.parts.length;
-  const jianpuParts = params.jianpuParts ?? Array.from({ length: partCount }, (_, i) => i);
   const groupGap = params.choirLayout
     ? (params.choirLayout.groupGapMm * 40) / params.choirLayout.staffMm
     : 12;
@@ -551,6 +778,8 @@ export function layoutChoirPages(params: LayoutChoirParams): LayoutChoirResult {
     placed,
     score,
     overlaps,
+    jianpuOverlaps: checkJianpuOverlaps(pages),
+    noteHitTargets: pageNoteTargets(pages, placed, sourceIndices, piano),
   };
 }
 
@@ -574,6 +803,7 @@ export {
   MetaData,
   GlyphCodes,
   glyphCodeName,
+  inkBounds,
   setMeasureBackend,
   clearMeasureCache,
   pathBounds,

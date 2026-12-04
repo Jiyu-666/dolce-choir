@@ -19,6 +19,7 @@ function createAudioEngine() {
   let suspending;
   let accompanimentBus;
   const tones = new Set();
+  const fadeGains = new WeakMap();
   if (typeof wx !== 'undefined' && typeof wx.setInnerAudioOption === 'function') {
     try {
       wx.setInnerAudioOption({ obeyMuteSwitch: false })?.catch?.(() => {});
@@ -161,7 +162,13 @@ function createAudioEngine() {
     src.buffer = buffer;
     if (spec.rate && src.playbackRate) src.playbackRate.value = spec.rate;
     src.connect(amp);
-    amp.connect(output || ctx.destination);
+    const destination = output || ctx.destination;
+    const fade = spec.fadeOnStop ? ctx.createGain() : null;
+    amp.connect(fade || destination);
+    if (fade) {
+      fade.connect(destination);
+      fadeGains.set(src, fade);
+    }
     const points = spec.points && spec.points.length
       ? spec.points
       : [{ at: 0, value: 1, ramp: 'set' }];
@@ -173,8 +180,19 @@ function createAudioEngine() {
     src.onended = () => {
       if (typeof src.disconnect === 'function') src.disconnect();
       if (typeof amp.disconnect === 'function') amp.disconnect();
+      fade?.disconnect?.();
+      fadeGains.delete(src);
     };
-    src.start(spec.at, spec.offset || 0, spec.duration);
+    try {
+      src.start(spec.at, spec.offset || 0, spec.duration);
+    } catch (error) {
+      src.onended = null;
+      fadeGains.delete(src);
+      for (const node of [src, amp, fade]) {
+        try { node?.disconnect?.(); } catch (_) { /* 保留 start 的原始错误并清理其余节点 */ }
+      }
+      throw error;
+    }
     return src;
   }
 
@@ -188,8 +206,18 @@ function createAudioEngine() {
     return scheduleBuffer(buffer, spec, accompanimentBus);
   }
 
-  function stopSource(node) {
+  function stopSource(node, fadeSeconds) {
     if (!node || typeof node.stop !== 'function') return;
+    const fade = fadeSeconds > 0 && fadeGains.get(node);
+    try {
+      if (fade && ctx) {
+        const at = ctx.currentTime;
+        fade.gain.setValueAtTime(1, at);
+        fade.gain.linearRampToValueAtTime(0, at + fadeSeconds);
+        node.stop(at + fadeSeconds);
+        return;
+      }
+    } catch (err) { /* 宿主不支持淡出时直接停止。 */ }
     try { node.stop(); } catch (err) { /* 已结束 */ }
   }
 

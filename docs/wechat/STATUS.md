@@ -104,3 +104,112 @@
 | 9. `npm run verify --prefix miniprogram` | 354 项通过，0 失败，1 项开发者工具 CLI 缺失警告。主包 1.51 MB，总包 3.10 MB。 |
 
 - `git diff --check` 通过。本轮在本地 Node、实际 PDF 和注入存储上验收。微信线上部署与物理设备验收继续按里程碑计划执行。
+
+## 2026-12-05 里程碑 2 任务 A（已验证）
+
+- 输入为 N522 的 `main`，提交 `135c233899efe6278eb731ca42808087b50e4683`。输出在本地未暂存工作树。两个保护文件的 Git blob 分别仍为 `213cb2cf863db1ad074bd470de6a6dd9c8e334bc`（`miniprogram/project.config.json`）和 `2711d522c3051b87fbcd44d73d03c00a0e731908`（`public/choir/demo.musicxml`）。
+- 变更涉及 `src/model/jianpu.ts`、`src/mixed/{jianpuoverlay,layout,layoutpass,model,render,staffpages}.ts`、`src/wechat/entries/{layout,score}.ts`、`miniprogram/utils/scorelayout.js`、新增 `tests/choir/solfege-and-mixed-layout.test.ts`，以及微信生成物和本地静态检查报告。桌面、网页的横向留白由可选 `MixedOptions.jianpuPadParts` 控制。微信混排默认启用。过满的单个系统等比缩放，命中坐标采用相同变换。
+- 《圣体颂》285 个有音高音符均有五线谱命中框，S/A/T/B 分别有 44/37/34/34 个简谱数字命中框，钢琴 136 个符头、0 个简谱音柱。《茉莉花》430 个有音高音符均有五线谱命中框，S/A/T/B 各有 67 个简谱数字命中框，钢琴 162 个符头、0 个简谱音柱。《圣体颂》F♯4 命中 MIDI 66，首调为 `3 (Mi)`，固定调为 `♯4 (♯Fa)`。两个示例的 375 × 530 pt 分页覆盖并校验了命中框边界。
+
+375 pt 长图使用重建后的 `subpackages/score/layout.js` 实测。下表每格依次为系统数、比较的相邻音柱对数、纵向/横向碰撞数、最小横向净空（pt）。
+
+| 曲目 | 简谱音柱数（含休止） | 首调 | 固定调 |
+| --- | ---: | --- | --- |
+| `demo.musicxml` | 52 | 1 / 48 / 0、0 / 12.019 | 1 / 48 / 0、0 / 12.019 |
+| `ave-verum.musicxml` | 161 | 6 / 137 / 0、0 / 8.210 | 6 / 137 / 0、0 / 5.647 |
+| `jasmine-flower.musicxml` | 284 | 6 / 260 / 0、0 / 5.969 | 7 / 256 / 0、0 / 3.910 |
+| `testdata/choir/雨后轻风有香.musicxml` | 499 | 20 / 459 / 0、0 / 6.273 | 23 / 453 / 0、0 / 1.844 |
+
+Node 为 v22.22.1，全部 npm 和 Node 命令使用 `npm_config_cache=/data/projects/miniprograms/.npm-cache`。以下门禁串行执行。
+
+| 门禁 | 实测结果 |
+| --- | --- |
+| `node scripts/build-wechat-vendor.mjs` | 通过。主包 1,586,821 字节，score 分包 881,570 字节，其中 `layout.js` 为 344,883 字节。两个包均低于 2 MB。 |
+| `npm run typecheck` | 通过。 |
+| `npm test -- --no-file-parallelism` | 21 个文件、111 项通过，含原有 93 项及新增 18 项。 |
+| `npm run build` | 通过。Vite 报告部分产物超过 500 kB 的提示。 |
+| `npm run verify --prefix miniprogram` | 354 项通过，0 项失败，1 项开发者工具 CLI 缺失警告。 |
+| `npm test --prefix miniprogram` | 27/27 个测试文件通过，0 跳过，耗时 128.36 秒。 |
+
+自动化验收包含实际页面树的音柱包围盒检查和人为移入一处重叠的检出用例。微信开发者工具原生编译与真机运行待对应环境验收。
+
+## 2026-12-05 里程碑 2 任务 B（已验证）
+
+- N522 的 `main` 从 `135c233899efe6278eb731ca42808087b50e4683` 与任务 A 的工作树开始。交付在本地未暂存工作树。工程配置和示例原谱的 SHA-256 与任务开始时一致。
+- 页面与排版变更涉及 `miniprogram/pages/scoreview/scoreview.{js,wxml,wxss}`、`miniprogram/config/branding.js` 和 `miniprogram/utils/{scoredata,notedisplay,songplan,scorelayout,scorerender,scorepdf,piano,audio}.js`，专项回归为 `tests/wechat/milestone2-scoreview.test.cjs`。
+- 首调为缺省，含钢琴的曲目默认显示钢琴。单声部使用所选 SATB 投影，原谱按钮切回原谱全声部。画布与 PDF 共用唱名模式、焦点声部和钢琴显隐设置，旧导出入口随重排失效。简略视图使用固定调数字、八度点和独立升降号，草稿继续拦截导出、打开和转发。
+- 《圣体颂》双模式均检出 0 处系统重叠和 0 处简谱重叠，含钢琴时有 285 个可点符头，钢琴占上下两行的 136 个符头及 0 个简谱数字。女高音单声部显示 44 个符头，加入钢琴后为 180 个。专项测试重新读取离线 PDF 内容流，首调显示 D 调提示及 `5 1 3`，固定调显示 `1=C [D]` 及 `6 2 4`。
+- 符头与简谱命中框均可选中第 3 小节女高音 `F♯4`（MIDI 66），浮窗显示 `3 (Mi)` 和 `♯4 (♯Fa)`。Node 微信宿主验证了分页及滚动坐标、双圆角高亮、包内 MP3 钢琴采样调度、换音的 25 ms 淡出、重听，以及 `onHide` 停止已排程节点并作废在途采样请求。`onUnload` 关闭音频上下文。
+
+使用 Node v22.22.1 和 `npm_config_cache=/data/projects/miniprograms/.npm-cache` 串行执行七项门禁。
+
+| 门禁 | 实测结果 |
+| --- | --- |
+| `node scripts/build-wechat-vendor.mjs` | 通过。刷新 `miniprogram/vendor/manifest.json`、`miniprogram/subpackages/omr/manifest.json`、`miniprogram/subpackages/score/manifest.json`，重建的 JS 与任务 B 开始时哈希一致。 |
+| `npm run typecheck` | 通过。 |
+| `npm test -- --no-file-parallelism` | 21 个文件、111 项通过。 |
+| `npm run build` | 通过，Vite 报告部分产物超过 500 kB。 |
+| `npm test --prefix miniprogram` | 28/28 个测试文件通过，0 失败，0 跳过，137.97 秒。 |
+| `node --test --test-concurrency=1 tests/wechat/*.test.cjs tests/wechat/e2e/*.test.cjs` | 33/33 个测试文件通过，0 失败，0 跳过，610.43 秒。 |
+| `npm run verify --prefix miniprogram` | 361 项通过，0 失败，1 项 CLI 缺失警告。已刷新 `docs/wechat/LOCAL-CHECK.md`。 |
+
+按静态门禁的计数口径，主包为 1,603,930 字节（1.53 MB），score 分包为 881,570 字节（0.84 MB），两者均小于 2,097,152 字节。OMR 分包为 795,257 字节，总包为 3,280,757 字节（3.13 MB）。
+
+待微信开发者工具原生编译与真机验收。Node 宿主使用模拟 WebAudio 节点验证采样调度与停止，实体设备的触摸、同层浮窗和实际音频输出待验收。
+
+## 2026-12-05 里程碑 2 独立审查修复（已验证）
+
+- N522 的 `main` 从 `135c233899efe6278eb731ca42808087b50e4683` 及既有里程碑 2 工作树开始。输出为未暂存的本地工作树。变更覆盖共享简谱语义和混排留白、小程序谱面与离线 PDF、采样音频清理、专项回归和对应微信构建产物。
+- 开工前根套件复现 10 个失败（112 通过）。专项小程序 13/13 通过。回归使用实际布局页面树、解压后的 PDF 文本流及注入的微信文件系统与音频节点。
+
+| 审查项 | 专项回归及验收实证 |
+| --- | --- |
+| Blocker 1 · PDF 写盘复核 | `scorepdf.js` 在 `writeFileSync` 前同步执行 `beforeWrite`。回调返回 false 或抛错均为 0 次写盘。`scoreview.js` 重读曲目记录，并核对导出代际和四个视图字段。六种在途变更分别断言到达保存阶段、0 次写盘、无导出路径、退出导出状态。 |
+| Major 1 · 跨小节延音 | C 大调两种唱名模式下，跨小节止端、新起音 F♯、F♮ 依次为无记号、♯、♮。另外核对同小节止端延续。 |
+| Major 2 · 重升与重降 | 首调和固定调对 F𝄪、E𝄫 都绘制独立的 Bravura 重升、重降字形。 |
+| Major 3 · 小节内属性 | D→G 与 treble-8 同拍生效，后半小节和下一小节的 F♯ 点音标签均为 `7 (Si)`，MIDI 均为 66。另验证两种唱名的度数与八度点、同小节经 backup 回到较早拍位的音符，以及去掉八度谱号时的八度差。 |
+| Major 4 · 显式钢琴列表 | `pianoPartIds: []` 且关闭钢琴时，双谱表 Choir 仍保留两条谱表，两个点音目标均为人声。省略参数时仍覆盖旧的启发式分支。 |
+| Major 5 · 缩放及标头留白 | Canvas 小于 6 px 的数字字号随变换缩放，绘制墨迹中心与命中框中心误差小于 1e-6 px。280 pt、F♯ 大调及 12/8 的标头检查通过 0.25 pt 净空门槛，故意移动标头后同时检出拍号与首个音柱碰撞。 |
+| Major 6 · 倚音留白 | 固定调的 F𝄪5、F𝄫5、F4 倚音组在 280 / 320 / 375 / 595.28 pt 共四组检查均为 0 处重叠，且均通过 0.25 pt 净空门槛。 |
+| Major 7 · 隐藏页面试听 | `onHide()` 后点击、在音频就绪等待中隐藏、在采样加载等待中隐藏，均为 0 个采样、参考音和点击音排程，`previewing` 为 false。 |
+| Major 8 · 文本兜底 | 禁用 Canvas 2D 后，钢琴提示直接由 `hasPiano && showPiano` 控制，并分别验证 PDF 钢琴谱表随开关出现及消失。 |
+| Minor 1 · 采样启动异常 | 注入 `start()` 异常，验证 Source、振幅 Gain 和淡出 Gain 即时断开，清除 `onended` 并保留原异常。 |
+| Minor 2 · PDF 调号编码 | 禁用离屏 Canvas，从离线 PDF 内容流解压读回 `1=C [F#]` 与 `1=C [Bb]`。 |
+
+使用 Node v22.22.1 和 `export npm_config_cache=/data/projects/miniprograms/.npm-cache`，七道门禁按顺序串行执行，均退出 0。
+
+| 门禁 | 实测结果 | 耗时 |
+| --- | --- | ---: |
+| 1. `node scripts/build-wechat-vendor.mjs` | 主包 vendor 和两个分包重建成功。 | 0.32 s |
+| 2. `npm run typecheck` | 通过。 | 11.23 s |
+| 3. `npm test -- --no-file-parallelism` | 21 个文件、122/122 项通过，含 29 项简谱与混排专项。 | 10.16 s |
+| 4. `npm run build` | 通过。Vite 报告部分压缩后分块超过 500 kB。 | 23.08 s |
+| 5. `npm test --prefix miniprogram` | 28/28 个文件通过，0 失败，0 跳过。 | 141.75 s |
+| 6. `node --test --test-concurrency=1 tests/wechat/*.test.cjs tests/wechat/e2e/*.test.cjs` | 33/33 个文件通过，含 5 个端到端文件，0 失败，0 跳过。 | 615.17 s |
+| 7. `npm run verify --prefix miniprogram` | 361 项通过，0 失败，1 项开发者工具 CLI 缺失警告。主包 1.53 MB，score 分包 0.84 MB，OMR 分包 0.76 MB，总包 3.13 MB。 | 4.11 s |
+
+- 默认布局对照为 9/9 完全一致。以开工前的排版 bundle 为基线，针对 `demo`、`ave-verum`、`jasmine-flower` 分别调用共享排版入口生成五线谱、单层混排、SATB 混排，九组均保持 `jianpuPadParts` 未设置。逐页记录绘制变换、矢量路径、线条与文字属性，序列化后的 SHA-256 逐组一致。
+- Git HEAD 仍为输入提交，索引为空，`git diff --check` 通过。开工前后 `miniprogram/project.config.json` 的 SHA-256 均为 `4e2656c9f472e4d7ce79128fcc558dd956aa3851b354f818c256fc214c121b73`，`public/choir/demo.musicxml` 均为 `ce0c8003d08e8d70e09efb3f8c4048689b8b414aeb8036c5629dfb7a5bb8f6d9`。
+- 本轮验收在 N522 的 Node 宿主完成。微信开发者工具原生编译、原生 Canvas 2D 和物理设备的触摸及音频表现仍待对应环境验收。
+
+## 2026-12-05 里程碑 2 第 2 轮复审修复（已验证）
+
+- N522 的 `main` 从 `135c233899efe6278eb731ca42808087b50e4683` 和既有里程碑 2 工作树开始。交付为本地未暂存工作树。
+- 小节内移调。`src/model/playdoc.ts` 按 `onset` 或 `afterElements` 解析移调所在拍位，并将该拍起生效的最后一个移调延续至后续小节。`src/model/jianpu.ts` 让点音使用同样的移调生效边界。原复现中点音为 `[67, 65, 65]`，练唱计划为 `[67, 67, 67]`。修复后元素锚点和 `<backup>` 产生的显式拍位均在两条路径得到 `[67, 65, 65]`。
+- 小节内换谱号和调号。`src/choir/mapping.ts` 保留属性拍位，按投影后起拍早于该拍的元素数重定位，并将所属谱号映射到第 1 谱表。`src/mixed/layout.ts` 处理 `afterElements === 0` 的显式拍位，若小节内没有后续起音则在小节末处理。排版与绘制共用小节内谱号和调号的位置及留白。女高音投影线位由 `[-6, -6, -6]` 恢复为原谱的 `[-6, 1, 1]`，四个声部均与原谱一致。同一系统页面树含 2 个 treble-8、2 个 bass 谱号和 4 个变更调号的降号。
+- 3 个新增用例位于 `tests/choir/solfege-and-mixed-layout.test.ts`。初始的两条专项回归均在修复前失败，已有测试断言全部保留。
+
+使用 Node v22.22.1，所有 npm 和 Node 命令均在 `export npm_config_cache=/data/projects/miniprograms/.npm-cache` 下运行。七项门禁按下列顺序串行执行，均退出 0。
+
+| 门禁 | 实测结果 |
+| --- | --- |
+| 1. `node scripts/build-wechat-vendor.mjs` | 主包 vendor、score 和 OMR 分包重建成功。score 的 `layout.js` 为 348,521 字节。 |
+| 2. `npm run typecheck` | 通过。 |
+| 3. `npm test -- --no-file-parallelism` | 21 个文件、125/125 项通过，含 32 项简谱与混排专项。 |
+| 4. `npm run build` | 通过。Vite 提示部分分块经 minify 后超过 500 kB。 |
+| 5. `npm test --prefix miniprogram` | 28/28 个文件通过，0 失败、0 跳过，119.00 秒。 |
+| 6. `node --test --test-concurrency=1 tests/wechat/*.test.cjs tests/wechat/e2e/*.test.cjs` | 33/33 个文件通过，含 5 个端到端文件，0 失败、0 跳过，619.66 秒。 |
+| 7. `npm run verify --prefix miniprogram` | 361 项通过，0 失败，1 项微信开发者工具 CLI 缺失警告。主包 1.53 MB，总包 3.14 MB。报告见 `docs/wechat/LOCAL-CHECK.md`。 |
+
+- `git diff --check` 通过，HEAD 仍为输入提交，索引为空。对比开工前的 SHA-256，`miniprogram/project.config.json` 和 `public/choir/demo.musicxml` 均通过校验。
+- 微信开发者工具原生编译和真机验收待对应环境。

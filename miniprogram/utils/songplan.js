@@ -17,7 +17,7 @@
  * }
  */
 
-const { loadScoreDoc } = require('../vendor/score.js');
+const { loadScoreDoc, applySolfegeMode, describeNoteSolfege } = require('../vendor/score.js');
 const { suggestBindings } = require('./mapping-suggest.js');
 const {
   compileAccompanimentPlan,
@@ -198,7 +198,8 @@ function buildImportedPlan(model, role, speed, options) {
   if (opts.toOccurrence !== undefined) compileOpts.toOccurrence = opts.toOccurrence;
   const timingSource = pianoPartIdsOf(model, source).length ? source : undefined;
   const plan = compilePerformance(derived, model.revision, compileOpts, timingSource);
-  const chords = chordIndex(derived, role);
+  const fixed = opts.solfegeMode === 'fixed';
+  const chords = chordIndex(fixed ? applySolfegeMode(derived, 'fixed') : derived, role);
 
   // plan.measures[].measure 是 0 起内部序号；视图统一为 1 起显示号（与内置示例曲一致）
   const measures = plan.measures.map((m) => ({
@@ -220,8 +221,17 @@ function buildImportedPlan(model, role, speed, options) {
     let shape = { beams: 0, dots: 0, sustains: Math.max(0, Math.round(n.endBeat - n.startBeat) - 1) };
     const hit = n.elementId !== undefined ? chords.get(n.elementId) : null;
     if (hit) {
-      const target = hit.chord.notes.find((note) => note.pitch && midiPitch(note.pitch) === n.pitch);
-      if (target && target.degree) degree = target.degree;
+      // The projected lane is monophonic. Its written pitch may differ from the playback MIDI.
+      const target = fixed ? hit.chord.notes[0]
+        : hit.chord.notes.find((note) => note.pitch && midiPitch(note.pitch) === n.pitch);
+      if (target && target.degree) {
+        degree = target.degree;
+        if (fixed && target.pitch && !degree.accidental) {
+          // The simplified view omits tied continuations and can wrap within a bar.
+          const accidental = describeNoteSolfege(target.pitch, { fifths: 0 }).fixed.accidental;
+          if (accidental) degree = { ...degree, accidental };
+        }
+      }
       const quarters = nominalQuarters(hit.chord, hit.divisions);
       shape = jianpuShape(quarters);
     }

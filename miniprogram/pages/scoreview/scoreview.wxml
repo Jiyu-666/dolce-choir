@@ -16,7 +16,15 @@
             <button class="seg-btn {{view === 'mixed' ? 'seg-active' : ''}}" data-view="mixed" bindtap="handleViewChange">{{ui.viewMixed}}</button>
             <button class="seg-btn" bindtap="handlePageModeToggle">{{pageMode === 'paged' ? ui.pageModeLabel : ui.scrollModeLabel}}</button>
             <button class="seg-btn" wx:if="{{choirReady && hasExtraParts}}" bindtap="handlePartScopeToggle">{{partScope === 'source' ? ui.partScopeSource : ui.partScopeChoir}}</button>
-            <button class="seg-btn" wx:if="{{measureCount}}" bindtap="handleReference">{{previewing ? ui.stopReference : ui.playReference}}</button>
+            <button class="seg-btn" wx:if="{{measureCount}}" bindtap="handlePreviewToggle">{{previewing ? ui.stopReference : ui.playReference}}</button>
+        </view>
+        <view class="view-switch" wx:if="{{measureCount && (view === 'mixed' || choirReady || hasPiano)}}">
+            <view class="solfege-switch" wx:if="{{view === 'mixed'}}">
+                <button class="seg-btn {{solfegeMode === 'movable' ? 'seg-active' : ''}}" data-mode="movable" bindtap="handleSolfegeChange">{{ui.movableDo}}</button>
+                <button class="seg-btn {{solfegeMode === 'fixed' ? 'seg-active' : ''}}" data-mode="fixed" bindtap="handleSolfegeChange">{{ui.fixedDo}}</button>
+            </view>
+            <button class="seg-btn {{displayScope === 'single' ? 'seg-active' : ''}}" wx:if="{{choirReady}}" bindtap="handleDisplayScopeToggle">{{displayScope === 'single' ? ui.singlePart : ui.allParts}}</button>
+            <button class="seg-btn" wx:if="{{hasPiano}}" bindtap="handlePianoToggle">{{showPiano ? ui.pianoShown : ui.pianoHidden}}</button>
         </view>
         <view class="font-row">
             <text class="toolbar-label">{{branding.scorePage.fontSizeLabel}}</text>
@@ -33,7 +41,7 @@
     </view>
 
     <view class="practice-actions" wx:if="{{choirReady && (fromPractice || practiceParts.length)}}">
-        <picker wx:if="{{!fromPractice}}" mode="selector" range="{{practiceParts}}" range-key="label"
+        <picker wx:if="{{!fromPractice || displayScope === 'single'}}" mode="selector" range="{{practiceParts}}" range-key="label"
             value="{{practicePartIndex}}" bindchange="handleRoleChange">
             <view class="practice-part">{{practiceParts[practicePartIndex].label}} ▾</view>
         </picker>
@@ -58,10 +66,10 @@
     <view class="legend">{{branding.scorePage.legend}}</view>
 
     <!-- 真机路径：scroll-view 提供滚动位置，canvas 固定覆盖视口并只画可视区 ±1 屏 / 当前页 -->
-    <view class="canvas-layer" wx:if="{{!fallback}}" style="height: {{viewportHeight}}px;">
+    <view class="canvas-layer" wx:if="{{!fallback}}" style="height: {{viewportHeight}}px;" bindtap="handleScoreTap">
         <scroll-view
             class="score-scroll"
-            scroll-y="true"
+            scroll-y="{{pageMode === 'scroll'}}"
             bindscroll="handleScroll"
             style="height: {{viewportHeight}}px;"
         >
@@ -73,10 +81,25 @@
             class="score-canvas"
             style="height: {{viewportHeight}}px;"
         ></canvas>
+        <view class="note-popup {{selectedNote.popupTop ? 'note-popup-top' : ''}}" wx:if="{{selectedNote}}" catchtap="handleNotePopupTap">
+            <view class="note-heading">
+                <text class="note-pitch">{{selectedNote.pitchName}}</text>
+                <text>{{ui.measureLabel}} {{selectedNote.measureNumber}} · {{selectedNote.partLabel}}</text>
+            </view>
+            <view class="note-solfege">
+                <text>{{ui.movableDo}} {{selectedNote.movableLabel}}</text>
+                <text>{{ui.fixedDo}} {{selectedNote.fixedLabel}}</text>
+            </view>
+            <view class="note-actions">
+                <button class="seg-btn" bindtap="handleReplayNote">{{ui.replayNote}}</button>
+                <button class="seg-btn" bindtap="handleCloseNote">{{ui.closeNote}}</button>
+            </view>
+        </view>
     </view>
 
     <!-- 预览宿主 / 老基础库兜底：文本四声部谱面，内容不缺失 -->
     <scroll-view class="fallback-scroll" scroll-y="true" wx:else style="height: {{viewportHeight}}px;">
+        <view wx:if="{{hasPiano && showPiano}}">{{ui.fallbackPiano}}</view>
         <view class="fallback-system" wx:for="{{fallbackSystems}}" wx:key="index" wx:for-item="sys">
             <view class="fallback-sysno">{{ui.fallbackRowPrefix}}{{sys.index}}{{ui.fallbackRowSuffix}}</view>
             <view class="fallback-row" wx:for="{{sys.rows}}" wx:key="role" wx:for-item="row">

@@ -4,5 +4,7 @@
  * miniprogram/vendor/score.js（CommonJS）。
  */
 export { loadScoreDoc, scoreDocFromXml } from "../../model/fromxml";
+export { applySolfegeMode, describeNoteSolfege } from "../../model/jianpu";
+export type { SolfegeMode } from "../../model/jianpu";
 export { serializeXml } from "../../score/xmltree";
 export type { ScoreDoc, Song, Part, Measure, Chord, Note } from "../../model/doc";

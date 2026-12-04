@@ -33,9 +33,11 @@ import type {
   Harmony,
   Key,
   Measure,
+  MeasureAttrs,
   Note,
   Part,
   Pitch,
+  ScoreDoc,
   Song,
   Time,
   Transpose,
@@ -44,6 +46,9 @@ import { jpPitch, jpTonicOctaveShift, keyAlter, tonicStep } from "../score/jppit
 import { harmonyToText } from "../score/harmonyparse";
 
 const STEPS = "CDEFGAB";
+
+export type SolfegeMode = "movable" | "fixed";
+export const FIXED_DO_KEY: Readonly<Key> = { fifths: 0 };
 
 // ───────────────────────── 音高 ↔ 度数 ─────────────────────────
 
@@ -77,6 +82,28 @@ const ACC_BY_OFFSET: Readonly<Record<number, Accidental>> = {
 const OFFSET_BY_ACC: Readonly<Record<Accidental, number>> = {
   "double-flat": -2, flat: -1, natural: 0, sharp: 1, "double-sharp": 2,
 };
+const ACCIDENTAL_TEXT: Readonly<Record<Accidental, string>> = {
+  "double-flat": "𝄫", flat: "♭", natural: "♮", sharp: "♯", "double-sharp": "𝄪",
+};
+const SOLFEGE_NAMES = ["Do", "Re", "Mi", "Fa", "Sol", "La", "Si"];
+
+/** Standalone labels spell the pitch without relying on a preceding note's accidental. */
+export function describeNoteSolfege(pitch: Pitch, key: Key, octaveChange = 0) {
+  const describe = (reference: Key) => {
+    const accidental = new AccidentalCarry().mark(pitch, reference);
+    const { number: digit, octaveShift } = degreeFromPitch(pitch, reference);
+    const sign = accidental ? ACCIDENTAL_TEXT[accidental] : "";
+    const solfegeName = sign + SOLFEGE_NAMES[digit - 1]!;
+    return { digit, octaveShift: octaveShift - octaveChange, accidental, label: `${sign}${digit} (${solfegeName})`, solfegeName };
+  };
+  const sign = pitch.alter === 0 ? "" : ACCIDENTAL_TEXT[ACC_BY_OFFSET[pitch.alter]!] ?? `(${pitch.alter})`;
+  return {
+    midi: midiPitch(pitch),
+    pitchName: `${pitch.step}${sign}${pitch.octave}`,
+    movable: describe(key),
+    fixed: describe(FIXED_DO_KEY),
+  };
+}
 
 /** 一小节里（一条谱表上）**按唱名延续**的临时记号状态。简谱的升降号相对调号：
  *  `1=F` 里 `#4` 是 B 本位；同一小节后面的 `4` 沿用 `#4`，直到再写记号。
@@ -215,17 +242,55 @@ export function writtenOctaveOf(part: Part): number {
 
 // ───────────────────────── 度数补全 ─────────────────────────
 
-/** 本小节元素的**起拍**（四分音符为 1），按声部各自累计。倚音与占位符的起拍是它后面那个音的。 */
-function onsets(m: Measure, divisions: number): Map<Element, number> {
-  const pos = new Map<number, number>();
-  const out = new Map<Element, number>();
-  for (const el of m.elements) {
-    const at = pos.get(el.voice) ?? 0;
-    out.set(el, at);
-    const d = el.kind === "chord" ? (el.grace ? 0 : el.duration.divisions) : (el.duration?.divisions ?? 0);
-    pos.set(el.voice, at + d / divisions);
+export interface JianpuChordContext {
+  chord: Chord;
+  key: Key;
+  octaveChange: number;
+  transpose: Transpose | undefined;
+}
+
+/** 按拍位应用小节内的属性。移调从指定拍位起生效，调号和谱号同拍时保留文档顺序。 */
+export function* jianpuMeasures(part: Part, initialKey: Key): Generator<{ measure: Measure; entries: JianpuChordContext[] }> {
+  let key = initialKey;
+  let transpose: Transpose | undefined;
+  const clefOctaves = new Map<number, number>();
+  const apply = (attrs: MeasureAttrs) => {
+    if (attrs.key) key = attrs.key;
+    for (const clef of attrs.clefs ?? []) clefOctaves.set(clef.staff ?? 1, clef.octaveChange ?? 0);
+  };
+  for (const measure of part.measures) {
+    if (measure.attrs) {
+      apply(measure.attrs);
+      if (measure.attrs.transpose) transpose = measure.attrs.transpose;
+    }
+    const endAfter = [0];
+    const chords = measure.elements.flatMap((el, index) => {
+      const onset = el.onset ?? endAfter[index]!;
+      const duration = el.kind === "chord" && el.grace ? 0 : el.duration?.divisions ?? 0;
+      endAfter.push(onset + duration);
+      return el.kind === "chord" ? [{ chord: el, onset, index }] : [];
+    }).sort((a, b) => a.onset - b.onset || a.index - b.index);
+    const changes = (measure.laterAttrs ?? []).map((change) => ({
+      ...change, at: change.onset ?? endAfter[Math.min(change.afterElements, measure.elements.length)]!,
+    })).sort((a, b) => a.at - b.at || a.afterElements - b.afterElements);
+    const transposes = changes.flatMap(({ at, attrs }) => attrs.transpose ? [{ at, transpose: attrs.transpose }] : []);
+    let next = 0;
+    let nextTranspose = 0;
+    const entries = chords.map(({ chord, onset, index }) => {
+      for (; next < changes.length; next++) {
+        const change = changes[next]!;
+        if (change.at > onset || (change.at === onset && change.afterElements > index)) break;
+        apply(change.attrs);
+      }
+      for (; nextTranspose < transposes.length && transposes[nextTranspose]!.at <= onset; nextTranspose++) {
+        transpose = transposes[nextTranspose]!.transpose;
+      }
+      return { chord, key, octaveChange: clefOctaves.get(chord.staff) ?? 0, transpose };
+    });
+    for (; next < changes.length; next++) apply(changes[next]!.attrs);
+    if (transposes.length) transpose = transposes[transposes.length - 1]!.transpose;
+    yield { measure, entries };
   }
-  return out;
 }
 
 /** 按绝对音高给一个声部**重算**简谱度数与面上要印的临时记号。
@@ -244,36 +309,77 @@ export function continuesMeasure(prev: Measure | undefined, m: Measure): boolean
   return !!m.implicit && !!prev?.barlines?.some((b) => b.location === "right" && b.style === "none");
 }
 
-export function assignDegrees(part: Part, initialKey: Key): void {
-  const r: ResolvedAttrs = { divisions: 1, key: initialKey };
-  let lanes = new Map<number, { melody: AccidentalCarry; all: AccidentalCarry }>();
-  part.measures.forEach((m, mi) => {
-    applyAttrs(r, m, 1);
-    const at = onsets(m, r.divisions);
-    const order = m.elements
-      .map((el, i) => ({ el, i }))
-      .sort((a, b) => at.get(a.el)! - at.get(b.el)! || a.i - b.i);
-    const melodyVoice = new Map<number, number>();
-    for (const el of m.elements) {
-      if (el.kind === "chord" && el.voice < (melodyVoice.get(el.staff) ?? Infinity)) melodyVoice.set(el.staff, el.voice);
+export function assignDegrees(part: Part, opts?: { solfege?: SolfegeMode }): void;
+export function assignDegrees(part: Part, initialKey: Key): void;
+export function assignDegrees(part: Part, opts: Key | { solfege?: SolfegeMode } = {}): void {
+  const initialKey = "fifths" in opts ? opts : FIXED_DO_KEY;
+  const solfege = "solfege" in opts ? opts.solfege : "movable";
+  assignPartDegrees(part, initialKey, solfege ?? "movable");
+}
+
+function assignPartDegrees(part: Part, initialKey: Key, solfege: SolfegeMode): void {
+  const lanes = new Map<number, { melody: AccidentalCarry; all: AccidentalCarry }>();
+  const tieStarts = new Set<string>();
+  let previous: Measure | undefined;
+  let carryKey = initialKey;
+  for (const { measure, entries } of jianpuMeasures(part, initialKey)) {
+    if (!continuesMeasure(previous, measure)) {
+      lanes.clear();
+      tieStarts.clear();
     }
-    if (!continuesMeasure(part.measures[mi - 1], m)) lanes = new Map();
-    for (const { el } of order) {
-      if (el.kind !== "chord") continue;
+    previous = measure;
+    const melodyVoice = new Map<number, number>();
+    for (const { chord } of entries) {
+      melodyVoice.set(chord.staff, Math.min(chord.voice, melodyVoice.get(chord.staff) ?? Infinity));
+    }
+    for (const { chord: el, key: writtenKey, octaveChange } of entries) {
+      const key = solfege === "fixed" ? FIXED_DO_KEY : writtenKey;
+      if (key.fifths !== carryKey.fifths) lanes.clear();
+      carryKey = key;
       let lane = lanes.get(el.staff);
       if (!lane) lanes.set(el.staff, (lane = { melody: new AccidentalCarry(), all: new AccidentalCarry() }));
       const top = el.voice === melodyVoice.get(el.staff) ? topNote(el) : undefined;
       for (const n of el.notes) {
         if (!n.pitch) continue;
-        const d = degreeFromPitch(n.pitch, r.key);
-        d.octaveShift -= r.clef?.octaveChange ?? 0; // 八度谱号：简谱照记谱八度写（`writtenOctaveOf`）
-        const byAll = lane.all.mark(n.pitch, r.key);
-        const acc = n === top ? lane.melody.mark(n.pitch, r.key) : byAll;
-        if (acc) d.accidental = acc;
+        const d = degreeFromPitch(n.pitch, key);
+        d.octaveShift -= octaveChange;
+        let crossesBar = false;
+        if (n.tie) {
+          const tie = [el.staff, el.voice, n.pitch.step, n.pitch.alter, n.pitch.octave].join('/');
+          crossesBar = !!n.tie.stop && !tieStarts.delete(tie);
+          if (n.tie.start) tieStarts.add(tie);
+        }
+        if (!crossesBar) {
+          const byAll = lane.all.mark(n.pitch, key);
+          const acc = n === top ? lane.melody.mark(n.pitch, key) : byAll;
+          if (acc) d.accidental = acc;
+        }
         n.degree = d;
       }
     }
-  });
+  }
+}
+
+/** Recompute display degrees while preserving source pitches, provenance and marks. */
+export function applySolfegeMode(doc: ScoreDoc, solfege: SolfegeMode): ScoreDoc {
+  return {
+    ...doc,
+    songs: doc.songs.map((song) => ({
+      ...song,
+      parts: song.parts.map((part) => {
+        const copy = {
+          ...part,
+          measures: part.measures.map((measure) => ({
+            ...measure,
+            elements: measure.elements.map((el) =>
+              el.kind === "chord" ? { ...el, notes: el.notes.map((note) => ({ ...note })) } : { ...el }),
+          })),
+        };
+        assignPartDegrees(copy, song.key ?? FIXED_DO_KEY, solfege);
+        return copy;
+      }),
+    })),
+  };
 }
 
 /** 用绝对音高补出简谱度数（已有度数的不动）。调号取小节的 `attrs.key`，没有就取本曲的（缺省 C 大调）。

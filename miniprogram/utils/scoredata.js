@@ -26,8 +26,8 @@ function loadScoreRecord(songId) {
 }
 
 /** 单个声部的练唱计划 → 谱面音符（把简谱显示要素摊平，供排版与渲染直接读）。 */
-function scoreNotes(plan) {
-  return plan.notes.map((n) => ({ ...n, ...noteDisplay(n) }));
+function scoreNotes(plan, solfegeMode) {
+  return plan.notes.map((n) => ({ ...n, ...noteDisplay(n, solfegeMode) }));
 }
 
 function isUnconfirmedUnisonDraft(model) {
@@ -55,6 +55,7 @@ function scoreReview(model, options) {
   if (!choirReady && (model.mapping.revision !== model.revision || model.mapping.version !== 1)) {
     throw tagged('SCORE_MAPPING_REQUIRED', '声部映射无效：revision');
   }
+  const pianoPartIds = pianoPartIdsOf(model);
   return {
     isDraft,
     choirReady,
@@ -64,13 +65,14 @@ function scoreReview(model, options) {
       lowConfidenceCount: model.meta?.lowConfidenceCount ?? 0,
       items: model.meta?.reviewItems ?? [],
     } : null,
-    pianoPartIds: pianoPartIdsOf(model),
+    pianoPartIds,
+    hasPiano: pianoPartIds.length > 0,
   };
 }
 
 /**
  * @param songId 内置曲 id 或 'imp-' 前缀的导入曲 id；空则取第一首内置曲
- * @param options {speed} 速度倍率，四声部必须使用同一个值
+ * @param options { speed, solfegeMode } 速度倍率与简谱唱名模式
  */
 function buildScoreData(songId, options) {
   const rawSpeed = options && options.speed !== undefined ? Number(options.speed) : 1;
@@ -80,17 +82,18 @@ function buildScoreData(songId, options) {
   const speed = rawSpeed;
   const model = loadScoreRecord(songId);
   const review = scoreReview(model, options);
+  const solfegeMode = options?.solfegeMode === 'fixed' ? 'fixed' : 'movable';
   if (!review.choirReady) {
-    return { songId: model.id, title: model.title, roles: [], speed, measureCount: model.meta.measureCount, ...review };
+    return { songId: model.id, title: model.title, roles: [], speed, measureCount: model.meta.measureCount, solfegeMode, ...review };
   }
-  const plans = ROLES.map((role) => buildImportedPlan(model, role, speed, { allowDraft: review.isDraft }));
+  const plans = ROLES.map((role) => buildImportedPlan(model, role, speed, { allowDraft: review.isDraft, solfegeMode }));
   const parts = (branding.select && branding.select.parts) || [];
   const roles = ROLES.map((role, i) => {
     const meta = parts.find((p) => p.id === role);
     return {
       role,
       label: meta ? meta.name : role,
-      notes: scoreNotes(plans[i]),
+      notes: scoreNotes(plans[i], solfegeMode),
     };
   });
   const first = plans[0];
@@ -99,10 +102,56 @@ function buildScoreData(songId, options) {
     title: model.title,
     roles,
     speed,
+    solfegeMode,
     measureCount: first.measureCount || (first.measures || []).length,
     beatsPerMeasure: first.beatsPerMeasure,
     durationSeconds: first.durationSeconds,
     ...review,
+  };
+}
+
+function appendPiano(derivedDoc, sourceSong, sourcePianoIds) {
+  const song = derivedDoc.songs[0];
+  const partIds = new Set(song.parts.map((part) => part.id));
+  const pianoParts = sourceSong.parts.filter((part) => sourcePianoIds.includes(part.id));
+  const pianoIds = new Map();
+  for (const part of pianoParts) {
+    let id = part.id;
+    while (partIds.has(id)) id += '-piano';
+    partIds.add(id);
+    pianoIds.set(part.id, id);
+  }
+  let lastId = 0;
+  for (const part of song.parts) {
+    for (const measure of part.measures) {
+      for (const element of measure.elements) lastId = Math.max(lastId, element.id);
+    }
+  }
+  // projectChoir numbers its elements independently of the source.
+  const pianoElements = new Map();
+  const parts = pianoParts.map((part) => ({
+    ...part,
+    id: pianoIds.get(part.id),
+    staffOf: pianoIds.get(part.staffOf),
+    measures: part.measures.map((measure) => ({
+      ...measure,
+      elements: measure.elements.map((element) => {
+        const id = ++lastId;
+        pianoElements.set(element.id, id);
+        return { ...element, id, srcId: element.id };
+      }),
+    })),
+  }));
+  const marks = sourceSong.marks
+    .filter(({ start, end }) => pianoElements.has(start) && pianoElements.has(end))
+    .map((mark) => ({ ...mark, start: pianoElements.get(mark.start), end: pianoElements.get(mark.end) }));
+  const partGroups = sourceSong.partGroups?.map((group) => ({
+    ...group,
+    parts: group.parts.filter((id) => pianoIds.has(id)).map((id) => pianoIds.get(id)),
+  })).filter((group) => group.parts.length > 1);
+  return {
+    ...derivedDoc,
+    songs: [{ ...song, parts: [...song.parts, ...parts], marks: [...song.marks, ...marks], partGroups }],
   };
 }
 
@@ -111,7 +160,7 @@ function buildScoreData(songId, options) {
  * 拒绝未确认声部或修订号失效的映射（SCORE_MAPPING_REQUIRED）。
  *
  * @param songId 内置曲或导入曲 id
- * @param options { partScope?: 'choir' | 'source' }
+ * @param options { partScope?: 'choir' | 'source', solfegeMode?: 'movable' | 'fixed' }
  */
 function buildFullScoreSource(songId, options) {
   const opts = options || {};
@@ -132,7 +181,11 @@ function buildFullScoreSource(songId, options) {
     if (derivedDoc) derivedDoc.isDraft = true;
   }
   const partScope = opts.partScope === 'source' || !review.choirReady ? 'source' : 'choir';
-  const activeDoc = partScope === 'source' ? sourceDoc : derivedDoc;
+  const solfegeMode = opts.solfegeMode === 'fixed' ? 'fixed' : 'movable';
+  const choirDoc = derivedDoc && review.hasPiano ? appendPiano(derivedDoc, sourceDoc.songs[0], review.pianoPartIds) : derivedDoc;
+  const activeDoc = partScope === 'source' ? sourceDoc : choirDoc;
+  const pianoPartIds = partScope === 'source' || !review.hasPiano
+    ? review.pianoPartIds : choirDoc.songs[0].parts.slice(ROLES.length).map((part) => part.id);
   const srcParts = (sourceDoc.songs[0] && sourceDoc.songs[0].parts) || [];
   const hasExtraParts = srcParts.length !== 4 || srcParts.some((p) => (p.staffCount || 1) > 1);
   return {
@@ -142,11 +195,13 @@ function buildFullScoreSource(songId, options) {
     xml: model.xml,
     mapping: model.mapping,
     partScope,
+    solfegeMode,
     hasExtraParts,
     sourceDoc,
     derivedDoc,
     doc: activeDoc,
     ...review,
+    pianoPartIds,
   };
 }
 

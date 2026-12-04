@@ -122,6 +122,7 @@ function makeClef(c: DocClef): ClefSig {
 function makeKey(key: DocKey): KeySig {
   const k = new KeySig();
   k.fifths = key.fifths;
+  k.mode = key.mode;
   if (key.cancel !== undefined) k.cancel = key.cancel;
   return k;
 }
@@ -395,14 +396,23 @@ class DocPartLoader {
       (enc === Encoder.MuseScore || enc === Encoder.Dolce) && h.offset !== undefined ? new Fraction(Math.round(h.offset), div) : new Fraction(0);
 
     // 小节中间的 <attributes> 要在读到那个位置时就设上：后面的音读的时候就要用谱号定符干方向（nt.line()）
+    const laterAttrs = (m.laterAttrs ?? []).map((la) => {
+      let index = Math.min(la.afterElements, m.elements.length);
+      if (index === 0 && la.onset !== undefined) {
+        const onset = la.onset;
+        const first = onsets.findIndex((on) => on >= onset);
+        index = first < 0 ? m.elements.length : first;
+      }
+      return { index, attrs: la.attrs, onset: la.onset ?? endAfter[index] };
+    });
     const laterAttrsAt = (i: number): void => {
-      for (const la of m.laterAttrs ?? []) {
-        if (Math.min(la.afterElements, m.elements.length) !== i) continue;
-        this.processAttributes(la.attrs, mif.offset.plus(tickOf(la.onset ?? endAfter[i])));
+      for (const la of laterAttrs) {
+        if (la.index !== i) continue;
+        this.processAttributes(la.attrs, mif.offset.plus(tickOf(la.onset)));
       }
     };
     m.elements.forEach((el, i) => {
-      if (i > 0) laterAttrsAt(i);
+      laterAttrsAt(i);
       const on = onsets[i];
       if (el.kind === "chord") {
         for (const h of [el.harmony, ...(el.laterHarmonies ?? [])]) {
@@ -1535,8 +1545,9 @@ export function layoutStaff(doc: ScoreDoc, options: MixedOptions): StaffLayout {
   score.scripture = [...getMeta(song, "scripture"), ...getMeta(song, "scripture-ref")].filter((t) => t.trim());
 
   // 换了纸，谱里按原纸算好的版面坐标就对不上了：整份按新纸自动铺排
-  score.autoLayout = overridePage || resized || !hasEmbeddedLayout(song);
-  score.keepBreaks = score.autoLayout && !overridePage && !resized && hasSourceBreaks(song);
+  const reflowForJianpu = !!options.jianpuPadParts?.size;
+  score.autoLayout = reflowForJianpu || overridePage || resized || !hasEmbeddedLayout(song);
+  score.keepBreaks = score.autoLayout && !reflowForJianpu && !overridePage && !resized && hasSourceBreaks(song);
   score.hardBreaks = score.keepBreaks || (score.autoLayout && options.sourceBreaks);
 
   const numMeasures = song.parts[0]?.measures.length ?? 0;

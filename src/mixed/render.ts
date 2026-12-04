@@ -20,6 +20,7 @@ import {
   ClefSig,
   Ending,
   GroupSymbol,
+  KeySig,
   LCR,
   LrcExtend,
   MeasureLayout,
@@ -39,6 +40,7 @@ import {
   Tuplet,
   Wedge,
   ARPEGGIO_LEAD,
+  INLINE_CLEF_WIDTH,
   mixedSlurStyle,
   fGe,
   fLt,
@@ -47,6 +49,7 @@ import {
   tiedEnds,
   harmonyBand,
   type HarmonyLayout,
+  type NoteLayout,
   type StaffLayout,
 } from "./model";
 import { Font } from "../pagetree/font";
@@ -143,6 +146,20 @@ function drawTremolo(g: Group, meta: { getBBox(glyph: string): { bBoxSW: number[
 
 // drawNotesNormal（render.cpp:953 drawNotesNormal + drawChord stem/flag）
 
+/** Shared placement for pitched heads, including cue and grace sizing. */
+export function staffNoteheadPosition(eng: MixedOptions, n: NoteLayout, code: string) {
+  const ch = n.chord;
+  const cue = n.size === 1 || ch.cue || ch.grace;
+  const scale = ch.grace ? eng.graceSize : cue ? eng.cueSize : 1;
+  let x = n.x;
+  if (cue) {
+    x = ch.stemX();
+    if (!n.rightSide()) x -= smuflWidth(eng.meta, code) * scale;
+    if (ch.noteType.toFloat() >= 4) x += 5;
+  }
+  return { x, scale };
+}
+
 export function drawNotesNormal(
   eng: MixedOptions,
   container: Group,
@@ -176,8 +193,7 @@ export function drawNotesNormal(
       if (!n.visible) continue;
 
       let x: number;
-      const cue = n.size === 1 || ch.cue || ch.grace;
-      const scale = ch.grace ? eng.graceSize : cue ? eng.cueSize : 1;
+      const { x: noteX, scale } = staffNoteheadPosition(eng, n, code);
 
       // 并过的多小节休止那一小节只剩一个休止（123 的 `Z` 带着 `whole` 时值，不算 measureRest，按小节认）
       if (ch.rest && md.measureInfo.multiRest > 1) {
@@ -189,12 +205,7 @@ export function drawNotesNormal(
         const endPos = mif.getEntPos(mif.dur);
         x = (mif.dataPos + endPos) / 2 - 7;
       } else {
-        x = n.x;
-        if (cue) {
-          x = ch.stemX();
-          if (!n.rightSide()) x -= smuflWidth(meta, code) * scale;
-          if (ch.noteType.compareTo(new Fraction(4)) >= 0) x += 5;
-        }
+        x = noteX;
         if (x < 0) continue;
       }
 
@@ -233,6 +244,9 @@ export function drawNotesNormal(
 
     // stem and flag (skip rests, whole notes, half notes with beams)
     if (ch.rest) continue;
+    // The stem already uses part coordinates. Painting it in another staff
+    // duplicates the ink and pollutes that staff's vertical clearance.
+    if (eng.jianpuPadParts && ch.stemNote().staff !== subStaff) continue;
     // 单音震音（`<tremolo type="single">`）：tremolo1–4 字形压在符干中段。全音符没有符干：照 Sibelius 出的谱（八段锦原 PDF，用户定照原谱）
     // 画在假想符干那一侧：斜线组中心在符干起端的音头（符干朝下是最高的头，朝上是最低的头）往符干方向 1 格、音头中心右边约 1.7 格；
     // 斜线照原谱自己画（`drawWholeTremolo`）。九份分谱量下来原谱逐处手调过（竖向 −0.5～2 格、横向 1.1～2.3 格），取多数：
@@ -1055,7 +1069,7 @@ function drawTextBlocks(container: Group, data: PartMeasureLayout, subStaff: num
 // -----------------------------------------------------------------------
 // drawLineObjs（render.cpp::drawLineObjs）— span objects per part per system
 
-export function drawLineObjs(container: Group, sys: Sys, p: PartLayout): void {
+export function drawLineObjs(container: Group, sys: Sys, p: PartLayout, subStaff?: number): void {
   const scr = sys.score;
   const eng = scr.options;
 
@@ -1065,7 +1079,8 @@ export function drawLineObjs(container: Group, sys: Sys, p: PartLayout): void {
   const firstStf = p.staves[0];
   const t = sys.measures[0].offset;
   const nota = firstStf.getNotation(t);
-  const mixed = nota === Notation.Mixed;
+  const owns = (staff = 0) => subStaff === undefined || subStaff === staff;
+  const mixed = nota === Notation.Mixed && owns(0);
 
   if (mixed) {
     let miny = 0;
@@ -1091,46 +1106,49 @@ export function drawLineObjs(container: Group, sys: Sys, p: PartLayout): void {
     }
   } else {
     for (const sl of p.slurs) {
+      if (!owns(sl.startNote?.staff)) continue;
       drawSlur(sys, eng, grp, sl);
     }
     for (const obj of p.tied) {
+      if (!owns(obj.startNote?.staff)) continue;
       drawTied(sys, eng, grp, obj);
     }
   }
 
   if (nota !== Notation.JianPu) {
     for (const ext of p.lrcExtends) {
+      if (!owns(ext.start?.staff)) continue;
       drawLrcExtend(sys, eng, grp, ext);
     }
   }
 
   for (const obj of p.tuplets) {
-    if (!sys.overlap(obj)) continue;
+    if (!owns(obj.startNote?.staff) || !sys.overlap(obj)) continue;
     if (sys.contains(obj.startTick) && sys.contains(obj.endTick)) {
       drawTuplet(eng, grp, obj);
     }
   }
 
   for (const obj of p.wedges) {
-    if (!sys.overlap(obj)) continue;
+    if (!owns(obj.staff) || !sys.overlap(obj)) continue;
     // 与 musicpp 不同：相交即绘制，drawWedge 内部按系统边界裁断（跨换行的松叶）。
     drawWedge(grp, obj, sys);
   }
 
   for (const obj of p.pedalLines) {
-    if (!sys.overlap(obj)) continue;
+    if (!owns(obj.staff) || !sys.overlap(obj)) continue;
     if (sys.contains(obj.startTick) && sys.contains(obj.endTick)) {
       drawPedalLine(grp, obj, sys);
     }
   }
 
   for (const obj of p.octaveLines) {
-    if (sys.overlap(obj)) drawOctaveLine(grp, obj, sys, eng);
+    if (owns(obj.staff) && sys.overlap(obj)) drawOctaveLine(grp, obj, sys, eng);
   }
 
   for (const obj of p.endings) {
     // 跨系统的房按系统裁段画（原先起止不在同一系统就整条丢掉）
-    if (sys.overlap(obj)) drawEnding(grp, obj, sys, mixed);
+    if (owns(0) && sys.overlap(obj)) drawEnding(grp, obj, sys, mixed);
   }
 }
 
@@ -1205,12 +1223,10 @@ function drawKeyAccid(
 function drawKey(
   eng: MixedOptions,
   container: Group,
-  mif: import("./model").MeasureLayout,
-  ps: import("./model").PartStaff,
+  key: KeySig,
+  clef: ClefSig,
   x: number,
 ): void {
-  const key = ps.getKey(mif.offset);
-  const clef = ps.getClef(mif.offset);
   const cancel = key.cancel;
   const cur = key.fifths;
   if (cur === 0 && cancel === 0) return;
@@ -1531,9 +1547,9 @@ export function drawSysStaff(container: Group, sys: Sys, st: SysStaff, ypos: num
       drawClef(ps.getClef(m.offset), grp, m.clefPos, eng.musicFont.size);
     }
     if (nsys && !isJp && m.keyPos !== null) {
-      drawKey(eng, grp, m, ps, m.keyPos - m.sibKeyOffset);
+      drawKey(eng, grp, ps.getKey(m.offset), ps.getClef(m.offset), m.keyPos - m.sibKeyOffset);
     } else if (!nsys && ps.keyChange(m.offset) && m.keyPos !== null && !isJp) {
-      drawKey(eng, grp, m, ps, m.keyPos - m.sibKeyOffset);
+      drawKey(eng, grp, ps.getKey(m.offset), ps.getClef(m.offset), m.keyPos - m.sibKeyOffset);
     }
     if (ps.timeChange(m.offset) && m.timePos !== null && !isJp) {
       drawTime(eng, grp, m, ps, m.timePos);
@@ -1553,7 +1569,7 @@ export function drawSysStaff(container: Group, sys: Sys, st: SysStaff, ypos: num
         // 与 musicpp 一致：5 tenths 是小节线与预告属性之间的空隙，不属于调号宽度。
         endPos -= sys.keyChangeWidth;
         const next = scr.measures[m.index + 1];
-        if (!isJp) drawKey(eng, grp, next, ps, endPos);
+        if (!isJp) drawKey(eng, grp, ps.getKey(next.offset), ps.getClef(next.offset), endPos);
       }
     }
 
@@ -1561,6 +1577,17 @@ export function drawSysStaff(container: Group, sys: Sys, st: SysStaff, ypos: num
     if (!isJp) {
       const md = ps.part.measures[m.index];
       if (md) {
+        for (const { offset, clef, key, width } of ps.inlineAttributes(m)) {
+          let right = m.getEntPos(offset);
+          for (const entry of md.noteEntries) {
+            if (entry.subStaff !== ps.subIndex || entry.offset.compareTo(offset) !== 0) continue;
+            for (const note of entry.notes) right = Math.min(right, note.x);
+            for (const acc of entry.acc.accidentals) if (acc.xpos !== null) right = Math.min(right, acc.xpos - 1);
+          }
+          const x = right - width;
+          if (clef) drawClef(clef, grp, x, eng.musicFont.size, 0.8);
+          if (key) drawKey(eng, grp, key, ps.getClef(m.offset.plus(offset)), x + (clef ? INLINE_CLEF_WIDTH : 0));
+        }
         drawNotesNormal(eng, grp, md, ps.subIndex);
         drawBeams(grp, md, ps.subIndex, eng.graceSize);
         drawLrc(eng, grp, md, ps.subIndex);
