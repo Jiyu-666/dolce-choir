@@ -81,6 +81,9 @@ async function run() {
   if (process.argv.includes('--require-node16') || process.versions.node.startsWith('16.')) {
     assert.equal(process.version, 'v16.13.2');
   }
+  const config = require('../../cloudfunctions/score-library/config.json');
+  assert.equal(config.runtime, 'Nodejs16.13');
+  assert.equal(config.timeout, 15);
   const host = createLibraryHost();
   assert.deepEqual(await call(host, 'ping'), { ok: true, service: 'score-library', node: process.version });
   console.log('ping ' + process.version + ': score-library ready');

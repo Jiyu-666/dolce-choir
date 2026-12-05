@@ -13,7 +13,7 @@ function hostCloud() {
 
 function isCloudOmrAvailable() {
   const cloud = hostCloud();
-  return !!cloud && REQUIRED_APIS.every((key) => key in cloud && typeof cloud[key] === 'function');
+  return !!cloud && REQUIRED_APIS.every((key) => typeof cloud[key] === 'function');
 }
 
 function failure(code, message) {
@@ -55,16 +55,32 @@ async function unpackCloudResult(payload, cloudApi) {
   throw failure('OMR_RESULT_INVALID', '云端未返回可读取的识谱结果');
 }
 
-/** 比较云传输后的 carry，忽略对象字段顺序与尾部空松叶行。 */
+/** 比较云传输后的 carry，规整谱号见证、对象字段顺序与尾部空松叶行。 */
 function carryKey(carry) {
   const wedges = (carry?.openWedges || []).map((wedge) => wedge || null);
   while (wedges.length && wedges[wedges.length - 1] === null) wedges.pop();
+  const normalized = { ...carry, wantHeader: !!carry?.wantHeader, openWedges: wedges };
+  const clefs = carry?.carryKey?.clefs;
+  if (clefs) {
+    const signature = Object.keys(clefs).sort().map((key) => {
+      const entry = clefs[key];
+      const seen = entry.seen || 0;
+      // 与云端 clefTallyKey 一致，仍把原始见证随 carryHint 传给识谱。
+      return [key, Array.from(entry.g8 || [], (count) => {
+        const c = count || 0;
+        if (c >= 2 && c * 2 > seen) return 'P';
+        if (c === 0) return '0';
+        return `${seen}:${c}`;
+      })];
+    });
+    normalized.carryKey = { ...carry.carryKey, clefs: signature };
+  }
   function canonical(value) {
     if (Array.isArray(value)) return value.map(canonical);
     if (!value || typeof value !== 'object') return value;
     return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
   }
-  return JSON.stringify(canonical({ ...carry, wantHeader: !!carry?.wantHeader, openWedges: wedges }));
+  return JSON.stringify(canonical(normalized));
 }
 
 function modelFromResult(result, title) {
@@ -158,6 +174,21 @@ async function runCloudPdfOmr({ filePath, title, onProgress, signal, cloudApi })
     return page;
   }
 
+  async function scanWave(indices, scan) {
+    let next = 0;
+    let workerError;
+    async function scanWorker() {
+      try {
+        while (!workerError && next < indices.length) await scan(indices[next++]);
+      } catch (err) {
+        workerError ||= { error: err };
+      }
+    }
+    // 等待已发出的调用返回，确保取消和失败时也能清理其产物。
+    await Promise.all(Array.from({ length: Math.min(4, indices.length) }, scanWorker));
+    if (workerError) throw workerError.error;
+  }
+
   try {
     progress('upload');
     const init = await call('initJob');
@@ -186,36 +217,48 @@ async function runCloudPdfOmr({ filePath, title, onProgress, signal, cloudApi })
         progress('scan', 0, total);
         const pages = [await scanPage(0)];
         const seed = pages[0].carryOut;
-        let next = 1;
+        const seedKey = carryKey(seed);
+        // 第一页的松叶只沿用到紧接的第二页。
+        const steadySeed = { ...seed, openWedges: [] };
+        const steadyKey = carryKey(steadySeed);
+        const usedCarryKeys = [];
         let done = 1;
-        let workerError;
         progress('scan', done, total);
-        async function scanWorker() {
-          try {
-            while (!workerError && next < total) {
-              const index = next++;
-              pages[index] = await scanPage(index, seed);
-              progress('scan', ++done, total);
-            }
-          } catch (err) {
-            workerError ||= err;
-          }
+        await scanWave(Array.from({ length: total - 1 }, (_, i) => i + 1), async (index) => {
+          pages[index] = await scanPage(index, index === 1 ? seed : steadySeed);
+          usedCarryKeys[index] = index === 1 ? seedKey : steadyKey;
+          progress('scan', ++done, total);
+        });
+
+        async function rescanPage(index, carryHint, expectedKey) {
+          progress('rescan', index + 1, total);
+          const previousFileID = pages[index].pageFileID;
+          const replacement = await scanPage(index, carryHint);
+          if (previousFileID !== replacement.pageFileID) cleanupFileIDs.add(previousFileID);
+          pages[index] = replacement;
+          usedCarryKeys[index] = expectedKey;
         }
-        // 等待已发出的调用返回，确保取消和失败时也能清理其产物。
-        await Promise.all(Array.from({ length: Math.min(4, total - 1) }, scanWorker));
-        if (workerError) throw workerError;
 
         let carry = seed;
-        const seedKey = carryKey(seed);
+        let parallelRescanWaves = 0;
         for (let index = 1; index < total; index++) {
-          let page = pages[index];
-          if (carryKey(carry) !== seedKey) {
-            progress('rescan', index + 1, total);
-            const replacement = await scanPage(index, carry);
-            if (page.pageFileID !== replacement.pageFileID) cleanupFileIDs.add(page.pageFileID);
-            pages[index] = page = replacement;
+          const expectedKey = carryKey(carry);
+          if (expectedKey !== usedCarryKeys[index]) {
+            await rescanPage(index, carry, expectedKey);
+            const nextCarry = pages[index].carryOut;
+            if (carryKey(nextCarry) === expectedKey && parallelRescanWaves < 2) {
+              const remaining = [];
+              for (let j = index + 1; j < total; j++) {
+                if (usedCarryKeys[j] !== expectedKey) remaining.push(j);
+              }
+              if (remaining.length >= 4) {
+                parallelRescanWaves++;
+                // 后续循环仍会逐页核对并行结果的沿用值。
+                await scanWave(remaining, (j) => rescanPage(j, nextCarry, expectedKey));
+              }
+            }
           }
-          carry = page.carryOut;
+          carry = pages[index].carryOut;
         }
         progress('merge', total, total);
         result = await call('merge', { pageFileIDs: pages.map((p) => p.pageFileID), inputFileID: fileID, title });

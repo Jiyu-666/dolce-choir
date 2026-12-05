@@ -8,6 +8,7 @@
     <view class="notice warn" wx:if="{{errorText}}">{{errorText}}</view>
     <view class="notice ok" wx:if="{{stageText && !errorText}}">{{stageText}}</view>
     <view class="notice" wx:if="{{cloudNotice}}">{{cloudNotice}}</view>
+    <view class="notice warn" wx:if="{{cloudErrorDetail}}">{{cloudErrorDetail}}</view>
     <view class="card" wx:if="{{cloudAvailable}}">
         <label>
             <switch checked="{{offline}}" bindchange="handleOfflineChange" disabled="{{busy && !cloudBusy}}" />

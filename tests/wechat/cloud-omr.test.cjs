@@ -66,8 +66,24 @@ function pageResponse(pageIndex, carryOut, carryChanged = false, replacement = f
     carryOut, carryChanged };
 }
 
-const carry0 = { carryTime: { beats: 4, beatType: 4 }, wantHeader: false };
-const carry1 = { carryTime: { beats: 3, beatType: 4 }, wantHeader: false };
+const carry0 = { carryTime: { beats: 4, beatType: 4 }, wantHeader: false, openWedges: [] };
+const carry1 = { carryTime: { beats: 3, beatType: 4 }, wantHeader: false, openWedges: [] };
+
+test('detects the WeChat cloud Proxy even when its has trap hides the APIs', () => {
+  const host = createWxHost();
+  try {
+    const { cloud, calls } = fakeCloud();
+    host.stub.cloud = new Proxy(cloud, { has: () => false });
+    assert.equal('init' in wx.cloud, false);
+    assert.equal(isCloudOmrAvailable(), true);
+    host.bootApp();
+    const page = host.loadPage('pages/import/import.js', { autoLoad: true });
+    assert.equal(page.data.cloudAvailable, true);
+    assert.deepEqual(calls, []);
+  } finally {
+    host.cleanup();
+  }
+});
 
 test('vector inline delivers a revision-bound draft and only initializes lazily once', async () => {
   const { cloud, calls } = fakeCloud((data) => {
@@ -174,6 +190,44 @@ test('cancellation drains in-flight page results and cleans only the files alrea
   assert.deepEqual(new Set(calls.at(-1).fileIDs), new Set([inputID(), ...[0, 1, 2, 3, 4].map((i) => pageResponse(i, carry0).pageFileID)]));
 });
 
+test('rescans a stable carry in parallel and cleans every replaced page of an eight-page score', async () => {
+  const total = 8;
+  const firstPass = new Set();
+  const rescanned = [];
+  const rescanProgress = [];
+  let active = 0;
+  let peak = 0;
+  const { cloud, calls } = fakeCloud(async (data) => {
+    if (data.action === 'inspect') return { mode: 'scanned', pageCount: total };
+    if (data.action === 'merge') {
+      assert.deepEqual(data.pageFileIDs, Array.from({ length: total }, (_, i) =>
+        pageResponse(i, carry1, false, i >= 2).pageFileID));
+      return { resultZlibBase64: encoded };
+    }
+    const { pageIndex, carryHint } = data;
+    if (!firstPass.has(pageIndex)) {
+      firstPass.add(pageIndex);
+      return pageResponse(pageIndex, pageIndex === 1 ? carry1 : carry0);
+    }
+    assert.deepEqual(carryHint, carry1);
+    rescanned.push(pageIndex);
+    peak = Math.max(peak, ++active);
+    await new Promise(setImmediate);
+    active -= 1;
+    return pageResponse(pageIndex, carry1, false, true);
+  });
+
+  await runCloudPdfOmr({
+    filePath: '/tmp/score.pdf', cloudApi: cloud,
+    onProgress: ({ stage, done }) => { if (stage === 'rescan') rescanProgress.push(done); },
+  });
+  assert.ok(peak >= 2 && peak <= 4, 'parallel rescan concurrency: ' + peak);
+  assert.deepEqual(rescanned, [2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(rescanProgress, [3, 4, 5, 6, 7, 8]);
+  const cleanup = calls.filter(({ action }) => action === 'cleanup').flatMap(({ fileIDs }) => fileIDs);
+  assert.deepEqual(cleanup.sort(), rescanned.map((i) => pageResponse(i, carry0).pageFileID).sort());
+});
+
 test('clef evidence alone causes rescan even when the server change flag is false', async () => {
   const key = { code: 'accidentalSharp', n: 2 };
   const seed = { ...carry0, carryKey: { ...key, clefs: { '4:gggf': { seen: 1, g8: [0, 0, 1, 0] } } } };
@@ -187,6 +241,36 @@ test('clef evidence alone causes rescan even when the server change flag is fals
   const scans = calls.filter(({ action }) => action === 'scanPage');
   assert.deepEqual(scans.map(({ pageIndex }) => pageIndex), [0, 1, 2, 2]);
   assert.deepEqual(scans.map(({ carryHint }) => carryHint), [undefined, seed, seed, tenor]);
+});
+
+test('zero or already-promoted clef evidence does not trigger rescans as seen increases', async () => {
+  for (const promoted of [false, true]) {
+    const carries = [2, 3, 4, 5, 6].map((seen) => ({
+      ...carry0,
+      carryKey: { code: 'accidentalSharp', n: 2, clefs: { '4:gggf': { seen, g8: [0, 0, promoted ? seen : 0, 0] } } },
+    }));
+    const { cloud, calls } = fakeCloud((data) => {
+      if (data.action === 'inspect') return { mode: 'scanned', pageCount: carries.length };
+      if (data.action === 'merge') return { resultZlibBase64: encoded };
+      return pageResponse(data.pageIndex, carries[data.pageIndex]);
+    });
+    await runCloudPdfOmr({ filePath: '/tmp/clefs.pdf', cloudApi: cloud });
+    const scans = calls.filter(({ action }) => action === 'scanPage');
+    assert.deepEqual(scans.map(({ pageIndex }) => pageIndex), [0, 1, 2, 3, 4]);
+  }
+});
+
+test('only page 1 receives the open wedge from page 0', async () => {
+  const seed = { ...carry0, openWedges: [null, { type: 'crescendo', sure: true }, null] };
+  const { cloud, calls } = fakeCloud((data) => {
+    if (data.action === 'inspect') return { mode: 'scanned', pageCount: 5 };
+    if (data.action === 'merge') return { resultZlibBase64: encoded };
+    return pageResponse(data.pageIndex, data.pageIndex === 0 ? seed : carry0);
+  });
+  await runCloudPdfOmr({ filePath: '/tmp/wedge.pdf', cloudApi: cloud });
+  const scans = calls.filter(({ action }) => action === 'scanPage');
+  assert.deepEqual(scans.map(({ pageIndex }) => pageIndex), [0, 1, 2, 3, 4]);
+  assert.deepEqual(scans.map(({ carryHint }) => carryHint), [undefined, seed, carry0, carry0, carry0]);
 });
 
 test('failed or cancelled merge cleans the manifest and every known input and page', async () => {
@@ -243,12 +327,14 @@ test('failed unpack cleans the upload, and import falls through to the actual of
     await page.readPdf(file);
     assert.equal(page.data.cloudBusy, false);
     assert.equal(page.data.cloudNotice, page.data.i18n.cloudFallback);
+    assert.match(page.data.cloudErrorDetail, /invalid zlib data/);
     assert.equal(page.data.errorText, page.data.i18n.pdfNotPdf);
     assert.deepEqual(calls.at(-1).fileIDs, [inputID()]);
     assert.equal(host.lastNav(), null);
 
     const priorCalls = calls.length;
     page.handleOfflineChange({ detail: { value: true } });
+    assert.equal(page.data.cloudErrorDetail, '');
     await page.readPdf(file);
     assert.equal(calls.length, priorCalls);
     assert.equal(page.data.errorText, page.data.i18n.pdfNotPdf);

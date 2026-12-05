@@ -344,15 +344,27 @@ async function fallbackRaster(bytes: Uint8Array, pageIndex: number, decode: Jpeg
 
 function clefTallyKey(tally: ClefTally | undefined): string {
   // 系统签名不分先后，g8 的数组下标仍对应各谱表在系统内的位置。
-  return JSON.stringify(Object.keys(tally ?? {}).sort().map((key) => {
-    const { seen, g8 } = tally![key]!;
-    return [key, seen, g8];
+  const entries = tally ?? {};
+  return JSON.stringify(Object.keys(entries).sort().map((key) => {
+    const entry = entries[key]!;
+    const seen = entry.seen || 0;
+    return [key, Array.from(entry.g8 || [], (count) => {
+      const c = count || 0;
+      if (c >= 2 && c * 2 > seen) return "P";
+      if (c === 0) return "0";
+      return `${seen}:${c}`;
+    })];
   }));
+}
+
+let cachedDefaultLookup: RasterGlyphLookup | null = null;
+function defaultLookup(): RasterGlyphLookup {
+  return (cachedDefaultLookup ??= createDefaultLookup());
 }
 
 export async function recognizeScannedPage(pdfBytes: Uint8Array, pageIndex: number, opts: ScanPageOptions = {}) {
   const opened = await openPdf(pdfBytes, opts.deps, true);
-  const { carryHint, deps, look = createDefaultLookup(), ...pageOpts } = opts;
+  const { carryHint, deps, look = defaultLookup(), ...pageOpts } = opts;
   const wantHeader = carryHint?.wantHeader ?? (pageIndex === 0);
   const rasterOptions = { ...pageOpts, ...carryHint, wantHeader, pageSeq: pageIndex };
   const recognize = async () => {

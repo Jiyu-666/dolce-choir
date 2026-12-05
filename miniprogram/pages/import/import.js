@@ -23,6 +23,7 @@ Page({
         offline: false,
         cloudBusy: false,
         cloudNotice: '',
+        cloudErrorDetail: '',
         unsupported: false,
         // 扫描版 PDF 索引出的页元信息（多页时按需单页解码，或整本进五线谱识别）
         pdfPages: [],
@@ -52,7 +53,7 @@ Page({
     handleOfflineChange(event) {
         const offline = !!event.detail.value;
         const pending = this.cloudJob;
-        this.setData({ offline });
+        this.setData({ offline, cloudErrorDetail: '' });
         if (!offline || !pending) return;
         this.handleCancelCloud();
         this.setData({ busy: true, cloudNotice: '' });
@@ -60,20 +61,23 @@ Page({
     },
 
     handleCancelCloud() {
-        if (!this.cloudJob) return;
+        if (!this.cloudJob) {
+            this.setData({ cloudErrorDetail: '' });
+            return;
+        }
         this.cloudJob.signal.aborted = true;
         this.cloudJob = null;
-        this.setData({ cloudBusy: false, busy: false, stageText: '', cloudNotice: this.data.i18n.cloudCancelled });
+        this.setData({ cloudBusy: false, busy: false, stageText: '', cloudNotice: this.data.i18n.cloudCancelled, cloudErrorDetail: '' });
     },
 
     handleChoose() {
         const text = this.data.i18n || (this.data.branding && this.data.branding.importPage) || {};
         if (this.data.busy) return;
         if (this.data.unsupported) {
-            this.setData({ errorText: text.unsupported || '' });
+            this.setData({ errorText: text.unsupported || '', cloudErrorDetail: '' });
             return;
         }
-        this.setData({ busy: true, errorText: '', cloudNotice: '', stageText: text.reading || '' });
+        this.setData({ busy: true, errorText: '', cloudNotice: '', cloudErrorDetail: '', stageText: text.reading || '' });
         wx.chooseMessageFile({
             count: 1,
             type: 'file',
@@ -105,6 +109,7 @@ Page({
     },
 
     async readPdf(file) {
+        this.setData({ cloudErrorDetail: '' });
         if (!this.data.cloudAvailable || this.data.offline || (file.size && file.size > PDF_MAX_FILE_BYTES)) {
             this.readAndExtractPdf(file);
             return;
@@ -161,9 +166,12 @@ Page({
             const id = encodeURIComponent(model.id);
             const isDraft = previouslyEdited ? previous.meta?.reviewStatus === 'draft' : !alreadyConfirmed;
             wx.redirectTo({ url: '/pages/scoreview/scoreview?songId=' + id + (isDraft ? '&draft=1' : '') });
-        } catch (_) {
+        } catch (err) {
             if (this.cloudJob !== job) return;
-            this.setData({ cloudBusy: false, cloudNotice: text.cloudFallback });
+            if (typeof console !== 'undefined' && typeof console.warn === 'function') console.warn('[cloud-omr]', err);
+            const message = err?.message || err?.errMsg || String(err || '');
+            const cloudErrorDetail = [err?.code, message].filter(Boolean).join(': ').trim().slice(0, 160);
+            this.setData({ cloudBusy: false, cloudNotice: text.cloudFallback, cloudErrorDetail });
             this.readAndExtractPdf(file);
         } finally {
             if (this.cloudJob === job) this.cloudJob = null;

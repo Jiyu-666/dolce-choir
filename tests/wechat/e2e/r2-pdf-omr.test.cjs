@@ -244,7 +244,7 @@ test('T1-F03-05: Import page lists 11 extracted scanned PDF pages and passes sel
     host.bootApp();
     host.stub.getFileSystemManager().writeFileSync('/wx-user/scan.pdf', bytes);
     const imp = host.loadPage('pages/import/import');
-    imp.onLoad();
+    imp.onLoad({ offline: '1' });
     imp.handleChoose();
     assert.equal(imp.data.pdfPages.length, 11);
     assert.equal(imp.data.pdfTotalCount, 11);
@@ -273,7 +273,7 @@ test('T2-F03-01: Empty 0-byte PDF file throws PDF_NOT_PDF and import page perfor
     const app = host.bootApp();
     host.stub.getFileSystemManager().writeFileSync('/wx-user/empty.pdf', new Uint8Array(0));
     const imp = host.loadPage('pages/import/import');
-    imp.onLoad();
+    imp.onLoad({ offline: '1' });
     imp.handleChoose();
     assert.equal(imp.data.errorText, app.globalData.branding.importPage.pdfNotPdf);
     assert.equal(host.nav.length, 0);
@@ -296,7 +296,7 @@ test('T2-F03-02: Corrupt / truncated non-PDF bytes throw PDF_NOT_PDF and reset i
     host.bootApp();
     host.stub.getFileSystemManager().writeFileSync('/wx-user/corrupt.pdf', corrupt);
     const imp = host.loadPage('pages/import/import');
-    imp.onLoad();
+    imp.onLoad({ offline: '1' });
     imp.handleChoose();
     assert.ok(imp.data.errorText.length > 0);
     assert.equal(imp.data.busy, false);
@@ -319,7 +319,7 @@ test('T2-F03-03: Encrypted PDF (/Encrypt dictionary) throws PDF_ENCRYPTED and sh
     const app = host.bootApp();
     host.stub.getFileSystemManager().writeFileSync('/wx-user/locked.pdf', encBytes);
     const imp = host.loadPage('pages/import/import');
-    imp.onLoad();
+    imp.onLoad({ offline: '1' });
     imp.handleChoose();
     assert.equal(imp.data.errorText, app.globalData.branding.importPage.pdfEncrypted);
     assert.equal(host.nav.length, 0);
@@ -350,7 +350,7 @@ test('T2-F03-04: PDF > 50 MB / Page image > 20 MB / > 30 pages limits enforced',
   try {
     const app = host.bootApp();
     const imp = host.loadPage('pages/import/import');
-    imp.onLoad();
+    imp.onLoad({ offline: '1' });
 
     // 1) > 50 MB rejected pre-read
     imp.handleChoose();

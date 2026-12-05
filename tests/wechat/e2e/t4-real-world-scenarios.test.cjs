@@ -128,7 +128,7 @@ test('T4-01: 11-page scanned choir score (身骑白马) full local offline inges
 
     // Step 1: Import page inspection (memory-safe lazy indexing)
     const imp = host.loadPage('pages/import/import.js');
-    imp.onLoad();
+    imp.onLoad({ offline: '1' });
     imp.handleChoose();
     assert.equal(imp.data.pdfPages.length, 11, 'Must extract all 11 pages of 身骑白马 PDF');
     assert.ok(imp.data.pdfKey, 'Multi-page PDF must register pending pdfKey');
