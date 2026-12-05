@@ -1409,16 +1409,16 @@ function drawBarline(eng: MixedOptions, container: Group, sys: Sys): void {
   const grps = sys.barlineGroups();
   const scr = sys.score;
 
-  // 混排谱所在的 staff 下标集合 + 其 minY（render.cpp drawBarline）。
+  // 混排谱所在的 staff 下标集合（render.cpp drawBarline）。
   const t0 = sys.measures[0].offset;
   const mixStaves = new Set<number>();
-  let miny = 0;
   for (let i = 0; i < sys.staves.length; i++) {
     if (sys.staves[i].partStaff.getNotation(t0) === Notation.Mixed) {
-      miny = sys.staves[i].minY;
       mixStaves.add(i);
     }
   }
+  // Legacy layouts use the last mixed staff as the shared barline reference.
+  const legacyMixedStaff = eng.jianpuPadParts === undefined ? [...mixStaves].pop() : undefined;
 
   for (let i = 0; i < styles.length; i++) {
     const st = styles[i];
@@ -1440,7 +1440,7 @@ function drawBarline(eng: MixedOptions, container: Group, sys: Sys): void {
 
       // mixed jp-staff barline segment above main staff
       if (mixStaves.has(first)) {
-        const mixTop = miny + top - eng.mixStaffHeight - eng.mixStaffDist;
+        const mixTop = sys.staves[legacyMixedStaff ?? first].minY + top - eng.mixStaffHeight - eng.mixStaffDist;
         const mixBot = mixTop + eng.mixStaffHeight;
         drawBarlineItem(eng, container, st, x, mixTop, mixBot, rep, tag);
       }

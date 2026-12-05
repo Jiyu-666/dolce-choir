@@ -1,12 +1,12 @@
 {
-  "builtAt": "2026-12-04T19:31:16.102Z",
-  "commit": "135c2338",
+  "builtAt": "2026-12-05T00:53:28.412Z",
+  "commit": "aa743613",
   "limitBytes": 2097152,
   "bundles": {
     "layout": {
       "entry": "src/wechat/entries/layout.ts",
-      "bytes": 348521,
-      "sha256": "7d5bd619679923d8ecc0c4c0bf2c86de407ac7d7353f192f89b1756cb4961f92"
+      "bytes": 349203,
+      "sha256": "90e67a33d0213bd618309442f41478dac5e87592923e1fdbd80b64e92b459007"
     },
     "pdflib": {
       "entry": "pdf-lib + fflate.zlibSync",

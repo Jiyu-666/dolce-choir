@@ -54,13 +54,21 @@ export function drawJianpuOverlay(grp: Group, sys: Sys, st: SysStaff, m: Measure
   grpJp.data = st.partStaff.order;
   grp.add(grpJp);
 
-  // jianpu key「1=X」at first measure overall or on key change (drawn in main group)
+  // Jianpu key at the start of the score and at key changes.
   const showKey = eng.showKeyChangeJp && (m.index === 0 || ps.keyChange(m.offset)) && m.keyPos !== null;
   const fixedKey = showKey && eng.solfegeMode === "fixed";
-  const inlineKey = fixedKey && eng.jianpuPadParts?.has(scr.parts.indexOf(ps.part));
-  if (inlineKey) {
+  const inlineKey = showKey && Boolean(eng.jianpuPadParts?.has(scr.parts.indexOf(ps.part)));
+  if (inlineKey && fixedKey) {
     const { label, font } = fixedJianpuKey(eng, ps.getKey(m.offset));
     const header = textAt(label, font, -font.charBound(label).left, eng.mixFont.size);
+    header.classes.add(JIANPU_KEY);
+    grpJp.add(header);
+  } else if (inlineKey) {
+    const key = movableJianpuKey(eng, ps.getKey(m.offset), m.index !== 0);
+    const header = new Group();
+    for (const item of key.items) header.add(item);
+    header.x = -inkBounds(header).left;
+    header.y = eng.mixFont.size;
     header.classes.add(JIANPU_KEY);
     grpJp.add(header);
   } else if (showKey && !fixedKey) {
@@ -377,6 +385,17 @@ export function fixedJianpuKey(eng: MixedOptions, key: Key) {
   return { label: "1=C [" + tonic + (minor ? "m" : "") + "]", font: eng.jpKeyJianpuFont ? eng.jianpuFont : eng.mixFont };
 }
 
+export function movableJianpuKey(eng: MixedOptions, key: Key, midSong: boolean): KeyLabel {
+  // 混排转调记号与简谱数字共用 mixFont；歌本可保留未缩放的 jianpuFont。
+  return new KeyLabel("1", keyNameOfFifths(key.fifths), {
+    font: eng.jpKeyJianpuFont ? eng.jianpuFont : eng.mixFont,
+    music: eng.musicFont,
+    color: BLACK,
+    prefix: midSong ? "转" : "",
+    side: eng.accidentalSide,
+  });
+}
+
 /** Draw jianpu key indicator「1=X」for jp/mixed staff（render.cpp::drawKey JianPu/Mixed 分支）。 */
 function drawJpKey(
   eng: MixedOptions,
@@ -401,26 +420,14 @@ function drawJpKey(
   if (mif.index === 0) y -= 30; // 避开和弦
   else y = -st.harmonyY;
 
-  // 混排谱表上的简谱以 mixFont（按 mixStaffHeight 缩小）排号，转调记号同步用 mixFont，
-  // 否则 jianpuFont(30) 比谱面数字(22.5)明显偏大。render.cpp drawKey 用 jianpuFont 是因其
-  // 混排谱高为 40；此处随谱高等比缩放。
-  // 画法走公共那一份（engrave/keysig.ts）：升降号是 csym 字形（render.cpp::drawKey 的
-  // accidentalSym(acc, true)），写在音名之前并抬高。
-  const jpFont = eng.jpKeyJianpuFont ? eng.jianpuFont : eng.mixFont;
   if (fixedKeyY !== undefined) {
-    const { label } = fixedJianpuKey(eng, key);
-    const ink = jpFont.charBound(label);
+    const { label, font } = fixedJianpuKey(eng, key);
+    const ink = font.charBound(label);
     x = Math.max(-ink.left, x - (center ? ink.width / 2 : 0));
-    container.add(textAt(label, jpFont, x, fixedKeyY - mainRow(eng).st.gap - ink.bottom));
+    container.add(textAt(label, font, x, fixedKeyY - mainRow(eng).st.gap - ink.bottom));
     return;
   }
-  const k = new KeyLabel("1", keyNameOfFifths(key.fifths), {
-    font: jpFont,
-    music: eng.musicFont,
-    color: 0xff000000,
-    prefix: mif.index !== 0 ? "转" : "",
-    side: eng.accidentalSide,
-  });
+  const k = movableJianpuKey(eng, key, mif.index !== 0);
   if (center) x -= k.width / 2;
   const grp = translated(x, y);
   for (const it of k.items) grp.add(it);

@@ -4,10 +4,11 @@ import type { Chord, Note, Part, Pitch } from "../../src/model/doc";
 import { loadScoreDoc } from "../../src/model/fromxml";
 import { applySolfegeMode, assignDegrees, describeNoteSolfege, keySpelling, type SolfegeMode } from "../../src/model/jianpu";
 import { inkBounds } from "../../src/mixed/ink";
+import { JIANPU_COLUMN, JIANPU_DIGIT, JIANPU_KEY, JIANPU_ROW, JIANPU_TIME } from "../../src/mixed/jianpuoverlay";
 import { AccidentalGlyph } from "../../src/engrave/accidental";
 import { MixedOptions } from "../../src/mixed/model";
 import { STAFF_SYSTEM } from "../../src/mixed/prims";
-import { TextFrame, type PageItem } from "../../src/pagetree/pageitem";
+import { GraphicLine, TextFrame, type PageItem } from "../../src/pagetree/pageitem";
 import { GlyphCodes } from "../../src/smufl/smufl";
 import { projectChoir, ROLES } from "../../src/choir/mapping";
 import { compilePerformance } from "../../src/choir/performance";
@@ -94,6 +95,61 @@ for (const path of fixtures) {
     });
   });
 }
+
+it.each<SolfegeMode>(["movable", "fixed"])("aligns the opening Jasmine Flower vocal rests in %s do at 375 pt", (solfegeMode) => {
+  const layout = layoutChoirPages({ doc: publicScore("jasmine-flower"), view: "mixed", widthPt: 375, solfegeMode });
+  expect(checkJianpuOverlaps(layout.pages)).toEqual([]);
+  const page = layout.pages[0]!;
+  const system = page.root.children.find((item) => item.classes.has(STAFF_SYSTEM))!;
+  const ptPerUnit = system.matrix.scaleY * page.geometry.ptPerUnit;
+  const { mixStaffDist, mixStaffHeight } = layout.score.options;
+  const rows = system.children.filter((measure) => measure.x === 0)
+    .flatMap((measure) => measure.children.filter((item) => item.classes.has(JIANPU_ROW)));
+  expect(rows.map((row) => layout.score.systems[0]!.staves[row.data as number]!.part().pid)).toEqual(ROLES);
+
+  const barlines = system.children.filter((item): item is GraphicLine =>
+    item instanceof GraphicLine && item.ident?.kind === "barline" && item.ident.measure === 0 &&
+    item.ident.edge === "after" && Math.abs(Math.abs(item.p1.y - item.p0.y) - mixStaffHeight) < 1e-6);
+  expect(barlines).toHaveLength(4);
+  for (const [i, row] of rows.entries()) {
+    const voice = ROLES[i];
+    const key = row.children.find((item) => item.classes.has(JIANPU_KEY));
+    const time = row.children.find((item) => item.classes.has(JIANPU_TIME));
+    const first = row.children.find((item) => item.classes.has(JIANPU_COLUMN))!;
+    const digit = first.children.find((item) => item.classes.has(JIANPU_DIGIT)) as TextFrame;
+    expect(digit.text).toBe("0");
+    const barline = barlines[i]!;
+    const barlineTop = barline.y + Math.min(barline.p0.y, barline.p1.y);
+    expect.soft(Math.abs(barlineTop - row.pos(system).y) * ptPerUnit, voice).toBeLessThan(2);
+    expect.soft(key, voice).toBeDefined();
+    expect.soft(time, voice).toBeDefined();
+    if (key && time) {
+      expect(key instanceof TextFrame ? key.text : key.children.map((item) => (item as TextFrame).text).join(""))
+        .toBe(solfegeMode === "movable" ? "1=F" : "1=C [F]");
+      expect(time.children.filter((item): item is TextFrame => item instanceof TextFrame).map((item) => item.text))
+        .toEqual(["4", "4"]);
+      const digitBox = inkBounds(digit).offset(first.x, first.y);
+      const digitCenter = digitBox.top + digitBox.height / 2;
+      for (const item of [key, time]) {
+        const box = inkBounds(item);
+        expect(Math.abs(box.top + box.height / 2 - digitCenter) * ptPerUnit, voice).toBeLessThan(2);
+      }
+    }
+  }
+  const soprano = rows[0]!;
+  const alto = rows[1]!;
+  const tempo = soprano.parent!.children.filter((item): item is TextFrame => item instanceof TextFrame)
+    .filter((item) => item.text === "Andante" || item.text === "84");
+  expect(tempo.map((item) => item.text)).toEqual(["Andante", "84"]);
+  const sopranoBox = inkBounds(soprano);
+  for (const item of tempo) expect(inkBounds(item).bottom).toBeLessThan(sopranoBox.top);
+  // Soprano and Alto have the same clef and rests. The tempo should sit above
+  // the Jianpu row without increasing the gap to the top staff line.
+  const sopranoGapPt = -sopranoBox.bottom * ptPerUnit;
+  const altoGapPt = -inkBounds(alto).bottom * ptPerUnit;
+  expect(sopranoGapPt).toBeGreaterThanOrEqual(mixStaffDist * ptPerUnit);
+  expect(Math.abs(sopranoGapPt - altoGapPt)).toBeLessThan(2);
+});
 
 it.each(["ave-verum", "jasmine-flower"])("exports every pitched note and overlays only SATB in %s", (name) => {
   const doc = publicScore(name);

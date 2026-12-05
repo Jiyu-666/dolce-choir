@@ -799,7 +799,8 @@ export function formatChoirScore(score: StaffLayout, parts: readonly number[], g
   const measureByStaff = score.options.jianpuPadParts !== undefined;
   for (const [i, part] of score.parts.entries()) {
     if (chosen.has(i) && part.staves[0]) part.staves[0].notation.set(new Fraction(0), Notation.Mixed);
-    placePartAboveStaff(score, part, chosen.has(i));
+    if (measureByStaff && chosen.has(i)) part.calcMixedStaffY();
+    else placePartAboveStaff(score, part, chosen.has(i));
   }
   for (const sys of score.systems) {
     for (const st of sys.staves) {
@@ -815,16 +816,31 @@ export function formatChoirScore(score: StaffLayout, parts: readonly number[], g
       const mixed = st.partStaff.getNotation(t) === Notation.Mixed;
       if (mixed) {
         // Match the requested net gap to actual digits/dots/beams and actual staff ink.
+        // Above-staff directions are stacked over the Jianpu row after measuring the gap.
+        const part = st.part();
+        const measures = measureByStaff ? sys.measures.map((m) => part.measures[m.index]) : [];
+        const textBlocks = measures.map((m) => m.textBlocks);
+        for (const m of measures) {
+          m.textBlocks = m.textBlocks.filter((t) => !(
+            t.staff === 0 && (t.autoY || t.y > 0) && !(t.autoY && t.y < 0 && t.src?.placement === "below")
+          ));
+        }
         st.partStaff.notation.set(t, Notation.Normal);
-        const normal = new Group(); drawSysStaff(normal, sys, st, 0);
-        measureLines(normal);
-        const staffTop = inkBounds(normal).top;
-        st.partStaff.notation.set(t, Notation.Mixed);
+        let staffTop: number;
+        try {
+          const normal = new Group();
+          drawSysStaff(normal, sys, st, 0);
+          measureLines(normal);
+          staffTop = inkBounds(normal).top;
+        } finally {
+          st.partStaff.notation.set(t, Notation.Mixed);
+          for (const [i, m] of measures.entries()) m.textBlocks = textBlocks[i];
+        }
         const overlay = new Group();
         for (const m of sys.measures) drawJianpuOverlay(overlay, sys, st, m);
         const shift = staffTop - score.options.mixStaffDist - inkBounds(overlay).bottom;
         st.minY += shift; st.harmonyY -= shift;
-        placePartAboveStaff(score, st.part(), true, false, false);
+        placePartAboveStaff(score, part, true, false, false);
       }
       const ink = new Group(); drawSysStaff(ink, sys, st, 0);
       measureLines(ink);

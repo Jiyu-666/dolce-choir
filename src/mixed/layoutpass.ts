@@ -4,9 +4,10 @@
 import { latinWordBreak } from "../engrave/syllable";
 import { Fraction } from "../common/fraction";
 import { Font } from "../pagetree/font";
+import { Group } from "../pagetree/pageitem";
 import { GlyphCodes, type MetaData } from "../smufl/smufl";
 import { xmlPos } from "../model/xmlsurface";
-import { fixedJianpuKey, jianpuColumnReach, jianpuTimeSignature } from "./jianpuoverlay";
+import { fixedJianpuKey, jianpuColumnReach, jianpuTimeSignature, movableJianpuKey } from "./jianpuoverlay";
 import { inkBounds } from "./ink";
 import {
   BarGlyph,
@@ -744,7 +745,7 @@ function autoLead(score: StaffLayout, mi: number): number {
     }
   }
   const keyEnd = 5 + 32 + key;
-  const pad = fixedHeaderPadding(score, mif, keyEnd, time);
+  const pad = jianpuHeaderPadding(score, mif, keyEnd, time);
   return keyEnd + pad.key + time + pad.time + AUTO_ATTR_GAP;
 }
 
@@ -764,26 +765,32 @@ function midAttrWidth(score: StaffLayout, mi: number): number {
       if (ps.timeChange(mif.offset)) time = Math.max(time, timeSigWidthCalc(ps.getTime(mif.offset), score.options.meta));
     }
   }
-  const pad = fixedHeaderPadding(score, mif, 5 + key, time);
+  const pad = jianpuHeaderPadding(score, mif, 5 + key, time);
   return key + pad.key + time + pad.time;
 }
 
-function fixedHeaderPadding(score: StaffLayout, mif: MeasureLayout, keyEnd: number, timeWidth: number) {
+function jianpuHeaderPadding(score: StaffLayout, mif: MeasureLayout, keyEnd: number, timeWidth: number) {
   const eng = score.options;
+  if (!eng.showKeyChangeJp || !eng.jianpuPadParts?.size) return { key: 0, time: 0 };
   let headerWidth = 0;
   let timeLeft = 0;
   let timeRight = 0;
-  if (eng.solfegeMode === "fixed" && eng.showKeyChangeJp) {
-    for (const pi of eng.jianpuPadParts ?? []) {
-      const ps = score.parts[pi]?.staves[0];
-      if (!ps || (mif.index !== 0 && !ps.keyChange(mif.offset))) continue;
-      const { label, font } = fixedJianpuKey(eng, ps.getKey(mif.offset));
+  for (const pi of eng.jianpuPadParts) {
+    const ps = score.parts[pi]?.staves[0];
+    if (!ps || (mif.index !== 0 && !ps.keyChange(mif.offset))) continue;
+    const key = ps.getKey(mif.offset);
+    if (eng.solfegeMode === "fixed") {
+      const { label, font } = fixedJianpuKey(eng, key);
       headerWidth = Math.max(headerWidth, font.charBound(label).width);
-      if (ps.timeChange(mif.offset)) {
-        const box = inkBounds(jianpuTimeSignature(eng, ps.getTime(mif.offset)));
-        timeLeft = Math.min(timeLeft, box.left);
-        timeRight = Math.max(timeRight, box.right);
-      }
+    } else {
+      const header = new Group();
+      for (const item of movableJianpuKey(eng, key, mif.index !== 0).items) header.add(item);
+      headerWidth = Math.max(headerWidth, inkBounds(header).width);
+    }
+    if (ps.timeChange(mif.offset)) {
+      const box = inkBounds(jianpuTimeSignature(eng, ps.getTime(mif.offset)));
+      timeLeft = Math.min(timeLeft, box.left);
+      timeRight = Math.max(timeRight, box.right);
     }
   }
   if (!headerWidth) return { key: 0, time: 0 };
@@ -1432,7 +1439,7 @@ function layoutAttr(score: StaffLayout): void {
     let xpos = 5;
     if (hasClef) { mif.clefPos = xpos; xpos += 32; }
     if (hasKey || keyChange) { mif.keyPos = xpos; xpos = Math.trunc(xpos + keyWidth); }
-    const pad = fixedHeaderPadding(score, mif, xpos, timeWidth);
+    const pad = jianpuHeaderPadding(score, mif, xpos, timeWidth);
     xpos += pad.key;
     if (timeChange) { mif.timePos = xpos; xpos = Math.trunc(xpos + timeWidth); }
     xpos += pad.time;

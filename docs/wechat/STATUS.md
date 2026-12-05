@@ -213,3 +213,20 @@ Node 为 v22.22.1，全部 npm 和 Node 命令使用 `npm_config_cache=/data/pro
 
 - `git diff --check` 通过，HEAD 仍为输入提交，索引为空。对比开工前的 SHA-256，`miniprogram/project.config.json` 和 `public/choir/demo.musicxml` 均通过校验。
 - 微信开发者工具原生编译和真机验收待对应环境。
+
+## 2026-12-05《茉莉花》动态混排对齐（已验证）
+
+- 输入提交为 `aa743613c349a8a02b7165d5a650042a970bd044`，输出为本地工作树。动态混排按各自简谱行定位 SATB 小节线，测量层间距后才叠放上方文字。首调和固定调共用行内调号、拍号及首音留白。已重建微信排版 bundle 和构建清单。
+- 375 pt 的两条回归在修复前均失败。女高音简谱小节线比本行起点低 37.95 pt，简谱到五线谱顶线的净空比女低音大 31.29 pt，首调缺行内调号和拍号标记。修复后两种唱名模式的四条小节线与各自行起点重合，调号、拍号和首个休止符的墨迹中心高差小于 2 pt，横向碰撞为 0。女高音净空为 9.39 pt，与女低音相同，Andante 与 84 的墨迹位于简谱行上方。
+- 未设置 `jianpuPadParts` 时，对比修复前后的 `demo`、`ave-verum`、`jasmine-flower` 的五线谱、单声部混排及 SATB 混排页面树。对变换、路径、线条及文字属性逐页序列化，9/9 组字节一致。
+
+在 Node v22.22.1 下使用 `export npm_config_cache=/data/projects/miniprograms/.npm-cache` 串行执行，四条命令均退出 0。
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm run typecheck` | `tsc --noEmit` 通过。 |
+| `npx vitest run tests/choir/solfege-and-mixed-layout.test.ts` | 1/1 文件、34/34 项通过，2.50 s。 |
+| `npm test` | 21/21 文件、127/127 项通过，3.74 s。 |
+| `node scripts/build-wechat-vendor.mjs` | `layout.js` 349,203 B，score 分包 885,890 B，上限 2,097,152 B。 |
+
+以上为 Node 页面树和构建验证。微信开发者工具编译和真机显示待验收。
