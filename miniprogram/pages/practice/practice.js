@@ -4,6 +4,7 @@ const { noteDisplay } = require('../../utils/notedisplay.js');
 const {
     buildImportedPlan,
     buildAccompanimentPlan,
+    pianoPartIdsOf,
     effectiveBpmAt,
     tempoEventsInMeasure,
     TempoClock,
@@ -14,8 +15,10 @@ const { WindowedPitchAnalyzer } = require('../../utils/pitch.js');
 const { liveComparison, PracticeComparison } = require('../../utils/comparison.js');
 const { createAudioEngine } = require('../../utils/audio.js');
 const { createPcmRecorder, ensureRecordPermission, hasRecorder, REQUEST_SAMPLE_RATE } = require('../../utils/recorder.js');
-const { createPianoPlayer } = require('../../utils/piano.js');
+const { createPianoPlayer, createMixLoop } = require('../../utils/piano.js');
 const { RELEASE, schedulePlanNote } = require('../../utils/piano-schedule.js');
+const { MIX_MODES, normalizeMixMode, normalizeLoopRange, resolvePlaybackWindow, buildMixSchedule } = require('../../utils/mixer.js');
+const defaultBranding = require('../../config/branding.js');
 const {
     FEED_INTERVAL_MS,
     LOOKAHEAD_SECONDS,
@@ -33,7 +36,15 @@ const CUE_SECONDS = 0.6;
 const CUE_GAP_SECONDS = 0.3;
 const VALID_ROLES = ['S', 'A', 'T', 'B'];
 
+function resolveWindowCuePitch(plan, window) {
+    const note = plan.notes.find((note) =>
+        note.endSeconds > window.windowStartSeconds && note.startSeconds < window.windowEndSeconds);
+    return note?.pitch ?? null;
+}
+
 const DEFAULT_PRACTICE_ZH = {
+    ...defaultBranding.practice,
+    measureSuffix: ' 小节',
     title: '练唱',
     cueButton: '听起音',
     startButton: '开始练唱',
@@ -92,6 +103,8 @@ const DEFAULT_PRACTICE_ZH = {
 };
 
 const DEFAULT_PRACTICE_EN = {
+    ...defaultBranding.en.practice,
+    measureSuffix: '',
     title: 'Practice',
     cueButton: 'Cue pitch',
     startButton: 'Start practice',
@@ -405,6 +418,15 @@ Page({
         pianoAvailable: true,
         settingsLocked: false,
         previewing: false,
+        mixMode: 'solo',
+        mixOptions: [],
+        hasPiano: false,
+        loopEnabled: false,
+        loopStartIndex: null,
+        loopEndIndex: null,
+        loopStartMeasure: null,
+        loopEndMeasure: null,
+        loopCount: 0,
     },
 
     onLoad(options) {
@@ -413,6 +435,7 @@ Page({
         this._startSeq = this._startSeq || 0;
         this._startToken = 0;
         this._unloaded = false;
+        this._pageHidden = false;
         this._starting = false;
         // 页面渲染所需数据必须最先落地：任何能力探测、数据缺失或提前跳转
         // 都不能导致整页白屏（首版与 M-A5 联调各发现一次同类缺陷）。
@@ -552,6 +575,14 @@ Page({
             const foundIdx = this.plan.measures.findIndex((m) => m.measure === num);
             if (foundIdx >= 0) startMeasureIndex = foundIdx;
         }
+        const loopA = Number(options?.loopA) - 1;
+        const loopB = Number(options?.loopB) - 1;
+        const measureLength = this.plan.measures.length;
+        const hasLoop = [loopA, loopB].every((index) => Number.isInteger(index) && index >= 0 && index < measureLength);
+        const loop = normalizeLoopRange(measureLength, loopA, loopB, hasLoop);
+        if (loop.enabled) startMeasureIndex = loop.startIndex;
+        const hasPiano = pianoPartIdsOf(this.model).length > 0;
+        const mixMode = normalizeMixMode(options?.mixMode, hasPiano, 'solo');
         const startMeasure = this.plan.measures[startMeasureIndex] || null;
         const startSeconds = startMeasure ? startMeasure.startSeconds : 0;
         const startBeat = startMeasure ? startMeasure.startBeat : 0;
@@ -567,6 +598,7 @@ Page({
         if (!this.piano.supported()) notices.push(practiceText.pianoUnsupported || '');
         // 识谱导入曲里非旋律声部只有休止：不能让用户面对一张空谱面而无解释
         if (!this.plan.notes.length) notices.push(practiceText.emptyRole || '');
+        if (options?.mixMode === 'piano' && !hasPiano) notices.push(practiceText.pianoUnavailable);
         const notice = notices.filter(Boolean).join(' ');
 
         this.setData({
@@ -587,6 +619,15 @@ Page({
             bpmMax: range.max,
             bpmAssumed,
             pianoAvailable: this.piano.supported(),
+            hasPiano,
+            mixMode,
+            mixOptions: ['Solo', 'Lead', 'Full', 'Piano'].map((key, i) =>
+                ({ mode: MIX_MODES[i], label: practiceText['mix' + key] })),
+            loopEnabled: loop.enabled,
+            loopStartIndex: loop.enabled ? loop.startIndex : null,
+            loopEndIndex: loop.enabled ? loop.endIndex : null,
+            loopStartMeasure: loop.enabled ? this.plan.measures[loop.startIndex].measure : null,
+            loopEndMeasure: loop.enabled ? this.plan.measures[loop.endIndex].measure : null,
             startMeasureIndex,
             startMeasureNumber: currentMeasure,
             activeMeasureIndex: startMeasureIndex,
@@ -608,9 +649,11 @@ Page({
     ensureRecorder() {
         if (this.recorder) return this.recorder;
         this.recorder = createPcmRecorder({
+            now: () => this.engine.now(),
             onBlock: (block, firstFrame) => this.handleBlock(block, firstFrame),
             onError: () => this.handleMicFailure(),
             onInterruption: () => this.handleInterruption(),
+            onUnexpectedStop: () => this.handleUnexpectedStop(),
         });
         return this.recorder;
     },
@@ -619,6 +662,7 @@ Page({
     onHide() { this.releaseResources(true); },
 
     onShow() {
+        this._pageHidden = false;
         // 退后台或跳到设置页会关闭音频上下文；回到页面时重建，避免起音永久失效
         if (!this.engine || !this.engine.available) {
             this.engine = createAudioEngine();
@@ -632,6 +676,7 @@ Page({
     },
 
     releaseResources(isHide) {
+        this._pageHidden = true;
         this._sessionGen = (this._sessionGen || 0) + 1;
         this._previewGen = (this._previewGen || 0) + 1;
         this._startToken = 0;
@@ -646,6 +691,7 @@ Page({
         }
         // 成绩仅保留当前会话：离开练唱页即丢弃分析证据与全局暂存
         this.comparison = null;
+        this.loopPasses = null;
         this.demo = false;
         if (app && app.globalData) app.globalData.lastPractice = null;
         if (isHide) {
@@ -668,6 +714,7 @@ Page({
         if (this.timer) { clearInterval(this.timer); this.timer = null; }
         if (this.feedTimer) { clearInterval(this.feedTimer); this.feedTimer = null; }
         if (this.previewTimer) { clearTimeout(this.previewTimer); this.previewTimer = null; }
+        if (this.loopTimer) { clearTimeout(this.loopTimer); this.loopTimer = null; }
     },
 
     /** BPM 变化 → 重建整份计划（时间线、拍秒、节拍点），练唱与节拍器永远同源。 */
@@ -706,6 +753,7 @@ Page({
         if (this.data.settingsLocked || !this.plan || !this.plan.measures.length) return;
         const idx = Math.max(0, Math.min(Math.trunc(Number(index) || 0), this.plan.measures.length - 1));
         const m = this.plan.measures[idx];
+        if (this.data.previewing && idx !== this.data.startMeasureIndex) this.stopPreview();
         const count = countInInfo(this.plan, m.startSeconds);
         this.setData({
             startMeasureIndex: idx,
@@ -728,6 +776,73 @@ Page({
 
     handleResetStartMeasure() {
         this.setStartMeasure(0);
+    },
+
+    handleMixChange(event) {
+        const mode = event?.currentTarget?.dataset?.mode;
+        if (this.data.settingsLocked || !MIX_MODES.includes(mode) || mode === this.data.mixMode) return;
+        if (mode === 'piano' && !this.data.hasPiano) {
+            this.setData({ notice: this.data.branding.practice.pianoUnavailable });
+            return;
+        }
+        if (this.data.previewing) this.stopPreview();
+        this.setData({ mixMode: mode });
+    },
+
+    updateLoop(start, end, enabled) {
+        if (this.data.settingsLocked || !this.plan?.measures.length) return;
+        if (this.data.previewing) this.stopPreview();
+        const measures = this.plan.measures;
+        const range = normalizeLoopRange(measures.length, start, end, enabled && end != null);
+        this.setData({
+            loopEnabled: range.enabled,
+            loopStartIndex: start == null ? null : range.startIndex,
+            loopEndIndex: end == null ? null : range.endIndex,
+            loopStartMeasure: start == null ? null : measures[range.startIndex].measure,
+            loopEndMeasure: end == null ? null : measures[range.endIndex].measure,
+            loopCount: 0,
+        });
+    },
+
+    handleSetLoopA() {
+        const start = this.data.startMeasureIndex;
+        const end = this.data.loopEndIndex;
+        this.updateLoop(start, end == null ? null : Math.max(start, end), this.data.loopEnabled);
+    },
+
+    handleSetLoopB() {
+        this.updateLoop(this.data.loopStartIndex ?? 0, this.data.startMeasureIndex, true);
+    },
+
+    handleToggleLoop() {
+        const { loopStartIndex, loopEndIndex, loopEnabled } = this.data;
+        if (loopStartIndex != null && loopEndIndex != null) this.updateLoop(loopStartIndex, loopEndIndex, !loopEnabled);
+    },
+
+    handleClearLoop() {
+        this.updateLoop(null, null, false);
+    },
+
+    playbackRange() {
+        return {
+            startMeasureIndex: this.data.startMeasureIndex,
+            loop: { enabled: this.data.loopEnabled, startIndex: this.data.loopStartIndex, endIndex: this.data.loopEndIndex },
+        };
+    },
+
+    mixSchedule(plan, accompanimentPlan, range) {
+        const rolePlans = { [this.role]: plan };
+        if (this.data.mixMode === 'lead' || this.data.mixMode === 'full') {
+            for (const role of VALID_ROLES) {
+                if (role !== this.role) rolePlans[role] = buildImportedPlan(this.model, role, plan.speed, this.planOptions);
+            }
+        }
+        return buildMixSchedule({
+            rolePlans, accompanimentPlan, activeRole: this.role, mixMode: this.data.mixMode,
+            soloAccompaniment: this.data.pianoOn,
+            measures: plan.measures, ...range,
+            totalDurationSeconds: Math.max(plan.durationSeconds, accompanimentPlan?.durationSeconds ?? 0),
+        });
     },
 
     handleBpmStep(e) {
@@ -787,6 +902,8 @@ Page({
     /** 试听旋律：真实采样优先；采样不可用时明确告知并用合成音顶替（不冒充采样）。 */
     async handlePreview() {
         if (
+            this._pageHidden ||
+            this._unloaded ||
             this.data.previewing ||
             this.data.settingsLocked ||
             (this._startToken || 0) !== 0 ||
@@ -795,10 +912,7 @@ Page({
             !this.plan
         ) return;
         const text = (this.data.branding && this.data.branding.practice) || {};
-        if (!this.plan.notes.length) {
-            this.setData({ notice: text.noPlayableNotes || text.emptyRole || '' });
-            return;
-        }
+        const legacySolo = this.data.mixMode === 'solo' && !this.data.loopEnabled && this.data.startMeasureIndex === 0;
         const sessionGen = this._sessionGen || 0;
         const previewToken = (this._previewGen = (this._previewGen || 0) + 1);
         const piano = this.piano;
@@ -812,9 +926,59 @@ Page({
                 return;
             }
             if (previewToken !== this._previewGen || sessionGen !== this._sessionGen || this._unloaded) return;
-            if (piano && piano.supported()) {
-                const accPlan = this.data.pianoOn ? buildAccompanimentPlan(this.model, speed) : null;
-                const accompaniment = accPlan?.notes || [];
+            if (!legacySolo) {
+                if (!piano?.supported()) {
+                    this.stopPreview();
+                    this.setData({ notice: text.pianoUnsupported });
+                    return;
+                }
+                const accompaniment = this.data.mixMode !== 'solo' || this.data.pianoOn
+                    ? buildAccompanimentPlan(this.model, speed) : null;
+                const mix = this.mixSchedule(plan, accompaniment, this.playbackRange());
+                const { window } = mix;
+                if (mix.pianoUnavailable || !mix.hasPlayableNotes) {
+                    this.stopPreview();
+                    this.setData({ notice: mix.pianoUnavailable ? text.pianoUnavailable : text.noPlayableNotes });
+                    return;
+                }
+                await piano.prepare(mix.events.map(({ note }) => note));
+                const current = () => previewToken === this._previewGen && sessionGen === this._sessionGen
+                    && !this._pageHidden && !this._unloaded && !this._starting && !this.data.settingsLocked
+                    && this.data.phase === 'ready' && piano === this.piano && plan === this.plan;
+                if (!current()) return;
+                const at = this.engine.now() + 0.1;
+                const count = piano.scheduleMixEvents(mix.events, at - window.windowStartSeconds);
+                if (!count) throw new Error(text.noPlayableNotes);
+                this.setData({ phaseText: text.previewWithSamples || '', notice: '' });
+                if (window.looping) {
+                    const loop = createMixLoop(this.engine, piano, mix, at);
+                    const repeat = () => {
+                        if (!current()) return;
+                        try {
+                            loop.queueNext();
+                            this.previewTimer = setTimeout(repeat, loop.delayMs());
+                        } catch (_) {
+                            this.stopPreview();
+                            this.setData({ notice: text.pianoFailed });
+                        }
+                    };
+                    this.previewTimer = setTimeout(repeat, loop.delayMs());
+                } else {
+                    this.previewTimer = setTimeout(() => {
+                        if (current()) this.stopPreview();
+                    }, (window.windowDurationSeconds + RELEASE + 0.1) * 1000);
+                }
+                return;
+            }
+            const sampled = piano?.supported();
+            const accPlan = sampled && this.data.pianoOn ? buildAccompanimentPlan(this.model, speed) : null;
+            const accompaniment = accPlan?.notes || [];
+            if (!plan.notes.length && !accompaniment.length) {
+                this.stopPreview();
+                this.setData({ notice: text.noPlayableNotes || text.emptyRole || '' });
+                return;
+            }
+            if (sampled) {
                 await piano.prepare([...plan.notes, ...accompaniment]);
                 if (
                     previewToken !== this._previewGen ||
@@ -832,9 +996,11 @@ Page({
                     return;
                 }
                 const at = this.engine.now() + 0.1;
-                const count = piano.scheduleAll(plan.notes, at);
+                let count = piano.scheduleAll(plan.notes, at);
+                for (const note of accompaniment) {
+                    if (piano.scheduleAccompaniment(note, at)) count += 1;
+                }
                 if (!count) throw new Error(text.noPlayableNotes || '没有可播放的音符');
-                for (const note of accompaniment) piano.scheduleAccompaniment(note, at);
                 this.setData({ phaseText: text.previewWithSamples || '', notice: '' });
                 if (this.previewTimer) { clearTimeout(this.previewTimer); this.previewTimer = null; }
                 // 结束后释放试听状态
@@ -851,7 +1017,7 @@ Page({
                     ) return;
                     if (typeof piano.stopAll === 'function') piano.stopAll();
                     this.setData({ previewing: false, phaseText: '' });
-                }, (plan.durationSeconds + RELEASE + 0.3) * 1000);
+                }, (Math.max(plan.durationSeconds, accPlan?.durationSeconds ?? 0) + RELEASE + 0.3) * 1000);
             } else {
                 // 降级：合成音只作时间线参考，明确提示不是钢琴采样
                 const at = this.engine.now() + 0.1;
@@ -906,11 +1072,15 @@ Page({
     },
 
     async handleCue() {
-        if (!this.engine || !this.engine.available || this.data.settingsLocked
+        if (!this.plan || !this.engine || !this.engine.available || this.data.settingsLocked
             || this.data.phase === 'leadin' || this.data.phase === 'practicing') return;
-        if (this.firstPitch === null || this.firstPitch === undefined) {
+        const window = resolvePlaybackWindow(this.plan.measures, {
+            ...this.playbackRange(), durationSeconds: this.plan.durationSeconds,
+        });
+        const cuePitch = resolveWindowCuePitch(this.plan, window);
+        if (cuePitch === null) {
             const text = (this.data.branding && this.data.branding.practice) || {};
-            this.setData({ notice: text.emptyRole || text.noPlayableNotes || '' });
+            this.setData({ notice: text.noPlayableNotes || text.emptyRole || '' });
             return;
         }
         if (this.engine.context?.state === 'suspended') {
@@ -918,15 +1088,15 @@ Page({
             try { if (await this.engine.ensureReady() === false) return; } catch (_) { return; }
             if (gen !== this._sessionGen || this._starting) return;
         }
-        if (this.piano.supported() && this.piano.decodedCount > 0) {
-            this.piano.scheduleCue(this.firstPitch, this.engine.now() + 0.05);
-        } else {
-            this.engine.playTone(this.firstPitch, CUE_SECONDS);
-        }
+        const cue = this.piano?.supported() && this.piano.decodedCount > 0
+            && this.piano.scheduleCue(cuePitch, this.engine.now() + 0.05);
+        if (!cue) this.engine.playTone(cuePitch, CUE_SECONDS);
     },
 
     async handleStart() {
         if (
+            this._pageHidden ||
+            this._unloaded ||
             this._startToken ||
             this._starting ||
             this.data.phase === 'leadin' ||
@@ -994,6 +1164,7 @@ Page({
         const startToken = options && options.startToken;
         if (
             gen !== (this._sessionGen || 0) ||
+            this._pageHidden ||
             this._unloaded ||
             (startToken !== undefined && this._startToken !== startToken)
         ) return;
@@ -1005,26 +1176,46 @@ Page({
         this.demo = demo;
         this.attempt += 1;
         this.analyzer = new WindowedPitchAnalyzer(REQUEST_SAMPLE_RATE);
-        this.comparison = demo ? null : new PracticeComparison(
-            this.plan, this.songId, this.attempt, REQUEST_SAMPLE_RATE,
-            { seconds: 0, calibrated: false },
-        );
 
         // 开始即冻结一份计划：本次尝试期间设置不可改，避免新旧数据混入
         const plan = this.plan;
-        const clicks = this.clicks;
+        const range = this.playbackRange();
+        const window = resolvePlaybackWindow(plan.measures, { ...range, durationSeconds: plan.durationSeconds });
+        const fromSeconds = window.windowStartSeconds;
+        this.loopEndSeconds = window.looping && window.windowDurationSeconds > 0 ? window.windowEndSeconds : null;
+        this.comparisonPlan = plan;
+        if (this.loopEndSeconds != null) {
+            const end = this.loopEndSeconds;
+            const clip = (notes) => notes.filter((note) =>
+                note.startSeconds < end && note.endSeconds > fromSeconds).map((note) => ({
+                ...note, startSeconds: Math.max(fromSeconds, note.startSeconds), endSeconds: Math.min(end, note.endSeconds),
+            }));
+            this.comparisonPlan = { ...plan, notes: clip(plan.notes), rests: clip(plan.rests), durationSeconds: end };
+        }
+        const cuePitch = resolveWindowCuePitch(plan, window);
+        this.loopPasses = this.loopEndSeconds != null && !demo ? new Map() : null;
+        this.comparison = demo || this.loopPasses ? null : this.createComparison();
         this.setData({ settingsLocked: true });
 
         // 钢琴采样需异步解码；失败时如实提示并关闭跟唱，不阻塞练唱本身
         const piano = this.piano;
         this.accompanimentNotes = [];
+        this.mixEvents = null;
         if (this.data.pianoOn && piano && piano.supported()) {
             try {
-                const accompaniment = buildAccompanimentPlan(this.model, plan.speed)?.notes || [];
-                await piano.prepare([...plan.notes, ...accompaniment]);
+                const accompaniment = buildAccompanimentPlan(this.model, plan.speed);
+                const mix = this.data.mixMode === 'solo' ? null : this.mixSchedule(plan, accompaniment, range);
+                const notes = mix ? mix.events.map(({ note }) => note) : [...plan.notes, ...(accompaniment?.notes || [])];
+                if (mix && cuePitch !== null) notes.push({ pitch: cuePitch });
+                await piano.prepare(notes);
                 if (gen !== this._sessionGen || this._unloaded
                     || (startToken !== undefined && this._startToken !== startToken) || piano !== this.piano) return;
-                this.accompanimentNotes = accompaniment;
+                if (mix) {
+                    this.mixEvents = mix.events;
+                    if (mix.pianoUnavailable) this.setData({ notice: this.data.branding.practice.pianoUnavailable });
+                } else {
+                    this.accompanimentNotes = accompaniment?.notes || [];
+                }
             } catch (err) {
                 if (
                     gen !== (this._sessionGen || 0) ||
@@ -1050,15 +1241,9 @@ Page({
             }
         }
 
-        const startIdx = Math.max(0, Math.min(this.data.startMeasureIndex || 0, Math.max(0, plan.measures.length - 1)));
+        const startIdx = window.startIndex;
         const startM = plan.measures[startIdx] || null;
-        const fromSeconds = startM ? startM.startSeconds : 0;
         this.startFromSeconds = fromSeconds;
-
-        const cueNote = fromSeconds > 0
-            ? (plan.notes.find((n) => n.endSeconds > fromSeconds) || null)
-            : (plan.notes[0] || null);
-        const cuePitch = cueNote ? cueNote.pitch : null;
 
         const t0 = this.engine.now() + 0.05;
         const count = countInInfo(plan, fromSeconds);
@@ -1067,15 +1252,17 @@ Page({
         this.countStartClock = countStart;
         // planStartClock 对应计划 0 秒；从第 k 小节起唱时，预备拍结束时刻对齐计划 fromSeconds
         this.planStartClock = countStart + count.count * count.step - fromSeconds;
+        this.initialLoopBase = this.planStartClock;
+        this.loopFirstStartClock = this.initialLoopBase + fromSeconds;
+        this.loopSpan = this.loopEndSeconds == null ? 0 : window.windowDurationSeconds;
+        this.passIndex = 0;
+        this.audioPassIndex = 0;
 
         // 调度起音与预备拍（音频时钟调度，不用消息到达时间推测拍位）
         if (this.engine.available) {
             if (cuePitch !== null) {
-                if (this.data.pianoOn && this.piano.supported() && this.piano.decodedCount > 0) {
-                    this.piano.scheduleCue(cuePitch, t0);
-                } else {
-                    this.engine.playTone(cuePitch, CUE_SECONDS, t0);
-                }
+                const cue = this.data.pianoOn && piano?.supported() && piano.scheduleCue(cuePitch, t0);
+                if (!cue) this.engine.playTone(cuePitch, CUE_SECONDS, t0);
             }
             for (let k = 0; k < count.count; k++) {
                 this.engine.playClick(countStart + k * count.step, k === 0);
@@ -1083,21 +1270,20 @@ Page({
         }
 
         // 持续节拍器：40ms 轮询 + 200ms 前瞻，音频时钟为唯一权威
+        const clicks = this.loopEndSeconds == null ? this.clicks
+            : this.clicks.filter((click) => click.seconds < this.loopEndSeconds - 1e-6);
         this.clickFeed = new ClickFeed(clicks, {
             base: this.planStartClock,
             now: () => this.engine.now(),
-            emit: (at, click) => this.engine.playClick(at, click.down),
+            emit: (at, click) => {
+                const passEndClock = this.loopEndSeconds == null ? undefined : this.clickFeed.base + this.loopEndSeconds;
+                this.engine.playClick(at, click.down, passEndClock);
+            },
             lookahead: LOOKAHEAD_SECONDS,
         });
         if (fromSeconds > 0) this.clickFeed.reset(fromSeconds);
 
-        this.noteIndex = 0;
-        this.accompanimentIndex = 0;
-        while (this.noteIndex < plan.notes.length && plan.notes[this.noteIndex].startSeconds < fromSeconds - 1e-6) {
-            this.noteIndex += 1;
-        }
-        if (this.recorder) this.recorder.start();
-        this.recordAnchor = this.engine.now();
+        this.resetAudioCursors();
         this.setData({
             phase: 'leadin',
             leadinBeat: 0,
@@ -1110,41 +1296,151 @@ Page({
             currentMeasure: startM ? startM.measure : 1,
             currentBeat: 1,
             currentBpm: Math.round(effectiveBpmAt(plan.tempos, startM ? startM.startBeat : 0)),
+            loopCount: 0,
         });
         this.timer = setInterval(() => this.tick(), 100);
         this.feedTimer = setInterval(() => this.feedAudio(), FEED_INTERVAL_MS);
+        this.armLoopTimer();
         this.feedAudio();
+        this.recordAnchor = this.engine.now();
+        if (this.recorder && !demo) this.recorder.start();
+    },
+
+    createComparison() {
+        return new PracticeComparison(
+            this.comparisonPlan, this.songId, this.attempt, REQUEST_SAMPLE_RATE,
+            { seconds: 0, calibrated: false },
+        );
+    },
+
+    resetAudioCursors() {
+        const start = this.startFromSeconds;
+        const notes = this.plan.notes;
+        this.noteIndex = notes.findIndex((note) => note.endSeconds > start + 1e-6);
+        if (this.noteIndex < 0) this.noteIndex = notes.length;
+        this.accompanimentIndex = this.accompanimentNotes.findIndex((note) => note.endSeconds > start + 1e-6);
+        if (this.accompanimentIndex < 0) this.accompanimentIndex = this.accompanimentNotes.length;
+        this.mixEventIndex = 0;
+    },
+
+    loopBase(index) {
+        return this.initialLoopBase + index * this.loopSpan;
+    },
+
+    loopIndexAt(clock) {
+        // Resolve rounding at a seam against the same clock used to schedule audio.
+        if (clock < this.loopFirstStartClock) return -1;
+        const index = Math.floor((clock - this.loopFirstStartClock) / this.loopSpan);
+        if (clock >= this.loopBase(index) + this.loopEndSeconds) return index + 1;
+        if (index > 0 && clock < this.loopBase(index - 1) + this.loopEndSeconds) return index - 1;
+        return index;
+    },
+
+    loopPass(index) {
+        let pass = this.loopPasses.get(index);
+        if (!pass) {
+            const base = this.loopBase(index);
+            pass = {
+                index, base,
+                start: base + this.startFromSeconds,
+                end: base + this.loopEndSeconds,
+                comparison: this.createComparison(),
+            };
+            this.loopPasses.set(index, pass);
+        }
+        return pass;
+    },
+
+    armLoopTimer() {
+        if (this.loopEndSeconds == null) return;
+        if (this.loopTimer) clearTimeout(this.loopTimer);
+        const gen = this._sessionGen;
+        const base = this.planStartClock;
+        const at = base + this.loopEndSeconds;
+        this.loopTimer = setTimeout(() => {
+            this.loopTimer = null;
+            if (gen !== this._sessionGen || base !== this.planStartClock || !this.data.settingsLocked) return;
+            if (this.engine.now() >= at) this.tick();
+            else this.armLoopTimer();
+        }, Math.max(4, (at - this.engine.now()) * 1000));
     },
 
     /** 前瞻喂拍：持续节拍器与钢琴跟唱各自独立，互不影响。 */
     feedAudio() {
         if (this.data.phase !== 'leadin' && this.data.phase !== 'practicing') return;
-        if (this.data.metronomeOn && this.clickFeed) this.clickFeed.feed();
+        const now = this.engine.now();
+        const horizon = now + LOOKAHEAD_SECONDS;
+        if (this.loopEndSeconds == null) {
+            this.feedAudioPass(this.planStartClock, horizon, -Infinity);
+            return;
+        }
+        const current = Math.max(0, this.loopIndexAt(now));
+        const setPass = (index) => {
+            this.audioPassIndex = index;
+            this.clickFeed.base = this.loopBase(index);
+            this.clickFeed.reset(this.startFromSeconds);
+            this.resetAudioCursors();
+        };
+        if (current > this.audioPassIndex) setPass(current);
+        // Once the horizon crosses B, the outgoing pass is fully queued.
+        // Continue feeding on the next pass's fixed base before its first beat.
+        while (true) {
+            const base = this.loopBase(this.audioPassIndex);
+            this.feedAudioPass(base, horizon, now);
+            if (this.loopBase(this.audioPassIndex + 1) + this.startFromSeconds >= horizon) break;
+            setPass(this.audioPassIndex + 1);
+        }
+    },
+
+    feedAudioPass(base, horizon, earliest) {
+        if (this.data.metronomeOn && this.clickFeed) this.clickFeed.feed(earliest);
         if (!this.data.pianoOn || !this.piano.supported()) return;
-        const horizon = this.engine.now() + LOOKAHEAD_SECONDS;
+        const start = Math.max(this.startFromSeconds, earliest - base);
+        if (this.mixEvents) {
+            while (this.mixEventIndex < this.mixEvents.length) {
+                const event = this.mixEvents[this.mixEventIndex];
+                if (base + event.fromSeconds >= horizon) break;
+                const from = Math.max(start, event.fromSeconds);
+                if (event.note.endSeconds > from + 1e-6) {
+                    this.piano.scheduleNote(event.note, base, event.gain, from, false, false, event.maxEndSeconds);
+                }
+                this.mixEventIndex += 1;
+            }
+            return;
+        }
+        const end = this.loopEndSeconds ?? Infinity;
         while (this.noteIndex < this.plan.notes.length) {
             const note = this.plan.notes[this.noteIndex];
-            if (this.planStartClock + note.startSeconds >= horizon) break;
-            schedulePlanNote((n, base) => this.piano.scheduleNote(n, base), note, this.planStartClock);
+            if (note.startSeconds >= end - 1e-6 || base + note.startSeconds >= horizon) break;
+            const from = Math.max(start, note.startSeconds);
+            if (base + from >= horizon) break;
+            if (note.endSeconds > from + 1e-6) {
+                if (this.loopEndSeconds == null && from === note.startSeconds) {
+                    schedulePlanNote((n, at) => this.piano.scheduleNote(n, at), note, base);
+                } else {
+                    this.piano.scheduleNote(note, base, 1, from, false, false, this.loopEndSeconds ?? undefined);
+                }
+            }
             this.noteIndex += 1;
         }
         while (this.accompanimentIndex < this.accompanimentNotes.length) {
             const note = this.accompanimentNotes[this.accompanimentIndex];
-            const from = Math.max(this.startFromSeconds, note.startSeconds);
-            if (this.planStartClock + from >= horizon) break;
-            if (note.endSeconds > this.startFromSeconds) {
-                this.piano.scheduleAccompaniment(note, this.planStartClock, from);
+            if (note.startSeconds >= end - 1e-6 || base + note.startSeconds >= horizon) break;
+            const from = Math.max(start, note.startSeconds);
+            if (base + from >= horizon) break;
+            if (note.endSeconds > from + 1e-6) {
+                this.piano.scheduleAccompaniment(note, base, from, this.loopEndSeconds ?? undefined);
             }
             this.accompanimentIndex += 1;
         }
     },
 
     tick() {
-        if (!this.plan) return;
+        if (!this.plan || (this.data.phase !== 'leadin' && this.data.phase !== 'practicing')) return;
         const now = this.engine.now();
         const fromSec = this.startFromSeconds || 0;
-        const seconds = now - this.planStartClock;
-        if (seconds < fromSec) {
+        let seconds = now - this.planStartClock;
+        if (seconds < fromSec - 1e-6) {
             const count = this.countIn || countInInfo(this.plan, fromSec);
             const countStart = (this.countStartClock !== undefined && this.countStartClock !== null)
                 ? this.countStartClock
@@ -1169,8 +1465,18 @@ Page({
                 statusKind: 'neutral',
             });
         }
-        if (seconds >= this.plan.durationSeconds) {
-            this.finishAttempt();
+        if (this.loopEndSeconds != null) {
+            const index = this.loopIndexAt(now);
+            if (index > this.passIndex) {
+                this.passIndex = index;
+                this.planStartClock = this.loopBase(index);
+                seconds = Math.max(fromSec, now - this.planStartClock);
+                this.setData({ loopCount: index, statusText: '', statusKind: 'neutral' });
+                this.armLoopTimer();
+                this.feedAudio();
+            }
+        } else if (seconds >= this.plan.durationSeconds) {
+            this.handleStop();
             return;
         }
 
@@ -1212,7 +1518,39 @@ Page({
 
     handleBlock(block, firstFrame) {
         if (this.data.phase !== 'leadin' && this.data.phase !== 'practicing') return;
-        const pushed = this.analyzer.push(block, firstFrame);
+        const windowFits = this.loopPasses ? (audioTime) => {
+            const clock = this.recordAnchor + audioTime;
+            const halfWindow = this.analyzer.windowSeconds / 2;
+            const index = this.loopIndexAt(clock);
+            const base = this.loopBase(index);
+            return index >= 0
+                && clock - halfWindow >= base + this.startFromSeconds - 1e-9
+                && clock + halfWindow <= base + this.loopEndSeconds + 1e-9;
+        } : undefined;
+        const pushed = this.analyzer.push(block, firstFrame, windowFits);
+        if (this.loopPasses) {
+            if (pushed.gap) {
+                const from = this.recordAnchor + pushed.gap.from;
+                const to = this.recordAnchor + pushed.gap.to;
+                for (let index = Math.max(0, this.loopIndexAt(from)); this.loopBase(index) + this.startFromSeconds < to; index++) {
+                    const pass = this.loopPass(index);
+                    pass.comparison.gap({
+                        from: Math.max(from, pass.start) - pass.base,
+                        to: Math.min(to, pass.end) - pass.base,
+                    });
+                }
+            }
+            for (const frame of pushed.frames) {
+                const clock = this.recordAnchor + frame.audioTime;
+                const index = this.loopIndexAt(clock);
+                if (index < 0) continue;
+                const pass = this.loopPass(index);
+                const seconds = clock - pass.base;
+                pass.comparison.add(frame, seconds, true, this.startFromSeconds);
+                if (index === this.passIndex && this.data.phase === 'practicing') this.showLive(frame, seconds);
+            }
+            return;
+        }
         if (pushed.gap && this.comparison) {
             this.comparison.gap({
                 from: this.clockOfAudio(pushed.gap.from),
@@ -1260,6 +1598,7 @@ Page({
     handleMicFailure() {
         if (this.recorder) this.recorder.stop();
         this.comparison = null;
+        this.loopPasses = null;
         this.clearTimers();
         if (this.piano) this.piano.stopAll();
         const text = (this.data.branding && this.data.branding.practice) || {};
@@ -1269,6 +1608,7 @@ Page({
     handleInterruption() {
         // 系统音频中断：停止本次尝试，保留看谱与起音功能
         if (this.recorder) this.recorder.stop();
+        this.loopPasses = null;
         this.clearTimers();
         if (this.piano) this.piano.stopAll();
         this.setData({
@@ -1282,13 +1622,25 @@ Page({
 
     handleStop() {
         if (this.data.phase !== 'leadin' && this.data.phase !== 'practicing') return;
+        if (this.recorder) this.recorder.stop();
         this.finishAttempt();
     },
 
-    finishAttempt() {
+    handleUnexpectedStop() {
+        if (this.data.phase !== 'leadin' && this.data.phase !== 'practicing') return;
+        const notice = this.data.branding.practice.recordingEnded;
+        this.finishAttempt(notice);
+    },
+
+    finishAttempt(notice) {
+        const now = this.engine.now();
         this.clearTimers();
-        if (this.recorder) this.recorder.stop();
         if (this.piano) this.piano.stopAll();
+        if (this.loopEndSeconds != null) {
+            // Cancel any remaining count-in oscillators and clicks, including scheduled ones.
+            this.engine.pause?.();
+            if (this.engine.available === false && !this._pageHidden) this.onShow();
+        }
         this.setData({ settingsLocked: false });
         if (this.demo) {
             // 跟谱演示不产生任何评分数据，直接回到就绪态并如实说明
@@ -1306,11 +1658,29 @@ Page({
             });
             return;
         }
-        const result = this.comparison ? this.comparison.result() : null;
+        let result = this.comparison?.result() ?? null;
+        if (this.loopPasses) {
+            const index = this.loopIndexAt(now);
+            result = this.loopPasses.get(index)?.comparison.result() ?? null;
+            if (!result?.judgedSeconds && !result?.restVoicingSeconds) {
+                let completed;
+                for (const pass of this.loopPasses.values()) {
+                    if (pass.end <= now && (!completed || pass.index > completed.index)) completed = pass;
+                }
+                if (completed) result = completed.comparison.result();
+            }
+        }
         this.comparison = null;
+        this.loopPasses = null;
+        const notifyEnded = notice ? () => wx.showToast?.({ title: notice, icon: 'none' }) : undefined;
+        if (notice) {
+            this.setData({ phase: 'ready', phaseText: '', statusText: '', statusKind: 'neutral', notice });
+            if (result && !result.judgedSeconds && !result.restVoicingSeconds) result = null;
+        }
         if (!result) {
             // 没有有效分析数据（如刚点开始就结束）：回到就绪态，不产出空总结
             this.setData({ phase: 'ready', phaseText: '', statusText: '', statusKind: 'neutral', activeRestKey: '' });
+            notifyEnded?.();
             return;
         }
         app.globalData.lastPractice = {
@@ -1323,6 +1693,6 @@ Page({
             bpm: this.bpm,
             measureNumbers: (this.plan && this.plan.measures ? this.plan.measures : []).map((m) => m.measure),
         };
-        wx.redirectTo({ url: '/pages/result/result' });
+        wx.redirectTo({ url: '/pages/result/result', complete: notifyEnded });
     },
 });

@@ -9,6 +9,8 @@
  * 采样不可用时不假装成功：由上层给出明确的能力提示（utils/piano.js）。
  */
 
+const { ACCOMPANIMENT_GAIN } = require('./piano-schedule.js');
+
 function frequencyOfMidi(midi) { return 440 * Math.pow(2, (midi - 69) / 12); }
 
 function createAudioEngine() {
@@ -110,20 +112,23 @@ function createAudioEngine() {
   }
 
   /** 节拍器咔哒声：短促高频脉冲。accent 为强拍。 */
-  function playClick(at, accent) {
-    if (!ctx) return false;
+  function playClick(at, accent, maxEndAt) {
+    const limit = Number.isFinite(maxEndAt) ? maxEndAt : Infinity;
+    if (!ctx || limit <= at) return false;
+    const endAt = Math.min(at + 0.06, limit);
+    const attackAt = Math.min(at + 0.005, at + (endAt - at) / 2);
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'square';
     osc.frequency.value = accent ? 1320 : 880; // 与网页端 transport.ts::click 一致
     gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(accent ? 0.4 : 0.25, at + 0.005);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.06);
+    gain.gain.exponentialRampToValueAtTime(accent ? 0.4 : 0.25, attackAt);
+    gain.gain.exponentialRampToValueAtTime(0.0001, endAt);
     osc.connect(gain);
     gain.connect(ctx.destination);
     trackTone(osc);
     osc.start(at);
-    osc.stop(at + 0.1);
+    osc.stop(Math.min(at + 0.1, limit));
     return true;
   }
 
@@ -200,7 +205,7 @@ function createAudioEngine() {
     if (!ctx) return null;
     if (!accompanimentBus) {
       accompanimentBus = ctx.createGain();
-      accompanimentBus.gain.value = 0.25;
+      accompanimentBus.gain.value = ACCOMPANIMENT_GAIN;
       accompanimentBus.connect(ctx.destination);
     }
     return scheduleBuffer(buffer, spec, accompanimentBus);

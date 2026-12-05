@@ -10,6 +10,7 @@ export {
   chordSignature,
   projectChoir,
 } from "../../choir/mapping";
+export { validateChoirControls } from "../../choir/musicgate";
 export { TempoClock } from "../../score/tempo";
 export { buildTimeline, playTempo } from "../../score/timeline";
 export { playSourceOfDoc, tempoEventsOfDoc } from "../../model/playdoc";

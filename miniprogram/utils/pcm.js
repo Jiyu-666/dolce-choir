@@ -1,6 +1,6 @@
 /**
  * PCM 分块器：把录音回调送达的 Int16 PCM 块累积成分析步长（1024 样本）块，
- * 并维护以采样帧计数的序号。连续性只由样本位置确立，不依赖消息到达时间。
+ * 并维护以采样帧计数的序号。调用方可显式标记采样缺口。
  * 纯逻辑，不依赖 wx 接口，可在 Node 下测试。
  */
 
@@ -17,7 +17,7 @@ function int16ToFloat32(buffer) {
 /**
  * createPcmBlocker(onBlock)
  * onBlock(block: Float32Array(1024), firstFrame: number)
- * 输入块长度任意；跨块余量内部留存；帧序号从 0 连续编号。
+ * 输入块长度任意；跨块余量内部留存；未标记缺口时帧序号从 0 连续编号。
  */
 function createPcmBlocker(onBlock) {
   let carry = new Float32Array(0);
@@ -41,7 +41,12 @@ function createPcmBlocker(onBlock) {
       }
       carry = merged.slice(offset);
     },
-    /** 已送达的绝对帧数（不含 carry 中未成块的余量）。 */
+    /** 缺口两侧的样本不能拼成同一分析块。 */
+    skip(missingFrames) {
+      nextFrame += carry.length + missingFrames;
+      carry = new Float32Array(0);
+    },
+    /** 下一块的绝对帧序号（不含 carry 中未成块的余量）。 */
     framesDelivered() { return nextFrame; },
     reset() { carry = new Float32Array(0); nextFrame = 0; },
   };

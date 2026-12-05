@@ -246,6 +246,18 @@ button.export-button {
     margin-top: 10rpx;
 }
 
+.loop-pill,
+.loop-pending {
+    font-size: 23rpx;
+    color: #784821;
+}
+
+.loop-pill {
+    background: #fff0d8;
+    border-radius: 20rpx;
+    padding: 5rpx 12rpx;
+}
+
 .fallback-scroll {
     width: 100%;
     background: #ffffff;

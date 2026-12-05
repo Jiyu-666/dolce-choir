@@ -7,11 +7,14 @@
  */
 const app = getApp();
 const {
-  buildScoreData, buildFullScoreSource, buildFallbackSystems, loadScoreRecord, assertConfirmedScoreModel, isUnconfirmedUnisonDraft,
+  buildScoreData, buildFullScoreSource, buildFallbackSystems, buildSourcePlayback, loadScoreRecord,
+  assertConfirmedScoreModel, isUnconfirmedUnisonDraft,
 } = require('../../utils/scoredata.js');
 const { buildAccompanimentPlan } = require('../../utils/songplan.js');
 const { createAudioEngine } = require('../../utils/audio.js');
-const { createPianoPlayer } = require('../../utils/piano.js');
+const { createPianoPlayer, createMixLoop } = require('../../utils/piano.js');
+const { MIX_MODES, buildMixSchedule, normalizeLoopRange, findMeasureIndexAtSeconds } = require('../../utils/mixer.js');
+const defaultBranding = require('../../config/branding.js');
 const { RELEASE } = require('../../utils/piano-schedule.js');
 const { speedForBpm, clampPracticeBpm } = require('../../utils/metronome.js');
 const {
@@ -21,7 +24,7 @@ const {
   loadScoreCore,
   layoutFullScore,
 } = require('../../utils/scorelayout.js');
-const { renderVisible, renderVisibleFull, findHitNoteTarget } = require('../../utils/scorerender.js');
+const { renderVisible, renderVisibleFull, findHitNoteTarget, findHitMeasureTarget } = require('../../utils/scorerender.js');
 const { exportScorePdf } = require('../../utils/scorepdf.js');
 
 const FONT_MIN = 20;
@@ -29,6 +32,8 @@ const FONT_MAX = 48;
 const FONT_STEP = 4;
 
 const ZH_UI = {
+  ...defaultBranding.scorePage,
+  measureSuffix: ' 小节',
   viewModeLabel: '视图',
   viewStaff: '五线谱',
   viewMixed: '混排',
@@ -59,6 +64,8 @@ const ZH_UI = {
 };
 
 const EN_UI = {
+  ...defaultBranding.en.scorePage,
+  measureSuffix: '',
   viewModeLabel: 'View',
   viewStaff: 'Staff',
   viewMixed: 'Mixed',
@@ -99,8 +106,11 @@ function isEnglishBranding(branding) {
 }
 
 function buildUiStrings(branding) {
-  const base = isEnglishBranding(branding) ? EN_UI : ZH_UI;
-  return { ...base, ...((branding && branding.scorePage) || {}) };
+  const overrides = branding?.scorePage || {};
+  if (!isEnglishBranding(branding)) return { ...ZH_UI, ...overrides };
+  const custom = Object.fromEntries(Object.entries(overrides).filter(([key, value]) =>
+    value !== defaultBranding.scorePage[key]));
+  return { ...EN_UI, ...custom, ...branding?.en?.scorePage };
 }
 
 function readViewport() {
@@ -136,6 +146,7 @@ Page({
     hasPiano: false,
     showPiano: true,
     selectedNote: null,
+    selectedMeasure: null,
     choirReady: false,
     hasExtraParts: false,
     pageIndex: 0,
@@ -146,6 +157,7 @@ Page({
     viewportWidth: 360,
     viewportHeight: 520,
     contentHeight: 0,
+    scrollTopPx: 0,
     systemCount: 0,
     columnCount: 0,
     violations: 0,
@@ -161,6 +173,17 @@ Page({
     draftCount: 0,
     previewing: false,
     audioNotice: '',
+    mixMode: 'lead',
+    mixOptions: [],
+    startMeasureIndex: 0,
+    startMeasureNumber: '1',
+    playingMeasureIndex: null,
+    playingMeasureNumber: null,
+    loopStartIndex: null,
+    loopEndIndex: null,
+    loopStartMeasure: null,
+    loopEndMeasure: null,
+    loopEnabled: false,
   },
 
   onLoad(options) {
@@ -179,6 +202,7 @@ Page({
     this.lastExportedPdfPath = '';
     this.pdfViewVersion = 0;
     this.pageHidden = false;
+    this.mixModeSelected = false;
     const parsedBpm = opts.bpm !== undefined && opts.bpm !== '' ? Number(opts.bpm) : NaN;
     this.bpm = Number.isFinite(parsedBpm) && parsedBpm > 0 ? parsedBpm : null;
     const initialView = opts.view === 'staff' ? 'staff' : 'mixed';
@@ -238,6 +262,9 @@ Page({
       practicePartIndex,
       hasExtraParts: !!(this.fullSource && this.fullSource.hasExtraParts),
       hasPiano: this.fullSource?.hasPiano ?? data.hasPiano,
+      mixMode: data.choirReady ? 'lead' : 'full',
+      mixOptions: ['Solo', 'Lead', 'Full', 'Piano'].map((key, i) => ({ mode: MIX_MODES[i], label: ui['mix' + key] })),
+      startMeasureNumber: data.measureNumbers[0] || '1',
     });
 
     this.relayout();
@@ -298,6 +325,7 @@ Page({
     let systemCount = legacy.systems.length;
     let pageCount = 1;
     let pageIndex = 0;
+    let scrollTopPx = this.scrollTop;
     let violations = legacy.violations.length;
     let fullLayoutError = '';
 
@@ -315,6 +343,20 @@ Page({
         systemCount = full.placed.length;
         pageCount = Math.max(1, full.pageCount);
         pageIndex = Math.max(0, Math.min(pageCount - 1, this.data.pageIndex || 0));
+        const activeMeasure = this.data.playingMeasureIndex;
+        if (this.data.previewing && activeMeasure != null) {
+          if (this.data.pageMode === 'paged') {
+            const activePage = this.pageOfMeasure(activeMeasure);
+            if (activePage >= 0) pageIndex = activePage;
+          } else {
+            const target = full.measureHitTargets[0]?.find((hit) => hit.measureIndex === activeMeasure);
+            if (target) {
+              const targetTopPx = target.yPt * this.data.viewportWidth / full.pages[0].widthPt;
+              const maxScrollTop = Math.max(0, contentHeight - this.data.viewportHeight);
+              scrollTopPx = Math.max(0, Math.min(maxScrollTop, Math.round(targetTopPx - 24)));
+            }
+          }
+        }
         violations = (full.violations || []).length;
       } catch (err) {
         this.fullLayout = null;
@@ -328,8 +370,10 @@ Page({
       || (violations
         ? (ui.overlapWarning || '')
         : (hasNotes ? '' : (ui.empty || '')));
+    this.scrollTop = scrollTopPx;
     this.setData({
       contentHeight,
+      scrollTopPx,
       systemCount,
       columnCount: legacy.columns.length,
       pageCount,
@@ -399,6 +443,11 @@ Page({
             pageIndex: this.data.pageIndex,
             highlightRole: this.highlightRole,
             selectedNote: this.selectedNote,
+            playingMeasureIndex: this.data.playingMeasureIndex,
+            loopRange: {
+              enabled: this.data.loopEnabled, startIndex: this.data.loopStartIndex, endIndex: this.data.loopEndIndex,
+              measureIndices: this.loopMeasureIndices,
+            },
           },
         );
         this.setData({
@@ -503,11 +552,12 @@ Page({
   handleRoleChange(event) {
     const index = Number(event.detail.value);
     const part = this.data.practiceParts[index];
-    if (!part) return;
+    if (!part || index === this.data.practicePartIndex) return;
     this.highlightRole = part.role;
     this.setData({ practicePartIndex: index });
     if (this.data.displayScope === 'single') this.relayout();
     else this.draw();
+    if (this.data.previewing) return this.startReference();
   },
 
   async handleScoreTap(event) {
@@ -533,14 +583,23 @@ Page({
       yPx = (y - rect.top) * viewportHeight / rect.height;
     }
     if (tapToken !== this.scoreTapToken || xPx < 0 || xPx > viewportWidth || yPx < 0 || yPx > viewportHeight) return;
-    const target = findHitNoteTarget(layout, { xPx, yPx }, { pageMode, pageIndex, scrollTop, viewportWidth });
-    if (!target) return;
+    const point = { xPx, yPx };
+    const view = { pageMode, pageIndex, scrollTop, viewportWidth };
+    const measure = findHitMeasureTarget(layout, point, view);
+    const target = findHitNoteTarget(layout, point, { ...view, exactOnly: !!measure });
+    const popupTop = yPx > viewportHeight / 2;
+    if (!target) {
+      this.clearSelectedNote();
+      if (measure) this.setData({ selectedMeasure: { ...measure, popupTop } });
+      this.draw();
+      return;
+    }
     const part = this.fullSource.doc.songs[0].parts[target.partIndex];
     this.selectedNote = target;
-    this.setData({ selectedNote: {
+    this.setData({ selectedMeasure: null, selectedNote: {
       ...target,
       partLabel: target.isPiano ? this.data.ui.pianoName : part?.abbrev || part?.name || target.partId,
-      popupTop: yPx > viewportHeight / 2,
+      popupTop,
     } });
     this.draw();
     return this.handleReplayNote();
@@ -571,7 +630,7 @@ Page({
     this.noteAudioToken = (this.noteAudioToken || 0) + 1;
     this.referencePiano?.stopSingleNote?.();
     this.selectedNote = null;
-    if (this.data.selectedNote) this.setData({ selectedNote: null });
+    if (this.data.selectedNote || this.data.selectedMeasure) this.setData({ selectedNote: null, selectedMeasure: null });
   },
 
   handleNotePopupTap() {},
@@ -597,55 +656,234 @@ Page({
     return this.handlePreviewToggle();
   },
 
-  async handlePreviewToggle() {
-    if (this.pageHidden) return;
-    if (this.data.previewing) {
-      this.stopReference();
+  handleMixChange(event) {
+    const mode = event?.currentTarget?.dataset?.mode;
+    if (!MIX_MODES.includes(mode)) return;
+    if (mode === 'piano' && !this.data.hasPiano) {
+      this.setData({ audioNotice: this.data.ui.pianoUnavailable });
       return;
     }
-    if (!this.scoreData) return;
-    this.handleCloseNote();
-    const token = (this.referenceToken || 0) + 1;
-    this.referenceToken = token;
+    this.mixModeSelected = true;
+    if (mode === this.data.mixMode) return;
+    this.setData({ mixMode: mode, audioNotice: '' });
+    if (this.data.previewing) return this.startReference();
+  },
+
+  handlePlayFromSelectedMeasure() {
+    const selection = this.data.selectedNote || this.data.selectedMeasure;
+    if (!selection) return;
+    const startMeasureIndex = selection.measureIndex;
+    this.startMeasureChosen = true;
+    const inside = this.data.loopEnabled && this.loopMeasureIndices?.has(startMeasureIndex);
+    this.setData({ startMeasureIndex, startMeasureNumber: selection.measureNumber, loopEnabled: inside });
+    return this.startReference(true);
+  },
+
+  handleResetStartMeasure() {
+    this.startMeasureChosen = false;
+    this.setData({ startMeasureIndex: 0, startMeasureNumber: this.scoreData.measureNumbers[0] || '1', loopEnabled: false });
+    if (this.data.previewing) return this.startReference();
+    this.draw();
+  },
+
+  updateLoop(startIndex, endIndex, enabled) {
+    const range = normalizeLoopRange(this.data.measureCount, startIndex, endIndex, enabled && endIndex != null);
+    const numbers = this.scoreData.measureNumbers;
+    this.setData({
+      loopEnabled: range.enabled,
+      loopStartIndex: startIndex == null ? null : range.startIndex,
+      loopEndIndex: endIndex == null ? null : range.endIndex,
+      loopStartMeasure: startIndex == null ? null : numbers[range.startIndex],
+      loopEndMeasure: endIndex == null ? null : numbers[range.endIndex],
+    });
+    this.loopMeasureIndices = new Set();
+    if (range.enabled) {
+      try {
+        const measures = this.scoreData.measures ?? buildSourcePlayback(loadScoreRecord(this.scoreData.songId), 1).measures;
+        this.loopMeasureIndices = this.referenceRange(measures).measureIndices;
+      } catch (err) {
+        this.setData({ audioNotice: err.code === 'SCORE_UNSUPPORTED_NAVIGATION'
+          ? this.data.ui.unsupportedNavigation : this.data.ui.referenceUnavailable });
+      }
+    }
+    if (this.data.previewing) return this.startReference();
+    this.draw();
+  },
+
+  handleSetLoopA() {
+    const selection = this.data.selectedNote || this.data.selectedMeasure;
+    if (!selection) return;
+    const start = selection.measureIndex;
+    const end = this.data.loopEndIndex;
+    return this.updateLoop(start, end == null ? null : Math.max(start, end), this.data.loopEnabled);
+  },
+
+  handleSetLoopB() {
+    const selection = this.data.selectedNote || this.data.selectedMeasure;
+    if (!selection) return;
+    return this.updateLoop(this.data.loopStartIndex ?? 0, selection.measureIndex, true);
+  },
+
+  handleToggleLoop() {
+    const { loopStartIndex, loopEndIndex, loopEnabled } = this.data;
+    if (loopStartIndex == null || loopEndIndex == null) return;
+    return this.updateLoop(loopStartIndex, loopEndIndex, !loopEnabled);
+  },
+
+  handleClearLoop() {
+    return this.updateLoop(null, null, false);
+  },
+
+  handlePreviewToggle() {
+    if (this.data.previewing) return this.stopReference();
+    return this.startReference();
+  },
+
+  referenceRange(measures) {
+    // A printed bar may occur several times. Use the first A and first reachable B.
+    const occurrenceOf = (sourceIndex, from = 0) => sourceIndex == null ? -1 : measures.findIndex(
+      (measure, index) => index >= from && measure.measure === sourceIndex + 1);
+    const startMeasureIndex = this.startMeasureChosen || this.data.startMeasureIndex > 0
+      ? occurrenceOf(this.data.startMeasureIndex) : 0;
+    const startIndex = occurrenceOf(this.data.loopStartIndex);
+    const endIndex = occurrenceOf(this.data.loopEndIndex, startIndex);
+    const measureIndices = new Set(startIndex >= 0 && endIndex >= 0
+      ? measures.slice(startIndex, endIndex + 1).map((measure) => measure.measure - 1) : []);
+    return {
+      startMeasureIndex, measureIndices,
+      loop: { enabled: this.data.loopEnabled, startIndex, endIndex },
+      available: this.data.loopEnabled ? startIndex >= 0 && endIndex >= 0 : !!measures[startMeasureIndex],
+    };
+  },
+
+  async startReference(fromSelection = false) {
+    if (this.pageHidden || !this.scoreData) return;
+    this.stopReference();
+    this.clearSelectedNote();
+    const token = this.referenceToken;
+    const current = () => token === this.referenceToken && !this.pageHidden;
     this.ensureAudioPlayer();
+    const engine = this.referenceEngine;
     const piano = this.referencePiano;
     this.setData({ previewing: true, audioNotice: '' });
     try {
-      const ready = await this.referenceEngine.ensureReady();
-      if (this.pageHidden || token !== this.referenceToken) return;
+      const ready = await engine.ensureReady();
+      if (!current()) return;
       if (ready === false) {
         this.stopReference();
         return;
       }
       const model = loadScoreRecord(this.scoreData.songId);
-      const bpmDefault = model.meta.bpmDefault;
+      const bpmDefault = this.scoreData.bpmDefault ?? model.meta.bpmDefault;
       const speed = this.bpm === null ? 1 : speedForBpm(bpmDefault, clampPracticeBpm(bpmDefault, this.bpm));
-      const score = speed === 1 ? this.scoreData
-        : buildScoreData(model.id, { speed, allowDraft: this.data.isDraft });
-      const voices = score.roles.flatMap((part) => part.notes);
-      const accPlan = buildAccompanimentPlan(model, speed);
-      const accompaniment = accPlan?.notes || [];
-      if (voices.length + accompaniment.length === 0) throw new Error('No playable notes');
-      await piano.ensureLoaded([...voices, ...accompaniment]);
-      if (this.pageHidden || token !== this.referenceToken) return;
-      const start = this.referenceEngine.now() + 0.1;
-      piano.scheduleAll(voices, start, 0.38);
-      for (const note of accompaniment) piano.scheduleAccompaniment(note, start);
-      const duration = Math.max(score.durationSeconds ?? 0, accPlan?.durationSeconds ?? 0);
-      this.referenceTimer = setTimeout(() => this.stopReference(), (duration + RELEASE + 0.1) * 1000);
-    } catch (_) {
-      if (this.pageHidden || token !== this.referenceToken) return;
+      const score = !this.data.choirReady ? buildSourcePlayback(model, speed)
+        : speed === 1 ? this.scoreData : buildScoreData(model.id, { speed, allowDraft: this.data.isDraft });
+      const accompanimentPlan = buildAccompanimentPlan(model, speed);
+      const { measures } = score;
+      const range = this.referenceRange(measures);
+      this.loopMeasureIndices = range.measureIndices;
+      if (!range.available) {
+        this.stopReference();
+        this.setData({ audioNotice: this.data.ui.playbackRangeUnavailable });
+        return;
+      }
+      const options = {
+        rolePlans: score.roles, accompanimentPlan, mixMode: this.data.mixMode,
+        activeRole: this.highlightRole || score.roles[0]?.role,
+        measures, ...range,
+        totalDurationSeconds: Math.max(score.durationSeconds, accompanimentPlan?.durationSeconds ?? 0),
+      };
+      const mix = buildMixSchedule(options);
+      if (mix.pianoUnavailable) {
+        this.stopReference();
+        this.setData({ audioNotice: this.data.ui.pianoUnavailable });
+        return;
+      }
+      const { window } = mix;
+      if (!window.windowDurationSeconds) throw new Error('Empty playback window');
+      const selectedIndex = measures.findIndex((measure, index) => index >= window.startIndex &&
+        index <= window.endIndex && measure.measure === this.data.startMeasureIndex + 1);
+      const first = fromSelection && window.looping && selectedIndex > window.startIndex
+        ? buildMixSchedule({ ...options, loop: { ...range.loop, startIndex: selectedIndex } })
+        : mix;
+      await piano.ensureLoaded(mix.events.map(({ note }) => note));
+      if (!current()) return;
+
+      const at = engine.now() + 0.1;
+      const firstWindow = first.window;
+      const firstEnd = at + firstWindow.windowDurationSeconds;
+      // Preserve full-window reference node order. Absolute audio timestamps
+      // still place the piano introduction ahead of the first vocal entrance.
+      const events = window.looping ? first.events : [
+        ...first.events.filter(({ channel }) => channel !== 'piano'),
+        ...first.events.filter(({ channel }) => channel === 'piano'),
+      ];
+      const count = piano.scheduleMixEvents(events, at - firstWindow.windowStartSeconds);
+      if (!count && first.hasPlayableNotes) throw new Error('Piano samples unavailable');
+      const tick = () => {
+        if (!current()) return;
+        const now = engine.now();
+        const seconds = now < firstEnd || !window.looping
+          ? firstWindow.windowStartSeconds + Math.max(0, now - at)
+          : window.windowStartSeconds + (now - firstEnd) % window.windowDurationSeconds;
+        const index = Math.min(window.endIndex, findMeasureIndexAtSeconds(measures, seconds));
+        this.showPlayingMeasure(measures[index]?.measure - 1);
+      };
+      tick();
+      this.referenceTickTimer = setInterval(tick, 100);
+      if (window.looping) {
+        const loop = createMixLoop(engine, piano, mix, firstEnd, 0);
+        const repeat = () => {
+          if (!current()) return;
+          try {
+            loop.queueNext();
+            this.referenceTimer = setTimeout(repeat, loop.delayMs());
+          } catch (_) {
+            this.stopReference();
+            this.setData({ audioNotice: this.data.ui.referenceUnavailable });
+          }
+        };
+        this.referenceTimer = setTimeout(repeat, loop.delayMs());
+      } else {
+        this.referenceTimer = setTimeout(() => {
+          if (current()) this.stopReference();
+        }, Math.max(4, (firstEnd + RELEASE - engine.now()) * 1000));
+      }
+    } catch (err) {
+      if (!current()) return;
       this.stopReference();
-      this.setData({ audioNotice: this.data.ui.referenceUnavailable });
+      this.setData({ audioNotice: err.code === 'SCORE_UNSUPPORTED_NAVIGATION'
+        ? this.data.ui.unsupportedNavigation : this.data.ui.referenceUnavailable });
     }
+  },
+
+  pageOfMeasure(index) {
+    return this.fullLayout?.measureHitTargets?.findIndex((targets) =>
+      targets.some((target) => target.measureIndex === index)) ?? -1;
+  },
+
+  showPlayingMeasure(index) {
+    if (!Number.isInteger(index) || index === this.data.playingMeasureIndex) return;
+    const patch = { playingMeasureIndex: index, playingMeasureNumber: this.scoreData.measureNumbers[index] || String(index + 1) };
+    if (this.data.pageMode === 'paged') {
+      const pageIndex = this.pageOfMeasure(index);
+      if (pageIndex >= 0) patch.pageIndex = pageIndex;
+    }
+    this.setData(patch);
+    this.draw();
   },
 
   stopReference() {
     this.referenceToken = (this.referenceToken || 0) + 1;
-    if (this.referenceTimer) clearTimeout(this.referenceTimer);
+    if (this.referenceTimer != null) clearTimeout(this.referenceTimer);
+    if (this.referenceTickTimer != null) clearInterval(this.referenceTickTimer);
     this.referenceTimer = null;
-    if (this.referencePiano) this.referencePiano.stopAll();
-    if (this.data.previewing) this.setData({ previewing: false });
+    this.referenceTickTimer = null;
+    this.referencePiano?.stopAll();
+    if (this.data.previewing || this.data.playingMeasureIndex != null) {
+      this.setData({ previewing: false, playingMeasureIndex: null, playingMeasureNumber: null });
+      this.draw();
+    }
   },
 
   onHide() {
@@ -786,9 +1024,25 @@ Page({
     }
     const part = this.data.practiceParts[this.data.practicePartIndex];
     if (!part || !this.scoreData) return;
+    const range = this.referenceRange(this.scoreData.measures);
+    if (!range.available) {
+      this.setData({ audioNotice: this.data.ui.playbackRangeUnavailable });
+      return;
+    }
     let url = '/pages/practice/practice?songId=' + this.scoreData.songId + '&role=' + part.role;
     if (this.bpm !== null) {
       url += '&bpm=' + encodeURIComponent(String(this.bpm));
+    }
+    // Keep the original practice entry and its solo default for untouched
+    // a cappella scores. Forward any explicit choice or configured playback.
+    if (this.data.hasPiano || this.mixModeSelected || this.bpm !== null ||
+        this.data.startMeasureIndex > 0 || this.data.loopEnabled) {
+      url += '&mixMode=' + this.data.mixMode;
+    }
+    if (this.data.startMeasureIndex > 0) url += '&startMeasure=' + (this.data.startMeasureIndex + 1);
+    if (this.data.loopEnabled) {
+      const { loop } = range;
+      url += '&loopA=' + (loop.startIndex + 1) + '&loopB=' + (loop.endIndex + 1);
     }
     if (this.data.isDraft) url += '&draft=1';
     wx.navigateTo({ url });

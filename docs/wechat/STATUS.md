@@ -230,3 +230,67 @@ Node 为 v22.22.1，全部 npm 和 Node 命令使用 `npm_config_cache=/data/pro
 | `node scripts/build-wechat-vendor.mjs` | `layout.js` 349,203 B，score 分包 885,890 B，上限 2,097,152 B。 |
 
 以上为 Node 页面树和构建验证。微信开发者工具编译和真机显示待验收。
+
+## 2026-12-05 里程碑 3 · 四声部混音、点小节试听与 AB 循环（已验证）
+
+- N522 的 `main` 从 `0ab465e8375e682e6bbf78f47f702f0964262710` 和既有的排版、钢琴调度及混音工作树开始。交付为本地未暂存工作树。Git HEAD 与索引保持开工时的状态，`miniprogram/project.config.json` 的开工前后 SHA-256 均为 `4e2656c9f472e4d7ce79128fcc558dd956aa3851b354f818c256fc214c121b73`。
+- 变更涉及微信布局入口和构建产物、两页的 JS/WXML/WXSS、双语文案、混音和采样调度、谱面数据及 Canvas 命中和高亮。确认谱的四个声部调用 `buildImportedPlan`，钢琴调用 `buildAccompanimentPlan`。仅原谱草稿使用共享原谱时间线。总谱用源小节索引命中和高亮，送入演奏计划时按首次出现的 A 和其后首次出现的 B 解析反复。
+- 两页覆盖单声部、突出本声部、合唱加钢琴、纯钢琴四种混音。确认谱总谱默认突出本声部，练唱仍默认单声部且持续节拍器和钢琴跟唱均关闭。未设置播放选项的无钢琴曲目沿用旧练唱地址及单声部默认值。显式混音选择、起播小节和启用的循环区间随跳转传入练唱。循环试听按音频时钟提前安排下一轮，采样在 B 小节尾结束。录音练唱循环保持一次录音会话，每轮重新对齐音频、节拍及评分证据。
+- 专项回归覆盖两首带钢琴示例的四模式精确增益和音符集合、无钢琴曲目、变速跨小节延音、休止小节命中、弱起及重复印刷小节号、原谱草稿、跨页跟随、循环及后台清理。最终额外用 `node --test --experimental-test-isolation=none --test-concurrency=1 --test-reporter=spec tests/wechat/practice-page.test.cjs tests/wechat/e2e/r4-practice-tempo.test.cjs tests/wechat/milestone3-mixer-loop.test.cjs` 核对了 69/69 项，其中里程碑 3 新增 12 项。
+- 用开工前保存的布局 bundle 对照重建产物，对 `demo`、`ave-verum`、`jasmine-flower` 分别生成五线谱、单声部混排及 SATB 混排。未启用动态简谱留白时，9/9 组序列化页面绘制数据逐字节一致。
+
+Node v22.22.1 使用 `npm_config_cache=/data/projects/miniprograms/.npm-cache`。最终一轮六项门禁按序执行，均退出 0。
+
+| 命令 | 实测结果 |
+| --- | --- |
+| `node scripts/build-wechat-vendor.mjs` | 重建主包 vendor 及两个分包，`score/layout.js` 为 349,829 字节。 |
+| `npm run typecheck` | 通过。 |
+| `npm test` | 21 个文件、127/127 项通过。 |
+| `npm test --prefix miniprogram` | 29/29 个文件通过，0 失败、0 跳过。 |
+| `node --test --test-concurrency=1 "tests/wechat/e2e/*.test.cjs"` | 5/5 个文件通过，0 失败、0 跳过。 |
+| `npm run verify --prefix miniprogram` | 382 项通过，0 项失败，1 项开发者工具 CLI 缺失警告。 |
+
+静态检查口径下主包 1,644,635 字节，OMR 分包 795,753 字节，score 分包 886,516 字节，总包 3,326,904 字节。主包和两个分包均低于 2,097,152 字节。报告见 [LOCAL-CHECK.md](LOCAL-CHECK.md)。
+
+`git diff --check` 通过。本轮验收使用 Node 微信宿主及静态检查。微信开发者工具原生编译、真机触摸及实际音频循环衔接待设备验收。
+
+## 2026-12-05 里程碑 3 · 独立代码审查修复（已验证）
+
+- 输入为 `0ab465e8375e682e6bbf78f47f702f0964262710` 加既有里程碑 3 工作树。交付为本地未暂存工作树。索引和 HEAD 保持开工时的状态。`miniprogram/project.config.json` 的 SHA-256 为 `4e2656c9f472e4d7ce79128fcc558dd956aa3851b354f818c256fc214c121b73`，与开工前一致。
+- 练唱循环以首轮音频基准加轮次乘跨度定位。节拍、声部和钢琴在 B 前进入下一轮前瞻队列。录音按采样时钟分配给各轮，跨边界的 256 ms 分析窗在滤波前排除，丢帧区间按边界分段。本轮没有可判证据时，结束练习采用最近已完成轮次的证据。宿主主动停录时结束练习并显示本地化提示。
+- 仅原谱草稿的试听共用演奏控制校验。单声部从中途起练时保留覆盖起点的延音，启用的伴奏在起播小节和 AB 段维持 0.25 增益。起音限于当前练习区间内的活动声部，采样调度失败时使用合成音。极短裁剪的采样起音、淡出保持连续。
+- 谱面着色采用解析出的演奏小节序列，A/B 标记保留在选定的源小节。小节触摸及高亮框覆盖系统上下墨迹，同页相邻系统以墨迹间的中点限制范围。播放中重排分页按当前小节定位。
+- `tests/wechat/milestone3-mixer-loop.test.cjs` 增加 12 项回归，文件内共 24/24 项通过。三次循环累计漂移 0 ms。模拟 PCM 停在 B 后 12 ms 时，报告上一轮 98.7755% 覆盖率、100% 音准。原循环断言改为检查前一轮在 B 结束、下一轮节点仍存活、Stop/Hide 取消队列。`node --test --experimental-test-isolation=none --test-concurrency=1 --test-reporter=spec tests/wechat/practice-page.test.cjs tests/wechat/e2e/r4-practice-tempo.test.cjs tests/wechat/milestone3-mixer-loop.test.cjs` 共 81/81 项通过。
+
+Node v22.22.1 使用 `npm_config_cache=/data/projects/miniprograms/.npm-cache`。六项门禁按序执行。
+
+| 命令 | 实测结果 |
+| --- | --- |
+| `node scripts/build-wechat-vendor.mjs` | 退出 0，`score/layout.js` 为 349,982 字节，score 分包为 886,669 字节。 |
+| `npm run typecheck` | 退出 0，`tsc --noEmit` 无诊断。 |
+| `npm test` | 退出 0，21 个文件、127/127 项通过。 |
+| `npm test --prefix miniprogram` | 退出 0，29/29 个文件通过，0 失败、0 跳过。 |
+| `node --test --test-concurrency=1 "tests/wechat/e2e/*.test.cjs"` | 退出 0，5/5 个文件通过，0 失败、0 跳过。 |
+| `npm run verify --prefix miniprogram` | 退出 0，383 项通过，0 项失败，1 项微信开发者工具 CLI 缺失警告。详见 [LOCAL-CHECK.md](LOCAL-CHECK.md)。 |
+
+`git diff --check` 通过。下一步为微信开发者工具编译及真机录音、音频循环和触摸验收。
+
+## 2026-12-05 里程碑 3 · 独立代码审查第 2 轮（已验证）
+
+- 输入为 `0ab465e8375e682e6bbf78f47f702f0964262710` 加既有里程碑 3 工作树。输出为本地未暂存工作树。
+- B1 将距 B 点 36 ms 和 3 ms 的节拍声包络和振荡器截到 B，下一轮首拍仍完整。B2 在 `RecorderManager.stop()` 的同步末帧回调补齐 1024 样本后再结算，B 后 12 ms 结束时，上一轮有效判定从 7.680 s 增至 7.744 s，音准为 100%。不足一个分析步长的末尾余量不计分。B3 在回调间隔从 64 ms 增至 128 ms 时识别出 1024 样本缺口，下一帧从 28672 开始，评分缺口为 64 ms。音频时钟不动时保持连续编号。
+- M3 手动起音和开始练唱共用区间取音逻辑。《茉莉花》女高音第 1 小节的 AB 段提示无可播放音符，第 3 小节 5.714 s 的起音不越界。所选区间有音而采样调度返回空值时使用合成音。M4 从第 1 小节试听全休止声部时，开启的钢琴伴奏以 0.25 混音增益播放。M5 同一个录音管理器上的旧页面停止回执不结束新页面练习。M6 播放第 13 小节时从分页切回滚动，视口和画布同步定位到 2232 px。Minor 1 将 2 ms 钢琴音在 8 ms 处截断时，起音增益在 2 ms 达到 0.18，随 5 ms 淡出平滑降至 0。
+- `tests/wechat/milestone3-mixer-loop.test.cjs` 新增 8 条回归，修复前均失败，修复后文件内 32/32 项通过。第一轮门禁发现原有的录音启动前错误提示回归，修复后将 `practice-page.test.cjs`、`milestone3-mixer-loop.test.cjs` 和 `pcm.test.cjs` 用 Node 测试运行器串行复测，57/57 项通过。保留全部已有断言。
+
+使用 Node v22.22.1，设置 `export npm_config_cache=/data/projects/miniprograms/.npm-cache`。最终一轮六项命令串行执行，均退出 0。
+
+| 命令 | 实测结果 |
+| --- | --- |
+| `node scripts/build-wechat-vendor.mjs` | 主包及两个分包重建成功。`score/layout.js` 为 349,982 字节。产物哈希一致，保留开工前构建清单时间戳。 |
+| `npm run typecheck` | `tsc --noEmit` 无诊断，约 13 s。 |
+| `npm test` | 21 个文件、127/127 项通过，约 6 s。 |
+| `npm test --prefix miniprogram` | 29/29 个文件通过，0 失败、0 跳过，156.39 s。 |
+| `node --test --test-concurrency=1 "tests/wechat/e2e/*.test.cjs"` | 5/5 个文件通过，0 失败、0 跳过，496.41 s。 |
+| `npm run verify --prefix miniprogram` | 383 项通过，0 失败，1 项微信开发者工具 CLI 缺失警告。详见 [LOCAL-CHECK.md](LOCAL-CHECK.md)。 |
+
+`git diff --check` 通过，HEAD 与索引保持开工时的状态。`miniprogram/project.config.json` 与开工前逐字节一致，SHA-256 为 `4e2656c9f472e4d7ce79128fcc558dd956aa3851b354f818c256fc214c121b73`。下一步为微信开发者工具原生编译及真机录音、循环试听和滚动验收。

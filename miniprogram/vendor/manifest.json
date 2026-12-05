@@ -1,6 +1,6 @@
 {
-  "builtAt": "2026-12-05T00:53:28.025Z",
-  "commit": "aa743613",
+  "builtAt": "2026-12-05T02:14:52.759Z",
+  "commit": "0ab465e8",
   "bundles": {
     "score": {
       "entry": "src/wechat/entries/score.ts",
@@ -9,8 +9,8 @@
     },
     "performance": {
       "entry": "src/wechat/entries/performance.ts",
-      "bytes": 94377,
-      "sha256": "02447be859f479eee31abb8ef678e6d658cd44384f94bc216969fe5946fe2a8d"
+      "bytes": 94406,
+      "sha256": "dc69ba1928d1bd1f5673dcfb0b11354ad7c4546009c2ef1cd57abd9e1439f9f9"
     },
     "inflate": {
       "entry": "src/wechat/entries/inflate.ts",

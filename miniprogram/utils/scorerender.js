@@ -265,7 +265,7 @@ function noteBoxes(target) {
   return boxes;
 }
 
-function findHitNoteTarget(fullLayout, tap, options = {}) {
+function pagePoint(fullLayout, tap, options) {
   const pages = fullLayout?.pages || [];
   const paged = (options.pageMode || fullLayout?.pageMode) === 'paged';
   const index = paged ? options.pageIndex ?? 0 : 0;
@@ -275,6 +275,22 @@ function findHitNoteTarget(fullLayout, tap, options = {}) {
   const x = tap.xPx / scale;
   const y = (tap.yPx + (paged ? 0 : options.scrollTop || 0)) / scale;
   if (x < 0 || x > page.widthPt || y < 0 || y > page.heightPt) return null;
+  return { index, x, y };
+}
+
+function findHitMeasureTarget(fullLayout, tap, options = {}) {
+  const point = pagePoint(fullLayout, tap, options);
+  if (!point) return null;
+  const { index, x, y } = point;
+  return (fullLayout.measureHitTargets?.[index] || []).find((target) =>
+    x >= target.xPt && x < target.xPt + target.wPt &&
+    y >= target.yPt && y <= target.yPt + target.hPt) || null;
+}
+
+function findHitNoteTarget(fullLayout, tap, options = {}) {
+  const point = pagePoint(fullLayout, tap, options);
+  if (!point) return null;
+  const { index, x, y } = point;
 
   let exact = null;
   let nearest = null;
@@ -293,7 +309,7 @@ function findHitNoteTarget(fullLayout, tap, options = {}) {
       }
     }
   }
-  return exact || nearest;
+  return exact || (options.exactOnly ? null : nearest);
 }
 
 function drawSelectedNote(ctx, target, scale, offX, offY) {
@@ -523,6 +539,34 @@ function renderVisibleFull(ctx, fullLayout, scrollTop, viewportHeight, options) 
   if (typeof ctx.clearRect === 'function') ctx.clearRect(0, 0, width, viewportHeight);
   ctx.translate(0, -top);
 
+  if (page && (opts.loopRange?.enabled || Number.isInteger(opts.playingMeasureIndex))) {
+    const scale = width / page.widthPt;
+    const loop = opts.loopRange;
+    for (const target of fullLayout.measureHitTargets?.[pageIndex] || []) {
+      const { measureIndex } = target;
+      const y = target.yPt * scale;
+      const h = target.hPt * scale;
+      if (y + h < top || y > top + viewportHeight) continue;
+      const x = target.xPt * scale;
+      const w = target.wPt * scale;
+      const inLoop = loop?.measureIndices ? loop.measureIndices.has(measureIndex)
+        : measureIndex >= loop?.startIndex && measureIndex <= loop?.endIndex;
+      if (loop?.enabled && inLoop) {
+        ctx.fillStyle = 'rgba(217, 119, 6, 0.08)';
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = 'rgba(217, 119, 6, 0.55)';
+        if (measureIndex === loop.startIndex) ctx.fillRect(x, y, 2, h);
+        if (measureIndex === loop.endIndex) ctx.fillRect(x + w - 2, y, 2, h);
+      }
+      if (measureIndex === opts.playingMeasureIndex) {
+        ctx.fillStyle = 'rgba(192, 57, 43, 0.10)';
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = 'rgba(192, 57, 43, 0.45)';
+        ctx.fillRect(x, y, 3, h);
+      }
+    }
+  }
+
   const stat = page
     ? renderPageToCanvas(ctx, page, {
         ...opts,
@@ -547,4 +591,5 @@ module.exports = {
   renderPageToCanvas,
   renderVisibleFull,
   findHitNoteTarget,
+  findHitMeasureTarget,
 };

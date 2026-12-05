@@ -6,10 +6,13 @@ const SAMPLE_RATE = 44100;
 const ATTACK = 0.005;
 const RELEASE = 0.18;
 const LEVEL = 0.45;
+const ACCOMPANIMENT_GAIN = 0.25;
 
 /** 采样包络：线性起音、尾部线性释音。 */
 function envelope(age, duration) {
-  return Math.max(0, Math.min(1, age / ATTACK, (duration + RELEASE - age) / RELEASE));
+  const attackLevel = Math.max(0, Math.min(1, Math.min(age, duration) / ATTACK));
+  if (age <= duration) return attackLevel;
+  return attackLevel * Math.max(0, (duration + RELEASE - age) / RELEASE);
 }
 
 /**
@@ -62,7 +65,9 @@ function gainPoints(win) {
     });
   }
   const noteEndRel = win.duration - win.age;
-  if (noteEndRel > 0) points.push({ at: noteEndRel, value: win.gain, ramp: 'set' });
+  if (noteEndRel > 0 && win.duration > ATTACK) {
+    points.push({ at: noteEndRel, value: envelope(win.duration, win.duration) * win.gain, ramp: 'set' });
+  }
   const releaseRel = win.duration + RELEASE - win.age;
   if (releaseRel <= win.playDuration) {
     points.push({ at: releaseRel, value: 0, ramp: 'linear' });
@@ -155,6 +160,7 @@ module.exports = {
   ATTACK,
   RELEASE,
   LEVEL,
+  ACCOMPANIMENT_GAIN,
   envelope,
   noteWindow,
   gainPoints,

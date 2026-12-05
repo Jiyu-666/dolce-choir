@@ -122,15 +122,16 @@ class ClickFeed {
   }
 
   /** 每次定时器调用：调度所有落在 [now, now+lookahead) 的拍点。 */
-  feed() {
+  feed(earliest = -Infinity) {
     const horizon = this.now() + this.lookahead;
     let scheduled = 0;
     while (this.index < this.clicks.length) {
       const click = this.clicks[this.index];
       const at = this.base + click.seconds;
       if (at >= horizon) break;
-      this.emit(at, click);
       this.index += 1;
+      if (at < earliest - 1e-9) continue;
+      this.emit(at, click);
       scheduled += 1;
     }
     return scheduled;

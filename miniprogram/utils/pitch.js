@@ -225,7 +225,9 @@ class WindowedPitchAnalyzer {
     this._first = 0;
     this._expected = null;
   }
-  push(block, firstFrame) {
+  get windowSeconds() { return PITCH_WINDOW / this.sampleRate; }
+
+  push(block, firstFrame, acceptsWindow) {
     if (block.length !== PITCH_HOP || !Number.isInteger(firstFrame) || firstFrame < 0) {
       throw new Error('Invalid capture block');
     }
@@ -241,7 +243,12 @@ class WindowedPitchAnalyzer {
     this._filled += block.length;
     const frames = [];
     if (this._filled === PITCH_WINDOW) {
-      frames.push(this.pitch.analyze(this._window, this._first));
+      const audioTime = this._first / this.sampleRate + this.windowSeconds / 2;
+      if (!acceptsWindow || acceptsWindow(audioTime)) {
+        frames.push(this.pitch.analyze(this._window, this._first));
+      } else {
+        this.pitch.reset();
+      }
       this._window.copyWithin(0, PITCH_HOP);
       this._filled -= PITCH_HOP;
       this._first += PITCH_HOP;

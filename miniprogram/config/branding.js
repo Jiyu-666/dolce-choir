@@ -2,6 +2,48 @@
  * 品牌与文案配置：应用名称、标题、展示文案集中在此文件。
  * 后续改名或调整文案只需修改本文件（app.json 的 navigationBarTitleText 同步改一处）。
  */
+const zhMixer = {
+  mixSolo: '单声部',
+  mixLead: '突出本声部',
+  mixFull: '合唱+钢琴',
+  mixPiano: '纯钢琴',
+  pianoUnavailable: '此曲没有可播放的钢琴伴奏。',
+  playbackRangeUnavailable: '所选小节不在当前演奏顺序中，请另选小节。',
+  measurePrefix: '第 ',
+  playFromMeasure: '从此小节播',
+  resetStartMeasure: '回到第 1 小节',
+  setLoopA: '设起点 A',
+  setLoopB: '设终点 B',
+  loopPrefix: 'AB 循环：第 ',
+  loopHint: '点音符/小节设 AB 循环',
+  loopOn: '开启循环',
+  loopOff: '关闭循环',
+  clearLoop: '清除 AB',
+  loopCountLabel: '已循环 ',
+  stopPreview: '停止试听',
+};
+
+const enMixer = {
+  mixSolo: 'Solo',
+  mixLead: 'Lead part',
+  mixFull: 'Choir + piano',
+  mixPiano: 'Piano only',
+  pianoUnavailable: 'This score has no playable piano accompaniment.',
+  playbackRangeUnavailable: 'Choose measures that occur in this score’s playback order.',
+  measurePrefix: 'Measure ',
+  playFromMeasure: 'Play from here',
+  resetStartMeasure: 'Back to measure 1',
+  setLoopA: 'Set A',
+  setLoopB: 'Set B',
+  loopPrefix: 'AB loop · m. ',
+  loopHint: 'Tap a note or measure to set A and B',
+  loopOn: 'Enable loop',
+  loopOff: 'Disable loop',
+  clearLoop: 'Clear AB',
+  loopCountLabel: 'Loops completed ',
+  stopPreview: 'Stop preview',
+};
+
 module.exports = {
   appName: 'Red Choir',
   appNameEn: 'Red Choir',
@@ -149,6 +191,7 @@ module.exports = {
     unassignedBlocked: '所选轨道存在未分配的和弦音符，请先处理分部或拆分声部 2。',
   },
   scorePage: {
+    ...zhMixer,
     draftPrefix: '云端草稿 · 已自动分部，含 ',
     draftSuffix: ' 处待核对',
     reviewDraft: '去核对确认',
@@ -156,6 +199,7 @@ module.exports = {
     playReference: '试听参考音',
     stopReference: '停止试听',
     referenceUnavailable: '无法播放参考音，请检查音频支持后重试。',
+    unsupportedNavigation: '无法试听：谱面包含不支持的反复或跳转。',
     title: '五线谱／混排总谱',
     startPractice: '进入练唱',
     returnToPractice: '返回练唱',
@@ -198,7 +242,7 @@ module.exports = {
     pianoHidden: '隐钢琴',
     pianoName: '钢琴',
     measureLabel: '小节',
-    replayNote: '重听',
+    replayNote: '再听一次',
     closeNote: '关闭',
     noteAudioUnavailable: '当前环境无法播放钢琴单音。',
     ambiguityBlocked: '这首导入曲仍存在未解决的声部/记谱歧义，请先完成校对确认',
@@ -207,6 +251,7 @@ module.exports = {
     fallbackRowSuffix: ' 行',
   },
   practice: {
+    ...zhMixer,
     draftNotice: '草稿练唱 · 请以核对后的谱面为准。',
     title: '练唱',
     cueButton: '听起音',
@@ -214,6 +259,7 @@ module.exports = {
     stopButton: '结束练习',
     listening: '正在聆听…',
     micDenied: '需要麦克风权限才能练唱。请在系统设置中允许录音权限后重试。',
+    recordingEnded: '系统已结束录音，练习已停止。',
     micPreparing: '正在准备麦克风…',
     micUnsupported: '当前环境不支持录音，暂时只能看谱和听起音。请用微信开发者工具或真机打开体验实时音准反馈。',
     audioUnsupported: '当前环境不支持音频播放，起音与预备拍不可用，可直接看谱练唱。',
@@ -448,6 +494,7 @@ module.exports = {
       unassignedBlocked: 'Unassigned divisi chord notes remain in a selected lane. Resolve or split to Voice 2 first.',
     },
     scorePage: {
+      ...enMixer,
       draftPrefix: 'Cloud draft · Auto-assigned parts · ',
       draftSuffix: ' items to review',
       reviewDraft: 'Review and confirm',
@@ -455,6 +502,7 @@ module.exports = {
       playReference: 'Play reference',
       stopReference: 'Stop playback',
       referenceUnavailable: 'Reference audio is unavailable. Check audio support and try again.',
+      unsupportedNavigation: 'Playback unavailable: the score contains an unsupported repeat or jump.',
       title: 'Staff / Mixed Dual-View Score',
       startPractice: 'Practice this part',
       returnToPractice: 'Back to practice',
@@ -506,6 +554,7 @@ module.exports = {
       fallbackRowSuffix: ' (text)',
     },
     practice: {
+      ...enMixer,
       draftNotice: 'Practice draft · Check against the proofed score.',
       title: 'Practice',
       cueButton: 'Cue pitch',
@@ -513,6 +562,7 @@ module.exports = {
       stopButton: 'Stop',
       listening: 'Listening…',
       micDenied: 'Microphone permission is required for pitch feedback. Enable it in system settings and try again.',
+      recordingEnded: 'Recording ended. Practice stopped.',
       micPreparing: 'Preparing microphone…',
       micUnsupported: 'Audio recording is unavailable here; you can still view the score and play cues.',
       audioUnsupported: 'Audio playback is unavailable here; visual score following remains available.',

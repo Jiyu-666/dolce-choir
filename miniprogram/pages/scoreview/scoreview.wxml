@@ -38,6 +38,21 @@
             <text class="page-info">{{ui.pageInfoPrefix}}{{pageIndex + 1}}{{ui.pageInfoSep}}{{pageCount}}{{ui.pageInfoSuffix}}</text>
             <button class="seg-btn" data-delta="1" bindtap="handlePageStep" disabled="{{pageIndex >= pageCount - 1}}">{{ui.nextPage}}</button>
         </view>
+        <view class="view-switch" wx:if="{{measureCount}}">
+            <block wx:for="{{mixOptions}}" wx:key="mode">
+                <button wx:if="{{item.mode !== 'piano' || hasPiano}}" class="seg-btn {{mixMode === item.mode ? 'seg-active' : ''}}"
+                    data-mode="{{item.mode}}" bindtap="handleMixChange">{{item.label}}</button>
+            </block>
+        </view>
+        <view class="view-switch loop-strip" wx:if="{{measureCount}}">
+            <button class="seg-btn" bindtap="handleResetStartMeasure"
+                aria-label="{{ui.resetStartMeasure}}">{{ui.measurePrefix}}{{playingMeasureNumber || startMeasureNumber}}{{ui.measureSuffix}}</button>
+            <text class="loop-pill" wx:if="{{loopEnabled}}">{{ui.loopPrefix}}{{loopStartMeasure}}–{{loopEndMeasure}}{{ui.measureSuffix}}</text>
+            <text class="loop-pending" wx:elif="{{loopStartIndex !== null}}">A · {{ui.measurePrefix}}{{loopStartMeasure}}{{ui.measureSuffix}}</text>
+            <text class="loop-pending" wx:else>{{ui.loopHint}}</text>
+            <button class="seg-btn" bindtap="handleToggleLoop" disabled="{{loopEndIndex === null}}">{{loopEnabled ? ui.loopOff : ui.loopOn}}</button>
+            <button class="seg-btn" wx:if="{{loopStartIndex !== null}}" bindtap="handleClearLoop">{{ui.clearLoop}}</button>
+        </view>
     </view>
 
     <view class="practice-actions" wx:if="{{choirReady && (fromPractice || practiceParts.length)}}">
@@ -70,6 +85,7 @@
         <scroll-view
             class="score-scroll"
             scroll-y="{{pageMode === 'scroll'}}"
+            scroll-top="{{scrollTopPx}}"
             bindscroll="handleScroll"
             style="height: {{viewportHeight}}px;"
         >
@@ -81,17 +97,22 @@
             class="score-canvas"
             style="height: {{viewportHeight}}px;"
         ></canvas>
-        <view class="note-popup {{selectedNote.popupTop ? 'note-popup-top' : ''}}" wx:if="{{selectedNote}}" catchtap="handleNotePopupTap">
+        <view class="note-popup {{selectedNote.popupTop || selectedMeasure.popupTop ? 'note-popup-top' : ''}}"
+            wx:if="{{selectedNote || selectedMeasure}}" catchtap="handleNotePopupTap">
             <view class="note-heading">
-                <text class="note-pitch">{{selectedNote.pitchName}}</text>
-                <text>{{ui.measureLabel}} {{selectedNote.measureNumber}} · {{selectedNote.partLabel}}</text>
+                <text class="note-pitch" wx:if="{{selectedNote}}">{{selectedNote.pitchName}}</text>
+                <text>{{ui.measurePrefix}}{{selectedNote.measureNumber || selectedMeasure.measureNumber}}{{ui.measureSuffix}}</text>
+                <text wx:if="{{selectedNote}}">{{selectedNote.partLabel}}</text>
             </view>
-            <view class="note-solfege">
+            <view class="note-solfege" wx:if="{{selectedNote}}">
                 <text>{{ui.movableDo}} {{selectedNote.movableLabel}}</text>
                 <text>{{ui.fixedDo}} {{selectedNote.fixedLabel}}</text>
             </view>
             <view class="note-actions">
-                <button class="seg-btn" bindtap="handleReplayNote">{{ui.replayNote}}</button>
+                <button class="seg-btn" wx:if="{{selectedNote}}" bindtap="handleReplayNote">{{ui.replayNote}}</button>
+                <button class="seg-btn" bindtap="handlePlayFromSelectedMeasure">{{ui.playFromMeasure}}</button>
+                <button class="seg-btn" bindtap="handleSetLoopA">{{ui.setLoopA}}</button>
+                <button class="seg-btn" bindtap="handleSetLoopB">{{ui.setLoopB}}</button>
                 <button class="seg-btn" bindtap="handleCloseNote">{{ui.closeNote}}</button>
             </view>
         </view>

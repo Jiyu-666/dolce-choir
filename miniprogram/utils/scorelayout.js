@@ -420,6 +420,7 @@ function layoutFullScoreWithCore(core, sourceOrDoc, options) {
 
   return {
     ...result,
+    measureHitTargets: result.measureHitTargets ?? result.pages.map(() => []),
     solfegeMode,
     fontSize: Number.isFinite(opts.fontSize) ? opts.fontSize : 28,
     viewportWidth: widthPt,

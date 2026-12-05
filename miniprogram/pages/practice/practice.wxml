@@ -19,6 +19,15 @@
         <text class="start-measure-text">{{branding.practice.startFromPrefix}}{{startMeasureNumber}}{{branding.practice.startFromSuffix}}</text>
         <button class="reset-measure-btn" bindtap="handleResetStartMeasure" disabled="{{settingsLocked}}">{{branding.practice.resetStartMeasure}}</button>
     </view>
+    <view class="practice-options" wx:if="{{measureCount}}">
+        <text class="practice-loop-active" wx:if="{{loopEnabled}}">{{branding.practice.loopPrefix}}{{loopStartMeasure}}–{{loopEndMeasure}}{{branding.practice.measureSuffix}}</text>
+        <text wx:elif="{{loopStartIndex !== null}}">A · {{branding.practice.measurePrefix}}{{loopStartMeasure}}{{branding.practice.measureSuffix}}</text>
+        <text wx:if="{{loopCount > 0}}">{{branding.practice.loopCountLabel}}{{loopCount}}</text>
+        <button class="option-btn" bindtap="handleSetLoopA" disabled="{{settingsLocked}}">{{branding.practice.setLoopA}}</button>
+        <button class="option-btn" bindtap="handleSetLoopB" disabled="{{settingsLocked}}">{{branding.practice.setLoopB}}</button>
+        <button class="option-btn" bindtap="handleToggleLoop" disabled="{{settingsLocked || loopEndIndex === null}}">{{loopEnabled ? branding.practice.loopOff : branding.practice.loopOn}}</button>
+        <button class="option-btn" wx:if="{{loopStartIndex !== null}}" bindtap="handleClearLoop" disabled="{{settingsLocked}}">{{branding.practice.clearLoop}}</button>
+    </view>
     <scroll-view
         class="score card"
         scroll-y="true"
@@ -121,6 +130,12 @@
                 color="#c0392b"
             />
         </view>
+        <view class="practice-options">
+            <block wx:for="{{mixOptions}}" wx:key="mode">
+                <button wx:if="{{item.mode !== 'piano' || hasPiano}}" class="option-btn {{mixMode === item.mode ? 'option-active' : ''}}"
+                    data-mode="{{item.mode}}" bindtap="handleMixChange" disabled="{{settingsLocked}}">{{item.label}}</button>
+            </block>
+        </view>
     </view>
 
     <!-- 实时反馈区 -->
@@ -163,6 +178,7 @@
             bindtap="handlePreview"
             disabled="{{!audioAvailable || previewing || settingsLocked}}"
         >{{previewing ? branding.practice.previewing : branding.practice.previewButton}}</button>
+        <button wx:if="{{previewing}}" class="btn-secondary control-btn" bindtap="stopPreview">{{branding.practice.stopPreview}}</button>
         <button
             class="btn-secondary control-btn {{!audioAvailable ? 'btn-disabled' : ''}}"
             bindtap="handleCue"

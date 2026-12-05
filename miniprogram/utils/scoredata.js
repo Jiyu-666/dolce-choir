@@ -8,6 +8,7 @@
 const { getDemoSongById } = require('../data/songs.js');
 const { noteDisplay } = require('./notedisplay.js');
 const { buildImportedPlan, derivedDocOf, pianoPartIdsOf, sourceDocOf } = require('./songplan.js');
+const { buildTimeline, playSourceOfDoc, TempoClock, validateChoirControls } = require('../vendor/performance.js');
 const { getSong } = require('./songstore.js');
 const { ROLES } = require('./scorelayout.js');
 const branding = require('../config/branding.js');
@@ -82,9 +83,13 @@ function buildScoreData(songId, options) {
   const speed = rawSpeed;
   const model = loadScoreRecord(songId);
   const review = scoreReview(model, options);
+  const sourceParts = sourceDocOf(model).songs[0].parts;
+  const measureNumbers = Array.from({ length: model.meta.measureCount }, (_, index) =>
+    sourceParts.find((part) => part.measures[index])?.measures[index].number || String(index + 1));
   const solfegeMode = options?.solfegeMode === 'fixed' ? 'fixed' : 'movable';
   if (!review.choirReady) {
-    return { songId: model.id, title: model.title, roles: [], speed, measureCount: model.meta.measureCount, solfegeMode, ...review };
+    return { songId: model.id, title: model.title, roles: [], speed, measureCount: measureNumbers.length,
+      measureNumbers, solfegeMode, ...review };
   }
   const plans = ROLES.map((role) => buildImportedPlan(model, role, speed, { allowDraft: review.isDraft, solfegeMode }));
   const parts = (branding.select && branding.select.parts) || [];
@@ -94,6 +99,7 @@ function buildScoreData(songId, options) {
       role,
       label: meta ? meta.name : role,
       notes: scoreNotes(plans[i], solfegeMode),
+      durationSeconds: plans[i].durationSeconds,
     };
   });
   const first = plans[0];
@@ -103,10 +109,48 @@ function buildScoreData(songId, options) {
     roles,
     speed,
     solfegeMode,
+    bpmDefault: first.bpmDefault,
+    measureNumbers,
+    measures: first.measures,
     measureCount: first.measureCount || (first.measures || []).length,
     beatsPerMeasure: first.beatsPerMeasure,
     durationSeconds: first.durationSeconds,
     ...review,
+  };
+}
+
+/** Source-only drafts have no SATB projection. Keep every written non-piano lane. */
+function buildSourcePlayback(model, speed) {
+  const doc = sourceDocOf(model);
+  const song = doc.songs[0];
+  try {
+    validateChoirControls(song);
+  } catch (err) {
+    throw tagged('SCORE_UNSUPPORTED_NAVIGATION', err.message);
+  }
+  const timeline = buildTimeline(playSourceOfDoc(song));
+  const clock = new TempoClock(timeline.tempos, speed);
+  const firstBeat = timeline.occurrences[0]?.t0 ?? 0;
+  const origin = clock.secondsAt(firstBeat);
+  const piano = new Set(pianoPartIdsOf(model, doc));
+  const plans = song.parts.map((part) => piano.has(part.id) ? null : { role: part.id, notes: [] });
+  for (const note of timeline.notes) {
+    if (note.t1 <= note.t0) continue;
+    plans[note.part]?.notes.push({
+      pitch: note.pitch,
+      velocity: note.velocity,
+      startSeconds: clock.secondsAt(note.t0) - origin,
+      endSeconds: clock.secondsAt(note.t1) - origin,
+    });
+  }
+  return {
+    roles: plans.filter(Boolean),
+    measures: timeline.occurrences.map(({ measure, t0, t1 }) => ({
+      measure: measure + 1,
+      startSeconds: clock.secondsAt(t0) - origin,
+      endSeconds: clock.secondsAt(t1) - origin,
+    })),
+    durationSeconds: clock.secondsAt(timeline.duration) - origin,
   };
 }
 
@@ -229,6 +273,7 @@ function buildFallbackSystems(layout) {
 
 module.exports = {
   buildScoreData,
+  buildSourcePlayback,
   buildFullScoreSource,
   loadScoreRecord,
   assertConfirmedScoreModel,

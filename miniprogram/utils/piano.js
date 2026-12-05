@@ -8,6 +8,7 @@
 const SAMPLES = require('../piano/samples.js');
 const {
   RELEASE,
+  envelope,
   noteWindow,
   gainPoints,
   chooseSampleKey,
@@ -96,16 +97,25 @@ function createPianoPlayer(engine) {
   }
 
   /** 调度单个音符。baseAt 为「计划 0 秒」对应的音频绝对时刻。 */
-  function scheduleNote(note, baseAt, gain = 1, fromSeconds = note.startSeconds, accompaniment = false, fadeOnStop = false) {
+  function scheduleNote(note, baseAt, gain = 1, fromSeconds = note.startSeconds, accompaniment = false, fadeOnStop = false, maxEndSeconds = note.endSeconds + RELEASE) {
     const schedule = accompaniment ? engine.scheduleAccompanimentBuffer : engine.scheduleBuffer;
     if (!schedule) return null;
     const key = chooseSampleKey(note.pitch, SAMPLE_KEYS);
     const buffer = buffers.get(key);
     if (!buffer) return null;
     const rate = playbackRateFor(note.pitch, key);
-    const win = noteWindow(note, fromSeconds, note.endSeconds + RELEASE, buffer.duration / rate);
+    const win = noteWindow(note, fromSeconds, maxEndSeconds, buffer.duration / rate);
     if (!win) return null;
-    const points = gainPoints(win)
+    let automation = gainPoints(win);
+    if (win.end === maxEndSeconds && maxEndSeconds < note.endSeconds + RELEASE - 1e-6) {
+      const fadeAt = Math.max(0, win.playDuration - 0.005);
+      automation = automation.filter((p) => p.at < fadeAt);
+      automation.push(
+        { at: fadeAt, value: envelope(win.age + fadeAt, win.duration) * win.gain, ramp: fadeAt > 0 ? 'linear' : 'set' },
+        { at: win.playDuration, value: 0, ramp: 'linear' },
+      );
+    }
+    const points = automation
       .filter((p) => p.at <= win.playDuration + 1e-6)
       .map((p) => ({ ...p, at: Math.min(p.at, win.playDuration), value: p.value * gain }));
     const node = schedule(buffer, {
@@ -128,8 +138,8 @@ function createPianoPlayer(engine) {
     return node;
   }
 
-  function scheduleAccompaniment(note, baseAt, fromSeconds = note.startSeconds) {
-    return scheduleNote(note, baseAt, 1, fromSeconds, true);
+  function scheduleAccompaniment(note, baseAt, fromSeconds = note.startSeconds, maxEndSeconds = note.endSeconds + RELEASE) {
+    return scheduleNote(note, baseAt, 1, fromSeconds, true, false, maxEndSeconds);
   }
 
   /** 用真实采样给出 0.6 秒起音（与网页端 transport.start 一致）。 */
@@ -157,6 +167,14 @@ function createPianoPlayer(engine) {
     return count;
   }
 
+  function scheduleMixEvents(events, baseAt) {
+    let count = 0;
+    for (const { note, gain, fromSeconds, maxEndSeconds } of events) {
+      if (scheduleNote(note, baseAt, gain, fromSeconds, false, false, maxEndSeconds)) count += 1;
+    }
+    return count;
+  }
+
   /** 取消所有已排程的采样源（切后台、暂停、退出页面）。 */
   function stopAll() {
     for (const node of nodes) engine.stopSource(node);
@@ -174,6 +192,7 @@ function createPianoPlayer(engine) {
     playSingleNote,
     stopSingleNote,
     scheduleAll,
+    scheduleMixEvents,
     stopAll,
     durationOf: pianoDuration,
     get sampleKeys() { return SAMPLE_KEYS.slice(); },
@@ -181,4 +200,28 @@ function createPianoPlayer(engine) {
   };
 }
 
-module.exports = { createPianoPlayer, SAMPLE_KEYS, BASE64_OF, midiOf };
+/** Queue successive previews on the original audio-clock grid. */
+function createMixLoop(engine, piano, mix, startAt, firstIteration = 1) {
+  const { windowStartSeconds, windowDurationSeconds: duration } = mix.window;
+  const lookahead = Math.min(0.12, duration / 2);
+  let iteration = firstIteration;
+  return {
+    delayMs() {
+      return Math.max(4, (startAt + iteration * duration - engine.now() - lookahead) * 1000);
+    },
+    queueNext() {
+      const now = engine.now();
+      iteration = Math.max(iteration, Math.floor((now - startAt) / duration));
+      const at = startAt + iteration * duration;
+      if (at - now > lookahead + 0.004) return;
+      const fromSeconds = windowStartSeconds + Math.max(0, now - at);
+      const events = now <= at ? mix.events : mix.events
+        .filter(({ note }) => note.endSeconds > fromSeconds + 1e-6)
+        .map((event) => ({ ...event, fromSeconds: Math.max(fromSeconds, event.fromSeconds) }));
+      piano.scheduleMixEvents(events, at - windowStartSeconds);
+      iteration += 1;
+    },
+  };
+}
+
+module.exports = { createPianoPlayer, createMixLoop, SAMPLE_KEYS, BASE64_OF, midiOf };

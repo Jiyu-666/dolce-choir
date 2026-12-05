@@ -371,6 +371,7 @@ export interface LayoutChoirResult {
   readonly overlaps: readonly OverlapViolation[];
   readonly jianpuOverlaps: readonly JianpuOverlap[];
   readonly noteHitTargets: readonly PageNoteHitTarget[][];
+  readonly measureHitTargets: readonly PageMeasureHitTarget[][];
 }
 
 export interface JianpuOverlap {
@@ -384,8 +385,19 @@ export interface JianpuOverlap {
 }
 
 /** All rectangles use top-left page coordinates in pt. Indices are zero-based. */
+export interface PageMeasureHitTarget {
+  pageNo: number;
+  measureIndex: number;
+  measureNumber: string;
+  xPt: number;
+  yPt: number;
+  wPt: number;
+  hPt: number;
+}
+
 export interface PageNoteHitTarget {
   pageNo: number;
+  measureIndex: number;
   xPt: number;
   yPt: number;
   wPt: number;
@@ -493,6 +505,40 @@ function pianoPartsOf(parts: readonly Part[], ids?: readonly string[]): Set<stri
   return piano;
 }
 
+function pageMeasureTargets(pages: readonly LaidOutPage[], placed: StaffPages["placed"]): PageMeasureHitTarget[][] {
+  const targets = pages.map((): PageMeasureHitTarget[] => []);
+  const inkByPage = pages.map((page) =>
+    page.root.children.filter((item) => item.classes.has(STAFF_SYSTEM)).map(inkBounds));
+  const systemIndices = pages.map(() => 0);
+  for (const { sys, page, top, scale = 1 } of placed) {
+    const index = systemIndices[page]++;
+    if (!sys.staves.some((staff) => staff.staffVisible)) continue;
+    const { pageNo, geometry, heightPt } = pages[page]!;
+    const pt = geometry.ptPerUnit;
+    const x0 = sys.score.defaults.leftMargin + sys.leftMargin;
+    const systems = inkByPage[page]!;
+    const ink = systems[index]!;
+    const previous = systems[index - 1];
+    const next = systems[index + 1];
+    // Adjacent systems share a limit halfway between their facing ink edges.
+    const upper = previous ? (previous.bottom + ink.top) / 2 : 0;
+    const lower = next ? (ink.bottom + next.top) / 2 : heightPt / pt;
+    const padding = 0.5 / pt;
+    const y0 = Math.max(0, upper, Math.min(top, ink.top) - padding);
+    const y1 = Math.min(heightPt / pt, lower, Math.max(top + sys.height() * scale, ink.bottom) + padding);
+    for (const measure of sys.measures) {
+      const source = sys.score.song.parts.find((part) => part.measures[measure.index])?.measures[measure.index];
+      if (!source) continue;
+      targets[page]!.push({
+        pageNo, measureIndex: measure.index, measureNumber: source.number,
+        xPt: (x0 + measure.xpos() * scale) * pt, yPt: y0 * pt,
+        wPt: measure.width * scale * pt, hPt: (y1 - y0) * pt,
+      });
+    }
+  }
+  return targets;
+}
+
 function pageNoteTargets(
   pages: readonly LaidOutPage[], placed: StaffPages["placed"], sourceIndices: readonly number[], piano: ReadonlySet<string>,
 ): PageNoteHitTarget[][] {
@@ -557,7 +603,7 @@ function pageNoteTargets(
               }),
               midi: tone.midi + (transpose ? transpose.chromatic + 12 * (transpose.octaveChange ?? 0) : 0),
               pitchName: tone.pitchName, movableLabel: tone.movable.label, fixedLabel: tone.fixed.label,
-              measureNumber: sourcePart.measures[m.index]!.number, partId: part.pid,
+              measureIndex: m.index, measureNumber: sourcePart.measures[m.index]!.number, partId: part.pid,
               partIndex: sourceIndices[pi]!, staffIndex, isPiano: piano.has(part.pid),
             });
           }
@@ -780,6 +826,7 @@ export function layoutChoirPages(params: LayoutChoirParams): LayoutChoirResult {
     overlaps,
     jianpuOverlaps: checkJianpuOverlaps(pages),
     noteHitTargets: pageNoteTargets(pages, placed, sourceIndices, piano),
+    measureHitTargets: pageMeasureTargets(pages, placed),
   };
 }
 

@@ -75,6 +75,47 @@
     color: #8a5a2b;
 }
 
+.practice-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8rpx;
+    margin: 8rpx 0 12rpx;
+    font-size: 23rpx;
+}
+
+button.option-btn {
+    width: auto;
+    margin: 0;
+    padding: 4rpx 14rpx;
+    border: 1rpx solid #ead7cb;
+    border-radius: 18rpx;
+    background: #fffaf6;
+    color: #71362b;
+    font-size: 24rpx;
+    line-height: 1.8;
+}
+
+button.option-btn::after {
+    border: 0;
+}
+
+button.option-btn.option-active {
+    border-color: #c0392b;
+    background: #fbedeb;
+}
+
+button.option-btn[disabled] {
+    opacity: 0.55;
+}
+
+.practice-loop-active {
+    padding: 5rpx 12rpx;
+    border-radius: 20rpx;
+    background: #fff0d8;
+    color: #784821;
+}
+
 button.reset-measure-btn {
     width: auto;
     margin: 0;
