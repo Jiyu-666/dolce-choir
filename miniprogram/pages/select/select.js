@@ -1,6 +1,8 @@
 const app = getApp();
 const { SONGS } = require('../../data/songs.js');
-const { listSongs } = require('../../utils/songstore.js');
+const { listSongs, getSong } = require('../../utils/songstore.js');
+const cloudLibrary = require('../../utils/cloud-library.js');
+const defaultBranding = require('../../config/branding.js');
 
 const DEFAULT_SELECT_ZH = {
     title: '选择曲目与声部',
@@ -82,6 +84,7 @@ function resolveSelectBranding() {
     } else {
         select.parts = rawSelect.parts || DEFAULT_SELECT_ZH.parts;
     }
+    select.cloud = en ? rawEnSelect.cloud || defaultBranding.en.select.cloud : rawSelect.cloud || defaultBranding.select.cloud;
     return { ...raw, select };
 }
 
@@ -94,6 +97,12 @@ Page({
         selectedSongId: '',
         selectedPartId: '',
         notice: '',
+        cloudOpen: false,
+        cloudBusy: false,
+        cloudLoaded: false,
+        cloudNotice: '',
+        curatedScores: [],
+        cloudBackups: [],
     },
 
     onLoad(options) {
@@ -142,7 +151,7 @@ Page({
                 );
                 const pending = !m.mapping || stale || unconfirmed;
                 const cloudDraft = meta.reviewStatus === 'draft';
-                const isDraft = cloudDraft && !!m.mapping && !stale;
+                const isDraft = cloudDraft && !stale;
                 const bpmText = meta.bpmDefault !== undefined ? meta.bpmDefault : 90;
                 return {
                     id: m.id,
@@ -177,6 +186,80 @@ Page({
         wx.navigateTo({ url: '/pages/omr/omr' });
     },
 
+    handleToggleCloudPanel() {
+        const cloudOpen = !this.data.cloudOpen;
+        this.setData({ cloudOpen });
+        if (cloudOpen && !this.data.cloudLoaded) return this.handleRefreshCloudLibrary();
+    },
+
+    async handleRefreshCloudLibrary() {
+        if (this.data.cloudBusy) return;
+        const text = this.data.branding.select.cloud;
+        this.setData({ cloudBusy: true, cloudNotice: '' });
+        const [curated, personal] = await Promise.allSettled([cloudLibrary.listCuratedScores(), cloudLibrary.listCloudUserScores()]);
+        this.setData({
+            cloudBusy: false,
+            cloudLoaded: curated.status === 'fulfilled' && personal.status === 'fulfilled',
+            cloudNotice: curated.status === 'rejected' || personal.status === 'rejected' ? text.offline : '',
+            curatedScores: curated.status === 'fulfilled' ? curated.value.map((item) => ({
+                ...item, displayTitle: isEnglishLocale() ? item.titleEn || item.title : item.title,
+            })) : this.data.curatedScores,
+            cloudBackups: personal.status === 'fulfilled' ? personal.value : this.data.cloudBackups,
+        });
+    },
+
+    async runCloudAction(work, successKey, refreshBackups = false) {
+        if (this.data.cloudBusy) return;
+        const text = this.data.branding.select.cloud;
+        this.setData({ cloudBusy: true, cloudNotice: '' });
+        try {
+            const result = await work();
+            const model = result?.model || result;
+            if (model?.id) {
+                this.requestedSongId = model.id;
+                this.onShow();
+            }
+            this.setData({ cloudNotice: text[result?.restoredAsCopy ? 'restoredCopy' : successKey] });
+            if (refreshBackups) {
+                try { this.setData({ cloudBackups: await cloudLibrary.listCloudUserScores() }); } catch (_) {
+                    this.setData({ cloudNotice: text[successKey] + ' ' + text.offline });
+                }
+            }
+        } catch (error) {
+            const message = {
+                LIBRARY_AUDIO_FORBIDDEN: text.audioForbidden,
+                LIBRARY_SCORE_TOO_LARGE: text.tooLarge,
+                LIBRARY_COLLECTION_MISSING: text.collectionMissing,
+                LIBRARY_INVALID_SCORE: text.invalid,
+                LIBRARY_INVALID_XML: text.invalid,
+                LIBRARY_REVISION_MISMATCH: text.invalid,
+            }[error?.code] || text.offline;
+            this.setData({ cloudNotice: message });
+        } finally {
+            this.setData({ cloudBusy: false });
+        }
+    },
+
+    handleDownloadCurated(event) {
+        const item = this.data.curatedScores.find(({ id }) => id === event.currentTarget.dataset.id);
+        if (item) return this.runCloudAction(() => cloudLibrary.downloadCuratedScore(item), 'downloaded');
+    },
+
+    handleRestoreCloudScore(event) {
+        const id = event.currentTarget.dataset.id;
+        return this.runCloudAction(() => cloudLibrary.restoreCloudUserScore(id), 'restored');
+    },
+
+    handleDeleteCloudScore(event) {
+        const id = event.currentTarget.dataset.id;
+        return this.runCloudAction(() => cloudLibrary.deleteCloudUserScore(id), 'deleted', true);
+    },
+
+    handleSyncCloudScore(event) {
+        const model = getSong(event.currentTarget.dataset.id);
+        if (model) return this.runCloudAction(() => cloudLibrary.syncLocalScoreToCloud(model), 'synced', true);
+    },
+
     handleReviewParts(event) {
         wx.navigateTo({ url: '/pages/mapping/mapping?id=' + encodeURIComponent(event.currentTarget.dataset.id) });
     },
@@ -207,7 +290,7 @@ Page({
             this.setData({ notice: selectText.ambiguityBlocked });
             return;
         }
-        if (imported && (imported.pending || imported.cloudDraft) && !imported.isDraft) {
+        if (imported && ((imported.pending || imported.cloudDraft) && !imported.isDraft || imported.isDraft && !getSong(imported.id)?.mapping)) {
             // 未确认声部：先去映射页
             wx.navigateTo({ url: '/pages/mapping/mapping?id=' + selectedSongId });
             return;

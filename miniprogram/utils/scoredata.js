@@ -40,21 +40,34 @@ function isUnconfirmedUnisonDraft(model) {
 }
 
 function assertConfirmedScoreModel(model) {
-  if (model.hasAmbiguity || (model.meta && model.meta.hasAmbiguity)) {
+  if (model.hasAmbiguity || model.meta?.hasAmbiguity) {
     throw tagged('SCORE_AMBIGUITY_REQUIRED', '这首导入曲仍存在未解决的声部/记谱歧义，请先完成校对确认');
   }
-  if (!model.mapping || model.meta?.reviewStatus === 'draft' || isUnconfirmedUnisonDraft(model)) {
+  const bindings = model.mapping?.bindings;
+  if (model.mapping && model.mapping.revision !== model.revision) {
+    throw tagged('SCORE_MAPPING_REQUIRED', '声部映射无效：revision');
+  }
+  if (!Array.isArray(bindings) || bindings.length !== ROLES.length ||
+      !ROLES.every((role) => bindings.some((binding) => binding?.role === role && binding.confirmed === true)) ||
+      model.meta?.reviewStatus === 'draft') {
     throw tagged('SCORE_MAPPING_REQUIRED', '这首导入曲尚未确认声部分配');
+  }
+  if ((model.meta?.lowConfidenceCount ?? 0) !== 0 || model.meta?.reviewItems?.some((item) => item?.resolved !== true)) {
+    throw tagged('SCORE_AMBIGUITY_REQUIRED', '这首导入曲仍存在未解决的声部/记谱歧义，请先完成校对确认');
   }
 }
 
 function scoreReview(model, options) {
-  const isDraft = options?.allowDraft === true && !!model.mapping;
+  const unmappedPreview = options?.allowUnmappedDraft === true && model.meta?.reviewStatus === 'draft';
+  const isDraft = options?.allowDraft === true && (!!model.mapping || unmappedPreview);
   if (!isDraft) assertConfirmedScoreModel(model);
-  const bindings = model.mapping.bindings;
-  const choirReady = !isDraft || (!isUnconfirmedUnisonDraft(model) && (!Array.isArray(bindings) || bindings.length >= ROLES.length));
-  if (!choirReady && (model.mapping.revision !== model.revision || model.mapping.version !== 1)) {
+  const bindings = model.mapping?.bindings;
+  let choirReady = !isDraft || (!isUnconfirmedUnisonDraft(model) && bindings?.length === ROLES.length);
+  if (isDraft && model.mapping && (model.mapping.revision !== model.revision || model.mapping.version !== 1)) {
     throw tagged('SCORE_MAPPING_REQUIRED', '声部映射无效：revision');
+  }
+  if (isDraft && choirReady) {
+    try { derivedDocOf(model, { allowDraft: true }); } catch (_) { choirReady = false; }
   }
   const pianoPartIds = pianoPartIdsOf(model);
   return {
@@ -75,13 +88,13 @@ function scoreReview(model, options) {
  * @param songId 内置曲 id 或 'imp-' 前缀的导入曲 id；空则取第一首内置曲
  * @param options { speed, solfegeMode } 速度倍率与简谱唱名模式
  */
-function buildScoreData(songId, options) {
+function buildScoreData(songId, options, candidate) {
   const rawSpeed = options && options.speed !== undefined ? Number(options.speed) : 1;
   if (!Number.isFinite(rawSpeed) || rawSpeed < 0.25 || rawSpeed > 3) {
     throw tagged('SCORE_INVALID_SPEED', '速度倍率必须在 0.25 至 3.0 之间');
   }
   const speed = rawSpeed;
-  const model = loadScoreRecord(songId);
+  const model = candidate || loadScoreRecord(songId);
   const review = scoreReview(model, options);
   const sourceParts = sourceDocOf(model).songs[0].parts;
   const measureNumbers = Array.from({ length: model.meta.measureCount }, (_, index) =>
@@ -206,9 +219,9 @@ function appendPiano(derivedDoc, sourceSong, sourcePianoIds) {
  * @param songId 内置曲或导入曲 id
  * @param options { partScope?: 'choir' | 'source', solfegeMode?: 'movable' | 'fixed' }
  */
-function buildFullScoreSource(songId, options) {
+function buildFullScoreSource(songId, options, candidate) {
   const opts = options || {};
-  const model = loadScoreRecord(songId);
+  const model = candidate || loadScoreRecord(songId);
   const review = scoreReview(model, opts);
   let sourceDoc = sourceDocOf(model);
   let derivedDoc = null;

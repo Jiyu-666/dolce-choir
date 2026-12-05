@@ -69,13 +69,13 @@ function carryKey(carry) {
 
 function modelFromResult(result, title) {
   if (typeof result?.xml !== 'string') throw failure('OMR_RESULT_INVALID', '云端识谱结果缺少 MusicXML');
-  const model = songFromMusicXml(result.xml, { source: 'omr', fallbackTitle: title });
   const review = result.reviewMeta || {};
+  const model = songFromMusicXml(result.xml, { source: 'omr', fallbackTitle: title, allowTempoReview: true });
   const mapping = result.draftMapping || null;
   if (mapping && (mapping.revision !== model.revision || !Array.isArray(mapping.bindings))) {
     throw failure('OMR_RESULT_INVALID', '云端声部映射与谱面修订不一致');
   }
-  const reviewItems = Array.isArray(review.items) ? review.items : [];
+  const reviewItems = Array.isArray(review.items) ? review.items : (result.ambiguities || []);
   const lowConfidenceCount = Math.max(review.lowConfidenceCount || 0, reviewItems.filter((item) => !item.resolved).length);
   return {
     ...model,
@@ -89,6 +89,20 @@ function modelFromResult(result, title) {
       lowConfidenceCount,
       reviewItems,
     },
+  };
+}
+
+function extractOmrSidecar(result, model, sourcePdfPath = '') {
+  const review = result.reviewMeta || {};
+  const reviewItems = model.meta?.reviewItems ?? review.items ?? result.ambiguities ?? [];
+  const count = model.meta?.lowConfidenceCount ?? Math.max(review.lowConfidenceCount || 0,
+    reviewItems.filter((item) => !item.resolved).length);
+  return {
+    songId: model.id, revision: model.revision, engine: review.engine,
+    confirmed: count === 0, hasAmbiguity: count > 0, mappingConfirmed: false,
+    pageCount: result.pageCount || 0, pageMetas: result.pageMetas || [],
+    noteBoxes: result.noteBoxes || {}, markBoxes: result.markBoxes || {},
+    ambiguities: reviewItems, pianoPartIds: model.meta?.pianoPartIds ?? review.pianoPartIds ?? [], sourcePdfPath,
   };
 }
 
@@ -213,7 +227,13 @@ async function runCloudPdfOmr({ filePath, title, onProgress, signal, cloudApi })
     progress('unpack', result.pageCount, result.pageCount);
     const payload = await unpackCloudResult(result, cloud);
     ensureActive(signal);
-    model = modelFromResult(payload, title);
+    const score = modelFromResult(payload, title);
+    const pageCount = payload.pageCount ?? result.pageCount;
+    model = {
+      ...score, model: score, pageCount, mode: payload.mode ?? result.mode,
+      stats: payload.stats, parts: payload.parts, reviewMeta: payload.reviewMeta,
+      omrSidecar: extractOmrSidecar({ ...payload, pageCount }, score),
+    };
     delivered = true;
   } finally {
     if (!delivered) for (const id of temporary) cleanupFileIDs.add(id);
@@ -234,4 +254,4 @@ async function runCloudPdfOmr({ filePath, title, onProgress, signal, cloudApi })
   return model;
 }
 
-module.exports = { CLOUD_ENV_ID, isCloudOmrAvailable, unpackCloudResult, runCloudPdfOmr };
+module.exports = { CLOUD_ENV_ID, isCloudOmrAvailable, unpackCloudResult, runCloudPdfOmr, extractOmrSidecar };

@@ -1,0 +1,8 @@
+{
+  "name": "score-library",
+  "private": true,
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}

@@ -120,7 +120,7 @@ Page({
             pdfPages: [], pdfKey: '', pdfTotalCount: 0, pdfTruncated: false,
         });
         try {
-            const model = await runCloudPdfOmr({
+            const { model, mode, omrSidecar } = await runCloudPdfOmr({
                 filePath: file.path,
                 title: (file.name || '').replace(/\.pdf$/i, ''),
                 signal: job.signal,
@@ -134,14 +134,33 @@ Page({
             const previous = getSong(model.id);
             const alreadyConfirmed = previous?.revision === model.revision
                 && !previous.hasAmbiguity && !previous.meta?.hasAmbiguity && previous.meta?.reviewStatus !== 'draft'
+                && (previous.meta?.lowConfidenceCount ?? 0) === 0
                 && previous.mapping?.revision === model.revision && previous.mapping?.bindings?.length === 4
                 && previous.mapping.bindings.every((binding) => binding.confirmed === true);
-            if (!alreadyConfirmed) putSong(model);
+            const previousOmr = omrstore.getOmr(model.id).data;
+            const cachedPath = omrstore.cacheSourcePdf(file, model.id);
+            const changedPdf = cachedPath !== (previousOmr?.sourcePdfPath || '');
+            const previouslyEdited = previous && previous.revision !== model.revision && (!cachedPath || !changedPdf);
+            if (previouslyEdited) {
+                if (!cachedPath && previousOmr?.revision === previous.revision && previousOmr.sourcePdfPath) {
+                    putSong(previous, { ...previousOmr, sourcePdfPath: '' });
+                }
+            } else {
+                try {
+                    const sidecar = { ...omrSidecar, mode, sourcePdfPath: cachedPath };
+                    if (alreadyConfirmed) {
+                        putSong(previous, { ...sidecar, confirmed: true, mappingConfirmed: true,
+                            hasAmbiguity: false, ambiguities: previous.meta?.reviewItems || [] });
+                    } else putSong(model, sidecar);
+                } catch (error) {
+                    if (changedPdf && cachedPath) omrstore.removeSourcePdf(cachedPath);
+                    throw error;
+                }
+            }
             this.setData({ busy: false, cloudBusy: false, stageText: '' });
             const id = encodeURIComponent(model.id);
-            wx.redirectTo({ url: !alreadyConfirmed && !model.mapping
-                ? '/pages/mapping/mapping?id=' + id
-                : '/pages/scoreview/scoreview?songId=' + id + (alreadyConfirmed ? '' : '&draft=1') });
+            const isDraft = previouslyEdited ? previous.meta?.reviewStatus === 'draft' : !alreadyConfirmed;
+            wx.redirectTo({ url: '/pages/scoreview/scoreview?songId=' + id + (isDraft ? '&draft=1' : '') });
         } catch (_) {
             if (this.cloudJob !== job) return;
             this.setData({ cloudBusy: false, cloudNotice: text.cloudFallback });

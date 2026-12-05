@@ -14,7 +14,7 @@
  *   meta      { measureCount, beats, beatType, bpmDefault, partCount }
  */
 
-const { loadScoreDoc } = require('../vendor/score.js');
+const { loadScoreDoc, tempoConflictsOfDoc } = require('../vendor/score.js');
 const { enumerateLanes, ROLES, tempoEventsOfDoc } = require('../vendor/performance.js');
 const { sha256Text } = require('./sha256.js');
 
@@ -51,7 +51,8 @@ function songFromMusicXml(xmlText, options) {
   const revision = sha256Text(xmlText);
   const lanes = enumerateLanes(doc);
   const time = song.time || { beats: 4, beatType: 4 };
-  const { bpm, assumed } = initialBpm(doc);
+  const { bpm, assumed } = opts.allowTempoReview && tempoConflictsOfDoc(song).length
+    ? { bpm: DEFAULT_ASSUMED_BPM, assumed: true } : initialBpm(doc);
   const measureCount = Math.max(0, ...song.parts.map((p) => p.measures.length));
   return {
     id: 'imp-' + revision.slice(0, 12),

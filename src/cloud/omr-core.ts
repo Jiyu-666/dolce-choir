@@ -4,8 +4,10 @@ import type { RgbaImage } from "../omrkit/decode";
 import { decodeImage } from "../omrkit/decode.node";
 import { pageImageOps } from "../omrkit/pdf";
 import type { ScoreDoc } from "../model/doc";
+import { surfaceOf } from "../model/xmlsurface";
+import { tempoConflictsOfDoc } from "../model/playdoc";
 import { openNodePdf, pdfJpegDecoder } from "../omrkit/pdf.node";
-import { createDefaultLookup, createOmrReviewSession } from "../omr/wechat_bridge";
+import { createDefaultLookup, createOmrReviewSession, type OmrAmbiguity } from "../omr/wechat_bridge";
 import { OutlineGlyphLookup } from "../outlineomr/glyphs";
 import { isOutlinedStaffPdf, recognizeOutlinedDoc, type OutlinedPdfResult } from "../outlineomr/song";
 import { pageImageOf, rasterizeImage } from "../rasteromr/rasterpage";
@@ -24,6 +26,7 @@ export type PdfMode = VectorMode | "scanned";
 type NodePdf = Awaited<ReturnType<typeof openNodePdf>>;
 type JpegDecoder = (bytes: Uint8Array) => Promise<RgbaImage>;
 type ReviewResult = Parameters<typeof createOmrReviewSession>[0];
+type LocatedAmbiguity = OmrAmbiguity & { measureIndex?: number; measureNumber?: string; noteIds?: string[]; markIds?: string[] };
 
 export interface OmrCoreDependencies {
   openPdf?: typeof openNodePdf;
@@ -165,7 +168,45 @@ function reviewOutput<Mode extends PdfMode>(result: ReviewResult, mode: Mode, pa
   const draftMapping = draftMappingOf(state.doc, revision);
   const { pianoPartIds } = draftMapping;
   const sourcePage = (page: number): number => (result.pages[page]?.pn ?? page + 1) - 1;
-  const ambiguities = state.ambiguities.map((item) => item.page === undefined ? item : { ...item, page: sourcePage(item.page) });
+  const song = state.doc.songs[0]!;
+  const ambiguities = state.ambiguities.flatMap<LocatedAmbiguity>((item) => {
+    if (item.kind === "tempo-conflict") {
+      return tempoConflictsOfDoc(song).map(([first], index) => ({
+        ...item, id: index ? item.id + ":" + index : item.id,
+        measure: first!.measure, measureIndex: first!.measure, beat: first!.beat, partId: first!.partId,
+        message: `第 ${first!.measure + 1} 小节第 ${first!.beat + 1} 拍存在冲突速度标记`,
+      }));
+    }
+    const measure = item.measure === undefined ? undefined
+      : song.parts.find((part) => part.id === item.partId)?.measures[item.measure];
+    const mark = item.markIndex === undefined ? undefined : song.marks[item.markIndex];
+    const markIds = mark ? ["start", "stop"].map((slot) => surfaceOf(mark, slot)?.getAttribute("id"))
+      .filter((id): id is string => !!id) : [];
+    const noteIds = measure?.elements.flatMap((element, index) =>
+      element.kind === "chord" && (item.entry === undefined || index === item.entry)
+        ? element.notes.map((note) => surfaceOf(note)?.getAttribute("id")).filter((id): id is string => !!id) : []) ?? [];
+    return [{
+      ...item, page: item.page === undefined ? undefined : sourcePage(item.page),
+      measureIndex: item.measure, measureNumber: measure?.number,
+      ...(noteIds.length ? { noteIds } : {}), ...(markIds.length ? { markIds } : {}),
+    }];
+  });
+  const boxesByPage = new Map<number, { right: number; bottom: number }>();
+  for (const { page, box } of [...result.noteBoxes.values(), ...result.markBoxes.values()]) {
+    const extent = boxesByPage.get(page) ?? { right: 1, bottom: 1 };
+    if (Number.isFinite(box.right)) extent.right = Math.max(extent.right, box.right);
+    if (Number.isFinite(box.bottom)) extent.bottom = Math.max(extent.bottom, box.bottom);
+    boxesByPage.set(page, extent);
+  }
+  const pageMetas = result.pages.map(({ pn, result: { page } }, index) => {
+    const pageIndex = sourcePage(index);
+    const dimension = (size: number, edge: "right" | "bottom") => Number.isFinite(size) && size > 0
+      ? size : boxesByPage.get(index)?.[edge] ?? 1;
+    return { pageIndex, pageNumber: pn ?? pageIndex + 1,
+      ...(mode === "scanned" && { width: page.width, height: page.height }),
+      pageWidth: dimension(page.sizePt?.w ?? page.width, "right"),
+      pageHeight: dimension(page.sizePt?.h ?? page.height, "bottom") };
+  });
   for (const [id, box] of result.noteBoxes) state.noteBoxes[id] = { ...box, page: sourcePage(box.page) };
   for (const [id, box] of result.markBoxes) state.markBoxes[id] = { ...box, page: sourcePage(box.page) };
   const engine = mode === "vector" ? "staffomr" : mode === "outlined" ? "outlineomr" : "rasteromr";
@@ -175,7 +216,7 @@ function reviewOutput<Mode extends PdfMode>(result: ReviewResult, mode: Mode, pa
       const isPiano = pianoPartIds.includes(part.partId);
       return { ...part, isPiano, hint: isPiano ? "piano" : "vocal" };
     }),
-    ambiguities, noteBoxes: state.noteBoxes, markBoxes: state.markBoxes,
+    ambiguities, noteBoxes: state.noteBoxes, markBoxes: state.markBoxes, pageMetas,
     reviewMeta: {
       status: "draft" as const, engine, items: ambiguities, pianoPartIds,
       lowConfidenceCount: ambiguities.filter((item) => !item.resolved).length,

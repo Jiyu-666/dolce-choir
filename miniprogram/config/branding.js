@@ -58,6 +58,16 @@ module.exports = {
     aboutButton: '关于与开源许可',
   },
   select: {
+    cloud: {
+      title: '云端曲库与同步', browse: '浏览云端曲库 / 云同步', refresh: '刷新', hide: '收起',
+      curated: '精选合唱谱', backups: '我的云备份', download: '导入到本地', restore: '恢复到本地',
+      delete: '删除云备份', sync: '同步云端', synced: '已备份到云端。', restored: '已恢复到本地。',
+      restoredCopy: '检测到本地已有不同版本，已作为副本恢复，未覆盖本地乐谱',
+      downloaded: '已导入到本地。', deleted: '云备份已删除。', empty: '暂无云备份。',
+      offline: '暂时无法连接云端，仍可使用本地曲谱。', loading: '正在连接云端…',
+      audioForbidden: '曲谱备份不能包含录音或音频数据。', tooLarge: '曲谱或校对记录超出备份大小限制。',
+      collectionMissing: '云备份尚未配置，请联系管理员。', invalid: '云端曲谱未通过校验。',
+    },
     title: '选择曲目与声部',
     songSection: '曲目',
     importedSection: '导入的曲目',
@@ -361,6 +371,16 @@ module.exports = {
       aboutButton: 'About and licenses',
     },
     select: {
+      cloud: {
+        title: 'Cloud Library & Sync', browse: 'Browse library / Sync', refresh: 'Refresh', hide: 'Collapse',
+        curated: 'Curated choir scores', backups: 'My cloud backups', download: 'Import locally', restore: 'Restore locally',
+        delete: 'Delete backup', sync: 'Back up to cloud', synced: 'Score backed up.', restored: 'Score restored locally.',
+        restoredCopy: 'A different local revision exists. The backup was restored as a copy.',
+        downloaded: 'Score imported locally.', deleted: 'Cloud backup deleted.', empty: 'No cloud backups yet.',
+        offline: 'The cloud is temporarily unavailable. Local scores are still available.', loading: 'Connecting to the cloud…',
+        audioForbidden: 'Score backups cannot contain recordings or audio data.', tooLarge: 'This score or its review data exceeds the backup size limit.',
+        collectionMissing: 'Cloud backups are unavailable until an administrator sets up the collection.', invalid: 'The cloud score could not be verified.',
+      },
       title: 'Select Song & Part',
       songSection: 'Songs',
       importedSection: 'Imported Scores',

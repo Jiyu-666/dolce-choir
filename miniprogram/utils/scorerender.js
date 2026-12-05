@@ -576,6 +576,28 @@ function renderVisibleFull(ctx, fullLayout, scrollTop, viewportHeight, options) 
       })
     : { lines: 0, paths: 0, smuflGlyphs: 0, texts: 0, systemsDrawn: 0, systemsSkipped: 0 };
 
+  if (page && opts.uncertainMeasures) {
+    const uncertain = opts.uncertainMeasures instanceof Set ? opts.uncertainMeasures : new Set(opts.uncertainMeasures);
+    const scale = width / page.widthPt;
+    for (const target of fullLayout.measureHitTargets?.[pageIndex] || []) {
+      const y = target.yPt * scale;
+      const h = target.hPt * scale;
+      if (!uncertain.has(target.measureIndex) || y + h < top || y > top + viewportHeight) continue;
+      const x = target.xPt * scale, w = target.wPt * scale;
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, y, w, h);
+      const badgeX = x + Math.max(1, w - 17);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(badgeX, y + 2, 15, 15);
+      ctx.fillStyle = '#92400e';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', badgeX + 7.5, y + 9.5);
+    }
+  }
+
   ctx.restore();
   return {
     pageNo: page ? page.pageNo : 0,

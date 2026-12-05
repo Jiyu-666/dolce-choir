@@ -50,7 +50,7 @@ import { IdGen, SOURCE_ID_PREFIX, emptyDoc, emptySong } from "./helpers";
 import { assignDegrees } from "./jianpu";
 import { addMeta } from "./metakeys";
 import { child, childText, children } from "../score/xmldom";
-import { XmlError, parseXml, type XmlEl } from "../score/xmltree";
+import { h, XmlError, parseXml, type XmlEl } from "../score/xmltree";
 import { bindSurface, splitFaceName } from "./xmlsurface";
 import { ModelError, msg } from "./msg";
 
@@ -899,6 +899,53 @@ export function loadScoreDoc(xmlText: string): ScoreDoc {
 /** 建好的 MusicXML 树（`score/xmltree.ts`）→ `ScoreDoc`，表层绑在树上。五线谱识别建树后走这里、再经 `toxml.ts` 写出文本
  *（`staffomr/toxml.ts`），读法与读文件同一份。 */
 export function scoreDocFromXml(root: XmlEl): ScoreDoc {
+  if (root.tagName === "score-timewise") {
+    // Transpose the measure/part nesting before applying the shared MusicXML reader.
+    const partwise = h("score-partwise", Object.fromEntries(root.attributes.map(({ name, value }) => [name, value])));
+    partwise.start = root.start;
+    partwise.end = root.end;
+    const parts = new Map<string, XmlEl>();
+    const partList = child(root, "part-list");
+    for (const declared of partList ? children(partList, "score-part") : []) {
+      const id = declared.getAttribute("id");
+      if (!id || parts.has(id)) throw new Error("Invalid timewise measure: expected one entry for every declared part.");
+      parts.set(id, h("part", { id }));
+    }
+    const cloneWithOffsets = (element: XmlEl): XmlEl => {
+      const copy = element.cloneNode();
+      const pending = [{ source: element, target: copy }];
+      while (pending.length) {
+        const { source, target } = pending.pop()!;
+        target.start = source.start;
+        target.end = source.end;
+        source.children.forEach((node, index) => pending.push({ source: node, target: target.children[index] }));
+      }
+      return copy;
+    };
+    for (const element of root.children) {
+      if (element.tagName !== "measure") {
+        partwise.appendChild(cloneWithOffsets(element));
+        continue;
+      }
+      const invalidMeasure = `Invalid timewise measure ${element.getAttribute("number") ?? ""}: expected one entry for every declared part.`;
+      const seen = new Set<string>();
+      for (const timewisePart of children(element, "part")) {
+        const id = timewisePart.getAttribute("id") ?? "";
+        const part = parts.get(id);
+        if (!part || seen.has(id)) throw new Error(invalidMeasure);
+        seen.add(id);
+        const measure = h("measure", Object.fromEntries(element.attributes.map(({ name, value }) => [name, value])));
+        const copy = cloneWithOffsets(timewisePart);
+        measure.start = copy.start;
+        measure.end = copy.end;
+        for (const node of [...copy.childNodes]) measure.appendChild(node);
+        part.appendChild(measure);
+      }
+      if (!parts.size || seen.size !== parts.size) throw new Error(invalidMeasure);
+    }
+    for (const part of parts.values()) partwise.appendChild(part);
+    root = partwise;
+  }
   const doc = emptyDoc("musicxml");
   const song: Song = emptySong();
   bindSurface(song, root);

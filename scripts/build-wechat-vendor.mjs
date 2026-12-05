@@ -11,7 +11,7 @@
  */
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync, mkdirSync, statSync, realpathSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, statSync, realpathSync, copyFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,6 +96,13 @@ export async function buildWechatVendor({ mainOnly = false, genSmufl = false } =
   console.log("vendor/manifest.json written");
 
   if (!mainOnly) {
+    // The cloud function deploys independently of the Mini Program package.
+    const libraryLib = path.join(ROOT, "cloudfunctions/score-library/lib");
+    mkdirSync(libraryLib, { recursive: true });
+    copyFileSync(path.join(OUT, "score.js"), path.join(libraryLib, "score.cjs"));
+    copyFileSync(path.join(OUT, "performance.js"), path.join(libraryLib, "performance.cjs"));
+    copyFileSync(path.join(ROOT, "miniprogram/utils/library-payload.js"), path.join(libraryLib, "library-payload.js"));
+    writeFileSync(path.join(libraryLib, "demo-scores.json"), JSON.stringify(catalog) + "\n");
     await buildOmrSubpackage();
     await buildScoreSubpackage({ genSmufl });
   }

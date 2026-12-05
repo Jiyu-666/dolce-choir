@@ -39,6 +39,8 @@
             <text class="option-blocked" wx:elif="{{item.ambiguous && !item.cloudDraft}}">{{branding.select.ambiguityBadge}}</text>
             <text class="option-pending" wx:elif="{{item.pending}}">{{branding.select.pendingMapping}}</text>
             <text class="option-check" wx:elif="{{selectedSongId === item.id}}">✓</text>
+            <button wx:if="{{cloudOpen}}" size="mini" class="btn-secondary cloud-btn" data-id="{{item.id}}"
+                disabled="{{cloudBusy}}" catchtap="handleSyncCloudScore">{{branding.select.cloud.sync}}</button>
         </view>
     </block>
 
@@ -47,6 +49,38 @@
         <button class="btn-secondary import-btn" bindtap="handleOmr">{{branding.select.omrEntry}}</button>
     </view>
     <button class="btn-secondary score-btn" bindtap="handleScore" disabled="{{!selectedSongId}}">{{branding.select.scoreEntry}}</button>
+
+    <view class="card cloud-library">
+        <view class="cloud-heading">
+            <text class="option-title">{{branding.select.cloud.title}}</text>
+            <button size="mini" class="btn-secondary cloud-btn" bindtap="handleToggleCloudPanel">
+                {{cloudOpen ? branding.select.cloud.hide : branding.select.cloud.browse}}
+            </button>
+        </view>
+        <view wx:if="{{cloudOpen}}">
+            <view class="cloud-heading cloud-subheading">
+                <text>{{branding.select.cloud.curated}}</text>
+                <button size="mini" class="btn-secondary cloud-btn" disabled="{{cloudBusy}}" bindtap="handleRefreshCloudLibrary">{{branding.select.cloud.refresh}}</button>
+            </view>
+            <view wx:if="{{cloudBusy}}" class="option-sub">{{branding.select.cloud.loading}}</view>
+            <view wx:if="{{cloudNotice}}" class="notice">{{cloudNotice}}</view>
+            <view wx:for="{{curatedScores}}" wx:key="id" class="cloud-row">
+                <view class="option-main">
+                    <text class="option-title">{{item.displayTitle}}</text>
+                    <text class="option-sub">{{item.composer}} · {{item.voicing}}</text>
+                </view>
+                <button size="mini" class="btn-secondary cloud-btn" data-id="{{item.id}}" disabled="{{cloudBusy}}" bindtap="handleDownloadCurated">{{branding.select.cloud.download}}</button>
+            </view>
+            <text class="cloud-subheading">{{branding.select.cloud.backups}}</text>
+            <view wx:if="{{cloudLoaded && !cloudBackups.length}}" class="option-sub">{{branding.select.cloud.empty}}</view>
+            <view wx:for="{{cloudBackups}}" wx:key="localId" class="cloud-row cloud-backup">
+                <text class="option-title">{{item.title}}</text>
+                <text wx:if="{{item.reviewStatus === 'draft'}}" class="option-pending">{{branding.select.draftBadge}}</text>
+                <button size="mini" class="btn-secondary cloud-btn" data-id="{{item.localId}}" disabled="{{cloudBusy}}" bindtap="handleRestoreCloudScore">{{branding.select.cloud.restore}}</button>
+                <button size="mini" class="btn-secondary cloud-btn" data-id="{{item.localId}}" disabled="{{cloudBusy}}" bindtap="handleDeleteCloudScore">{{branding.select.cloud.delete}}</button>
+            </view>
+        </view>
+    </view>
 
     <view class="section-label">{{branding.select.partSection}}</view>
     <view class="part-grid">

@@ -294,3 +294,59 @@ Node v22.22.1 使用 `npm_config_cache=/data/projects/miniprograms/.npm-cache`�
 | `npm run verify --prefix miniprogram` | 383 项通过，0 失败，1 项微信开发者工具 CLI 缺失警告。详见 [LOCAL-CHECK.md](LOCAL-CHECK.md)。 |
 
 `git diff --check` 通过，HEAD 与索引保持开工时的状态。`miniprogram/project.config.json` 与开工前逐字节一致，SHA-256 为 `4e2656c9f472e4d7ce79128fcc558dd956aa3851b354f818c256fc214c121b73`。下一步为微信开发者工具原生编译及真机录音、循环试听和滚动验收。
+
+## 2026-12-05 里程碑 4 · 原 PDF 秒速改与云端曲库（已验证）
+
+- 输入为 `f51fb10bfe75165b7f3d567aee22c445bdc0c15f`。输出为本地未提交工作树，包含云端 OMR 产物、微信 vendor、谱面和选曲页、曲库云函数和两组新回归。
+- PDF 识谱保留原页号、几何、音符和记号框及疑点定位。小程序按需缓存不超过 15 MiB 的原 PDF。原图可定位时只绘制疑点附近的裁切片段，其他场景即时绘制谱表上下文。删除本地曲目或溯源记录同时清理所属 PDF。
+- 小节轮廓和气泡共用源谱定位。半音、和弦选音和速度修改通过既有 MusicXML 树与 `ScoreDoc` 重新解析核验，更新 SHA-256 修订并联动记录。单项确认保持 XML 修订。草稿保留谱面和可用的试听，PDF 导出、打开、分享均需复核计数归零及当前修订的 SATB 确认。
+- 选曲页只在点击云端入口后初始化云环境。公开曲库支持内置的《圣体颂》《茉莉花》和八小节《欢乐颂》SATB 加钢琴编配。个人备份、恢复和删除使用云函数上下文的 OPENID，客户端与云函数均拒绝麦克风及音频载荷。云端字段和权限见 [CLOUD-LIBRARY-SCHEMA.md](CLOUD-LIBRARY-SCHEMA.md)。
+
+N522 上使用 Node v22.22.1、`export npm_config_cache=/data/projects/miniprograms/.npm-cache` 串行执行全部门禁。两项云函数测试使用真实的 `/data/projects/miniprograms/.tmp/node-v16.13.2-linux-x64/bin/node`。
+
+| 命令 | 实测结果 |
+| --- | --- |
+| `npm run build:cloud-omr` | 退出 0，`omr-pdf` 部署目录未压缩共 6,500,778 字节。 |
+| `node scripts/build-wechat-vendor.mjs` | 退出 0，主包 vendor、两分包构建和曲库的独立云函数依赖生成成功。 |
+| `npm run typecheck` | 退出 0，`tsc --noEmit` 无诊断。 |
+| `npm test` | 退出 0，21 个文件，127/127 项通过。 |
+| `npm test --prefix miniprogram` | 退出 0，30/30 个文件通过。新里程碑文件内 7/7 项通过。 |
+| `node --test --test-concurrency=1 "tests/wechat/e2e/*.test.cjs"` | 退出 0，5/5 个文件通过，含 11 页扫描谱完整流程。 |
+| `node --test tests/cloud/omr-split-merge.test.mjs` | 退出 0，1/1 个文件通过，41.05 s。 |
+| `/data/projects/miniprograms/.tmp/node-v16.13.2-linux-x64/bin/node tests/cloud/omr-cloud-fn.node16.test.cjs --require-node16` | 退出 0，29,484.4 ms，栅格合并识别出 5 个声部、每声部 20 小节，CCITT G4 使用本地 WASM。 |
+| `/data/projects/miniprograms/.tmp/node-v16.13.2-linux-x64/bin/node tests/cloud/score-library.node16.test.cjs --require-node16` | 退出 0，验证曲库回退、5 声部 × 8 小节谱面、OPENID 隔离、文件大小限制和音频拒绝。 |
+| `npm run verify --prefix miniprogram` | 退出 0，421 项通过，0 项失败，1 项开发者工具 CLI 缺失警告。见 [LOCAL-CHECK.md](LOCAL-CHECK.md)。 |
+
+主包 1,719,743 字节（1.640075 MiB），OMR 分包 795,753 字节（0.758889 MiB），谱面分包 886,669 字节（0.845593 MiB），合计 3,402,165 字节（3.244557 MiB）。原有测试断言完整保留。`miniprogram/project.config.json` 与开工时的本地文件逐字节一致，SHA-256 为 `4e2656c9f472e4d7ce79128fcc558dd956aa3851b354f818c256fc214c121b73`。下一步为 CloudBase 部署验收及微信真机检查裁切显示、操作耗时和权限。
+
+## 2026-12-05 里程碑 4 · 独立代码审查修复（已验证）
+
+- 输入为 `f51fb10bfe75165b7f3d567aee22c445bdc0c15f` 加既有里程碑 4 工作树。交付为未暂存工作树。客户端、云函数、谱面编辑、原 PDF 缓存、生成产物、部署规则与两组回归均在本轮范围内。
+- 客户端和云函数使用严格的备份字段白名单。大谱使用一次性预留，核验实际字节后移至服务端私有路径，校验失败时清理暂存对象。备份由所有者专用云函数返回，删除前核对剩余引用。精选谱要求源修订、四个确认绑定和无矛盾的复核状态。支持两种 MusicXML 根结构。本地修订冲突默认另存副本。
+- 谱面先构建候选数据，再暂存旁路和提交。回滚失败时读取实际持久化状态。操作绑定疑点 ID 与弹窗代数。半音改动沿连音链传播，选同拍音保留事件记号，拍数疑点拒绝纯音高操作。快确认阻止推断的齐唱，速度编辑换算附点拍单位并重算谱首速度。修改使用原始 XML 树。
+- 裁图依据实际 PDF 页号、OCR 像素尺寸及图像绘制矩阵。不同内容的原 PDF 采用不同 SHA-256 文件名，提交成功后清理旧缓存。微信专项 17/17 项通过。曲库专项验证预留、清理、跨所有者隔离、引用检查、精选谱审查及锁文件。
+- 指定 npm 缓存缺少在线元数据且注册表网络受限。以同一 `wx-server-sdk ~2.6.3` 的本地锁定依赖树为输入，`npm install --package-lock-only --offline --prefix cloudfunctions/score-library` 与 `npm ci --dry-run --offline --prefix cloudfunctions/score-library` 均通过。后者解析 162 个依赖包。
+
+N522 使用 Node v22.22.1 及 `npm_config_cache=/data/projects/miniprograms/.npm-cache`。最终一轮十项命令串行执行，全部退出 0。
+
+| 命令 | 实测结果 |
+| --- | --- |
+| `npm run build:cloud-omr` | 未压缩部署目录 6,503,343 B。 |
+| `node scripts/build-wechat-vendor.mjs` | 主包 vendor、曲库云函数依赖和两个分包已生成。`layout.js` 350,915 B。 |
+| `npm run typecheck` | `tsc --noEmit` 无诊断。 |
+| `npm test` | 21 个文件，127/127 项通过。 |
+| `npm test --prefix miniprogram` | 30/30 个文件通过，0 失败，0 跳过，121.26 s。 |
+| `node --test --test-concurrency=1 "tests/wechat/e2e/*.test.cjs"` | 5/5 个文件通过，0 失败，0 跳过，397.95 s。 |
+| `node --test tests/cloud/omr-split-merge.test.mjs` | 1/1 个文件通过，41.27 s。 |
+| `/data/projects/miniprograms/.tmp/node-v16.13.2-linux-x64/bin/node tests/cloud/omr-cloud-fn.node16.test.cjs --require-node16` | 29,315.6 ms，合并得到 5 个声部 × 20 小节，CCITT G4 使用本地 WASM。 |
+| `/data/projects/miniprograms/.tmp/node-v16.13.2-linux-x64/bin/node tests/cloud/score-library.node16.test.cjs --require-node16` | 精选谱、严格数据校验、身份隔离、预留、清理、锁定依赖全部通过。 |
+| `npm run verify --prefix miniprogram` | 424 项通过，0 项失败，1 项微信开发者工具 CLI 缺失警告。[静态报告](LOCAL-CHECK.md) |
+
+主包 1,743,839 B（1.663054 MiB），OMR 分包 796,363 B（0.759471 MiB），谱面分包 887,602 B（0.846483 MiB），总计 3,427,804 B（3.269009 MiB）。三个分包口径内的独立包均低于各自 2,097,152 B 上限。`git diff --check` 通过，HEAD 和索引保持开工状态。`miniprogram/project.config.json` 的 SHA-256 仍为 `4e2656c9f472e4d7ce79128fcc558dd956aa3851b354f818c256fc214c121b73`。
+
+CloudBase 规则、存储生命周期及微信开发者工具原生编译和真机验收待部署环境确认。[CloudBase 部署说明](CLOUD-LIBRARY-SCHEMA.md)
+
+## 2026-12-05 里程碑 4 · 第二轮收口修复与十一道门禁全绿
+
+- 补齐全部 12 项第二轮独立代码审查收口项：严格校验 `score-timewise` 每小节声部对齐并支持原位微改、暂存文件瞬时删除失败保留预留可重试、确定性服务端已校验文件路径、650 KiB 压缩响应传输上限、修正 `omr-results/` 存储规则说明、提交前预跑 `layoutScore`/`layoutFullScore` 布局校验、跨小节未闭合入向连音拦截、和弦晋升保留锚点属性并按声部号合并多段歌词、剥离 PDF 注释与嵌套字面串后再扫图形状态、重导缓存失败清零旧路径且跨文件重导不覆写新几何、同修订恢复保护本地已确认状态、速度冲突禁用原样确认并补全全部拍单位、partwise 字节级原位切片保留未改声部原文。
+- 全套 11 道门禁串行通过：`build:cloud-omr`（0）、`build-wechat-vendor`（0）、`typecheck`（0）、`npm test`（21/21 文件、127/127 用例）、`npm run build`（12.13 s）、`npm test --prefix miniprogram`（326/326 用例、0 失败 0 跳过）、端到端 5 文件（152/152 用例、0 失败 0 跳过）、`omr-split-merge`（7/7）、真 Node v16.13.2 `omr-cloud-fn`（33.9 s、峰值 RSS 867 MB）、真 Node v16.13.2 `score-library`（全绿）、`npm run verify --prefix miniprogram`（424 通过、0 失败、1 警告；主包 1.67 MB / 2 MB，分包 2 个 1.61 MB，总包 3.28 MB / 30 MB）。

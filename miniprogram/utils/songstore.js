@@ -7,35 +7,10 @@
  * 失败（容量满/读写异常）原样抛出，由页面提示，不静默丢失。
  */
 
+const { stageOmr, removeOmr, utf8ByteLength } = require('./omrstore.js');
 const INDEX_KEY = 'songs:index';
 const SONG_PREFIX = 'song:';
 const STORAGE_LIMIT = 900 * 1024; // 单曲 storage 上限（留余量，总限额 10MB 共享）
-
-function utf8ByteLength(str) {
-  if (typeof Buffer !== 'undefined' && typeof Buffer.byteLength === 'function') {
-    return Buffer.byteLength(str, 'utf8');
-  }
-  let bytes = 0;
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
-    if (code < 0x80) {
-      bytes += 1;
-    } else if (code < 0x800) {
-      bytes += 2;
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
-      const next = str.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        i += 1;
-      } else {
-        bytes += 3;
-      }
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
-}
 
 function readIndex() {
   try {
@@ -73,24 +48,59 @@ function getSong(id) {
   }
 }
 
-function putSong(model) {
+function putSong(model, sidecar) {
   if (!model || !model.id) throw new Error('歌曲模型缺少 id');
-  const json = JSON.stringify(model);
-  const ids = readIndex().filter((x) => x !== model.id);
-  ids.push(model.id);
-  if (utf8ByteLength(json) <= STORAGE_LIMIT) {
-    wx.setStorageSync(SONG_PREFIX + model.id, { fileBacked: false, model });
-  } else {
-    // 大谱走文件系统
-    const fs = wx.getFileSystemManager();
-    const dir = wx.env.USER_DATA_PATH + '/songs';
-    try { fs.mkdirSync(dir, true); } catch (err) { /* 已存在 */ }
-    const path = dir + '/' + model.id + '.json';
-    fs.writeFileSync(path, json, 'utf8');
-    wx.setStorageSync(SONG_PREFIX + model.id, { fileBacked: true, path });
+  if (sidecar && (sidecar.songId !== model.id || sidecar.revision !== model.revision)) {
+    throw new Error('OMR sidecar does not match the score');
   }
-  writeIndex(ids);
+  const json = JSON.stringify(model);
+  const key = SONG_PREFIX + model.id;
+  const prev = wx.getStorageSync(key);
+  const ids = readIndex();
+  const staged = sidecar && stageOmr(sidecar);
+  let path;
+  let written = false;
+  let indexed = false;
+  try {
+    let record = { fileBacked: false, model };
+    if (utf8ByteLength(json) > STORAGE_LIMIT) {
+      const fs = wx.getFileSystemManager();
+      const dir = wx.env.USER_DATA_PATH + '/songs';
+      try { fs.mkdirSync(dir, true); } catch (_) { /* 已存在 */ }
+      const base = dir + '/' + encodeURIComponent(model.id);
+      path = base + (prev?.path === base + '.json' ? '.next.json' : '.json');
+      fs.writeFileSync(path, json, 'utf8');
+      record = { fileBacked: true, path };
+    }
+    wx.setStorageSync(key, record);
+    written = true;
+    if (ids[ids.length - 1] !== model.id) {
+      writeIndex([...ids.filter((id) => id !== model.id), model.id]);
+      indexed = true;
+    }
+    if (staged) staged.commit();
+  } catch (error) {
+    staged?.discard();
+    try {
+      if (written) {
+        if (prev) wx.setStorageSync(key, prev);
+        else wx.removeStorageSync(key);
+      }
+      if (indexed) writeIndex(ids);
+    } catch (rollbackError) {
+      // The song may still point at the new payload. Preserve both files for recovery.
+      throw Object.assign(new Error('Could not roll back song storage'), { code: 'SONG_ROLLBACK_FAILED', cause: rollbackError });
+    }
+    unlinkSongFile(path);
+    throw error;
+  }
+  if (prev?.fileBacked && prev.path !== path) unlinkSongFile(prev.path);
   return model.id;
+}
+
+function unlinkSongFile(path) {
+  if (!path) return;
+  try { wx.getFileSystemManager().unlinkSync(path); } catch (_) { /* 文件已不在 */ }
 }
 
 function removeSong(id) {
@@ -101,6 +111,7 @@ function removeSong(id) {
     }
     wx.removeStorageSync(SONG_PREFIX + id);
   } catch (err) { /* 忽略单项清理失败 */ }
+  removeOmr(id);
   writeIndex(readIndex().filter((x) => x !== id));
 }
 

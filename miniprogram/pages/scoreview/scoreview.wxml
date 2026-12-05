@@ -6,7 +6,38 @@
 
     <view class="notice draft-banner" wx:if="{{isDraft}}">
         <text>{{ui.draftPrefix}}{{draftCount}}{{ui.draftSuffix}}</text>
-        <button size="mini" class="btn-secondary" bindtap="handleReviewDraft">{{ui.reviewDraft}}</button>
+        <view class="micro-actions">
+            <button wx:if="{{draftCount > 0}}" size="mini" class="btn-primary" bindtap="handleOpenNextMicroEdit">{{ui.microEdit}} ({{draftCount}})</button>
+            <button wx:elif="{{canQuickConfirm}}" size="mini" class="btn-primary" bindtap="handleQuickConfirmDraft">{{ui.quickConfirm}}</button>
+            <button size="mini" class="btn-secondary" bindtap="handleReviewDraft">{{ui.reviewDraft}}</button>
+        </view>
+    </view>
+    <view wx:if="{{microNotice && !activeMicroEdit}}" class="notice">{{microNotice}}</view>
+    <view wx:if="{{activeMicroEdit}}" class="micro-overlay" catchtap="handleCloseMicroEdit">
+        <view class="micro-sheet" catchtap="handleNotePopupTap">
+            <view class="micro-heading">
+                <text class="micro-title">{{activeMicroEdit.title}}</text>
+                <text class="micro-counter">{{activeMicroEdit.counter}}</text>
+                <button size="mini" class="btn-secondary" bindtap="handleCloseMicroEdit">{{ui.microClose}}</button>
+            </view>
+            <view class="micro-preview">
+                <text class="micro-page">{{activeMicroEdit.badge}}</text>
+                <canvas type="2d" id="omr-crop-canvas" class="omr-crop-canvas"></canvas>
+            </view>
+            <text class="micro-detail">{{activeMicroEdit.detail}}</text>
+            <view wx:if="{{microNotice}}" class="notice">{{microNotice}}</view>
+            <view class="micro-actions">
+                <button wx:for="{{activeMicroEdit.actions}}" wx:key="label" size="mini"
+                    class="{{index === 0 ? 'btn-primary' : 'btn-secondary'}}" data-type="{{item.type}}"
+                    data-delta="{{item.delta}}" data-choice="{{item.choice}}" data-bpm="{{item.bpm}}"
+                    data-item-id="{{activeMicroEdit.id}}" data-gen="{{microEditGen}}"
+                    bindtap="handleMicroEditAction">{{item.label}}</button>
+            </view>
+            <view class="micro-actions">
+                <button size="mini" class="seg-btn" bindtap="handleNextMicroEdit">{{ui.microNext}}</button>
+                <button size="mini" class="seg-btn" bindtap="handleReviewDraft">{{ui.microReview}}</button>
+            </view>
+        </view>
     </view>
 
     <view class="toolbar card">

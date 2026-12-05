@@ -6,5 +6,7 @@
 export { loadScoreDoc, scoreDocFromXml } from "../../model/fromxml";
 export { applySolfegeMode, describeNoteSolfege } from "../../model/jianpu";
 export type { SolfegeMode } from "../../model/jianpu";
-export { serializeXml } from "../../score/xmltree";
+export { h, parseXml, serializeXml } from "../../score/xmltree";
+export { surfaceOf } from "../../model/xmlsurface";
+export { tempoCandidatesOfDoc, tempoConflictsOfDoc } from "../../model/playdoc";
 export type { ScoreDoc, Song, Part, Measure, Chord, Note } from "../../model/doc";

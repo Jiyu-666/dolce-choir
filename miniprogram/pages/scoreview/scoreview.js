@@ -10,7 +10,7 @@ const {
   buildScoreData, buildFullScoreSource, buildFallbackSystems, buildSourcePlayback, loadScoreRecord,
   assertConfirmedScoreModel, isUnconfirmedUnisonDraft,
 } = require('../../utils/scoredata.js');
-const { buildAccompanimentPlan } = require('../../utils/songplan.js');
+const { buildAccompanimentPlan, sourceDocOf } = require('../../utils/songplan.js');
 const { createAudioEngine } = require('../../utils/audio.js');
 const { createPianoPlayer, createMixLoop } = require('../../utils/piano.js');
 const { MIX_MODES, buildMixSchedule, normalizeLoopRange, findMeasureIndexAtSeconds } = require('../../utils/mixer.js');
@@ -25,6 +25,13 @@ const {
   layoutFullScore,
 } = require('../../utils/scorelayout.js');
 const { renderVisible, renderVisibleFull, findHitNoteTarget, findHitMeasureTarget } = require('../../utils/scorerender.js');
+const { putSong } = require('../../utils/songstore.js');
+const { getOmr, savePageTempImage, cleanupPageTempImages } = require('../../utils/omrstore.js');
+const { extractVerifiedCropPage } = require('../../utils/pdfimage.js');
+const {
+  unresolvedItemsOf, uncertainMeasureIndicesOf, describeMicroEditItem, computeCropRegion, renderCropSnippet,
+  applyMicroEdit, applyQuickConfirmMapping, canQuickConfirmMapping,
+} = require('../../utils/omr-microedit.js');
 const { exportScorePdf } = require('../../utils/scorepdf.js');
 
 const FONT_MIN = 20;
@@ -61,6 +68,12 @@ const ZH_UI = {
   fallbackRowPrefix: '第 ',
   fallbackRowSuffix: ' 行',
   fallbackPiano: '钢琴伴奏已开启。',
+  microEdit: '3 秒速改', microNext: '跳过 / 下一处',
+  microReview: '完整校对页', microClose: '关闭', microDone: '谱面问题已核对，可以确认四声部。',
+  microNeedsMapping: '谱面问题已核对，请到声部页完成分配。',
+  quickConfirm: '确认四声部解锁导出', microUnlocked: '四声部已确认，可以导出 PDF。',
+  microFailed: '无法保存这项修改。请核对所选音符，或在完整校对页处理。',
+  microPage: '源谱页',
 };
 
 const EN_UI = {
@@ -93,6 +106,12 @@ const EN_UI = {
   fallbackRowPrefix: 'Row ',
   fallbackRowSuffix: '',
   fallbackPiano: 'Piano accompaniment is on.',
+  microEdit: 'Quick score review', microNext: 'Skip / Next',
+  microReview: 'Full score review', microClose: 'Close', microDone: 'Score review complete. Confirm the four voice parts to export.',
+  microNeedsMapping: 'Score review complete. Finish assigning the voice parts on the mapping page.',
+  quickConfirm: 'Confirm SATB and unlock export', microUnlocked: 'SATB confirmed. PDF export is available.',
+  microFailed: 'Could not save this edit. Check the selected note or use the full review page.',
+  microPage: 'Source page',
 };
 
 function isEnglishBranding(branding) {
@@ -171,6 +190,10 @@ Page({
     exportNotice: '',
     isDraft: false,
     draftCount: 0,
+    uncertainMeasures: [],
+    canQuickConfirm: false,
+    activeMicroEdit: null,
+    microNotice: '',
     previewing: false,
     audioNotice: '',
     mixMode: 'lead',
@@ -202,6 +225,8 @@ Page({
     this.lastExportedPdfPath = '';
     this.pdfViewVersion = 0;
     this.pageHidden = false;
+    this.cropSession = 'crop-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    this.isEn = isEnglishBranding(branding);
     this.mixModeSelected = false;
     const parsedBpm = opts.bpm !== undefined && opts.bpm !== '' ? Number(opts.bpm) : NaN;
     this.bpm = Number.isFinite(parsedBpm) && parsedBpm > 0 ? parsedBpm : null;
@@ -229,8 +254,9 @@ Page({
       const model = loadScoreRecord(opts.songId);
       this.unisonDraft = isUnconfirmedUnisonDraft(model);
       const isDraft = opts.draft === '1' || model.meta?.reviewStatus === 'draft' || this.unisonDraft;
-      this.setData({ isDraft, draftCount: model.meta?.lowConfidenceCount || 0 });
-      data = buildScoreData(opts.songId, { allowDraft: isDraft, solfegeMode: this.data.solfegeMode });
+      this.setData({ isDraft });
+      this.updateMicroReview(model);
+      data = buildScoreData(opts.songId, { allowDraft: isDraft, allowUnmappedDraft: true, solfegeMode: this.data.solfegeMode });
     } catch (err) {
       const detail = err && err.code === 'SCORE_MAPPING_REQUIRED'
         ? ui.pendingMapping
@@ -244,7 +270,8 @@ Page({
     this.scoreData = data;
     try {
       this.fullSource = buildFullScoreSource(opts.songId, {
-        partScope: this.data.partScope, allowDraft: this.data.isDraft, solfegeMode: this.data.solfegeMode,
+        partScope: this.data.partScope, allowDraft: this.data.isDraft, allowUnmappedDraft: true,
+        solfegeMode: this.data.solfegeMode,
       });
     } catch (err) {
       this.fullSource = null;
@@ -285,39 +312,49 @@ Page({
     this.setData({ notice: parts.join('；') });
   },
 
-  scoreViewOptions() {
+  scoreViewOptions(fullSource = this.fullSource, highlightRole = this.highlightRole) {
     let focusPartIndices;
-    if (this.data.displayScope === 'single' && this.fullSource?.partScope === 'choir') {
-      const selected = ROLES.indexOf(this.highlightRole);
+    if (this.data.displayScope === 'single' && fullSource?.partScope === 'choir') {
+      const selected = ROLES.indexOf(highlightRole);
       focusPartIndices = [selected < 0 ? 0 : selected];
-      this.fullSource.doc.songs[0].parts.forEach((part, index) => {
-        if (this.fullSource.pianoPartIds.includes(part.id)) focusPartIndices.push(index);
+      fullSource.doc.songs[0].parts.forEach((part, index) => {
+        if (fullSource.pianoPartIds.includes(part.id)) focusPartIndices.push(index);
       });
     }
     return {
       view: this.data.view,
       fontSize: this.data.fontSize,
       solfegeMode: this.data.solfegeMode,
-      pianoPartIds: this.fullSource?.pianoPartIds,
+      pianoPartIds: fullSource?.pianoPartIds,
       showPiano: this.data.showPiano,
       focusPartIndices,
     };
   },
 
+  layoutLegacyView(scoreData, highlightRole) {
+    const roles = this.data.displayScope === 'single'
+      ? scoreData.roles.filter((part) => part.role === (highlightRole || 'S')) : scoreData.roles;
+    return layoutScore(roles, { fontSize: this.data.fontSize, viewportWidth: this.data.viewportWidth });
+  },
+
+  layoutFullView(fullSource, highlightRole) {
+    return layoutFullScore(fullSource, {
+      ...this.scoreViewOptions(fullSource, highlightRole),
+      viewportWidth: this.data.viewportWidth,
+      pageMode: this.data.pageMode,
+      pageHeightPt: this.data.viewportHeight,
+    });
+  },
+
   /** 视图/分页/字号变化必须整体重排：从 ScoreDoc 重新排版，不做局部缩放。 */
-  relayout() {
+  relayout(prepared) {
     if (!this.scoreData) return;
     this.clearSelectedNote();
     this.pdfViewVersion++;
     this.lastExportedPdfPath = '';
     if (this.data.exportedPdfPath) this.setData({ exportedPdfPath: '', exportNotice: '' });
     const ui = this.data.ui || (this.data.branding && this.data.branding.scorePage) || {};
-    const roles = this.data.displayScope === 'single'
-      ? this.scoreData.roles.filter((part) => part.role === (this.highlightRole || 'S')) : this.scoreData.roles;
-    const legacy = layoutScore(roles, {
-      fontSize: this.data.fontSize,
-      viewportWidth: this.data.viewportWidth,
-    });
+    const legacy = prepared?.legacy || this.layoutLegacyView(this.scoreData, this.highlightRole);
     this.legacyLayout = legacy;
     this.fullLayout = null;
 
@@ -330,14 +367,9 @@ Page({
     let fullLayoutError = '';
 
     const core = getScoreCoreSync();
-    if (core && this.fullSource) {
+    if (prepared?.full || (core && this.fullSource)) {
       try {
-        const full = layoutFullScore(this.fullSource, {
-          ...this.scoreViewOptions(),
-          viewportWidth: this.data.viewportWidth,
-          pageMode: this.data.pageMode,
-          pageHeightPt: this.data.viewportHeight,
-        });
+        const full = prepared?.full || this.layoutFullView(this.fullSource, this.highlightRole);
         this.fullLayout = full;
         contentHeight = Math.ceil(full.contentHeight);
         systemCount = full.placed.length;
@@ -443,6 +475,7 @@ Page({
             pageIndex: this.data.pageIndex,
             highlightRole: this.highlightRole,
             selectedNote: this.selectedNote,
+            uncertainMeasures: this.data.uncertainMeasures,
             playingMeasureIndex: this.data.playingMeasureIndex,
             loopRange: {
               enabled: this.data.loopEnabled, startIndex: this.data.loopStartIndex, endIndex: this.data.loopEndIndex,
@@ -517,7 +550,9 @@ Page({
   handleSolfegeChange(event) {
     const mode = event?.currentTarget?.dataset?.mode;
     if (!this.scoreData || (mode !== 'movable' && mode !== 'fixed') || mode === this.data.solfegeMode) return;
-    this.scoreData = buildScoreData(this.data.songId, { allowDraft: this.data.isDraft, solfegeMode: mode });
+    this.scoreData = buildScoreData(this.data.songId, {
+      allowDraft: this.data.isDraft, allowUnmappedDraft: true, solfegeMode: mode,
+    });
     if (this.fullSource) this.fullSource = { ...this.fullSource, solfegeMode: mode };
     this.setData({ solfegeMode: mode });
     this.relayout();
@@ -586,6 +621,14 @@ Page({
     const point = { xPx, yPx };
     const view = { pageMode, pageIndex, scrollTop, viewportWidth };
     const measure = findHitMeasureTarget(layout, point, view);
+    if (measure && this.data.uncertainMeasures.includes(measure.measureIndex)) {
+      const item = this.microItems.find((value) =>
+        uncertainMeasureIndicesOf([value], this.microSourceDoc).includes(measure.measureIndex));
+      if (item) {
+        this.openMicroEdit(this.microItems.indexOf(item));
+        return;
+      }
+    }
     const target = findHitNoteTarget(layout, point, { ...view, exactOnly: !!measure });
     const popupTop = yPx > viewportHeight / 2;
     if (!target) {
@@ -641,8 +684,199 @@ Page({
   },
 
   handleReviewDraft() {
+    this.handleCloseMicroEdit();
     const id = this.data.songId;
     if (id && id.startsWith('imp-')) wx.navigateTo({ url: '/pages/mapping/mapping?id=' + encodeURIComponent(id) });
+  },
+
+  updateMicroReview(model) {
+    const stored = getOmr(model.id, model.revision);
+    const sidecar = stored.data;
+    this.microSidecar = sidecar;
+    this.microRevision = model.revision;
+    this.microItems = unresolvedItemsOf(model, sidecar);
+    this.microSourceDoc = this.data.isDraft ? sourceDocOf(model) : null;
+    this.setData({
+      draftCount: Math.max(this.microItems.length, model.meta?.lowConfidenceCount || 0),
+      uncertainMeasures: uncertainMeasureIndicesOf(this.microItems, this.microSourceDoc),
+      canQuickConfirm: this.data.isDraft && !stored.stale && !this.microItems.length && canQuickConfirmMapping(model, sidecar),
+    });
+  },
+
+  handleOpenNextMicroEdit() {
+    this.openMicroEdit(0);
+  },
+
+  openMicroEdit(index) {
+    const item = this.microItems?.[index];
+    if (!item || !this.data.isDraft) return;
+    this.clearSelectedNote();
+    cleanupPageTempImages(this.cropSession);
+    const measureIndex = uncertainMeasureIndicesOf([item], this.microSourceDoc)[0];
+    const part = this.microSourceDoc.songs[0].parts.find((value) => value.id === item.partId) ||
+      this.microSourceDoc.songs[0].parts[0];
+    const described = describeMicroEditItem({ ...item, measureIndex,
+      measureNumber: part?.measures[measureIndex]?.number ?? item.measureNumber }, this.isEn);
+    const crop = computeCropRegion(item, this.microSidecar);
+    crop.badge = this.data.ui.microPage + ' ' + (crop.pageIndex + 1) +
+      (described.measureNumber ? ' · ' + described.measureNumber : '');
+    const token = this.microCropToken = {};
+    this.microEditGen = (this.microEditGen || 0) + 1;
+    this.microIndex = index;
+    this.setData({ activeMicroEdit: { ...described, counter: (index + 1) + ' / ' + this.microItems.length, badge: crop.badge },
+      microNotice: '', microEditGen: this.microEditGen }, () => this.drawMicroCrop(crop, token));
+  },
+
+  drawMicroCrop(crop, token) {
+    if (typeof wx.createSelectorQuery !== 'function') return;
+    const current = () => this.microCropToken === token && !this.pageHidden;
+    wx.createSelectorQuery().in(this).select('#omr-crop-canvas').fields({ node: true, size: true }).exec((result) => {
+      const { node, width, height } = result?.[0] || {};
+      if (!current() || typeof node?.getContext !== 'function' || !width || !height) return;
+      const ratio = this.pixelRatio;
+      node.width = Math.round(width * ratio);
+      node.height = Math.round(height * ratio);
+      const ctx = node.getContext('2d');
+      if (!ctx) return;
+      ctx.scale(ratio, ratio);
+      renderCropSnippet(ctx, width, height, crop);
+      const path = this.microSidecar?.sourcePdfPath;
+      if (!path || !crop.hasCrop || !node.createImage || /^(staffomr|outlineomr)$/.test(this.microSidecar.engine)) return;
+      const loadImage = (bytes) => {
+        if (!current()) return;
+        try {
+          const page = extractVerifiedCropPage(bytes, crop.pageNumber, crop.pixelWidth, crop.pixelHeight);
+          if (!page || page.bytes.length > 15 * 1024 * 1024) return;
+          const image = node.createImage();
+          image.onload = () => {
+            if (current() && Math.abs(image.width / crop.pixelWidth - 1) <= 0.02 &&
+                Math.abs(image.height / crop.pixelHeight - 1) <= 0.02) renderCropSnippet(ctx, width, height, crop, image);
+          };
+          image.onerror = () => {};
+          image.src = savePageTempImage(this.cropSession, crop.pageNumber, page.kind === 'jpeg' ? 'jpg' : 'png', page.bytes);
+        } catch (_) { /* 已绘出谱表上下文 */ }
+      };
+      try {
+        const fs = wx.getFileSystemManager();
+        if (fs.readFile) fs.readFile({ filePath: path, success: ({ data }) => loadImage(data) });
+        else loadImage(fs.readFileSync(path));
+      } catch (_) { /* 已绘出谱表上下文 */ }
+    });
+  },
+
+  handleCloseMicroEdit() {
+    this.microCropToken = null;
+    if (this.cropSession) cleanupPageTempImages(this.cropSession);
+    if (this.data.activeMicroEdit) this.setData({ activeMicroEdit: null });
+  },
+
+  handleNextMicroEdit() {
+    if (this.data.activeMicroEdit && this.microItems.length) {
+      this.openMicroEdit((this.microIndex + 1) % this.microItems.length);
+    }
+  },
+
+  handleMicroEditAction(event) {
+    const id = this.data.activeMicroEdit?.id;
+    const { itemId, gen, type, delta, choice, bpm } = event.currentTarget.dataset;
+    if (!id || !this.data.isDraft || itemId !== id || Number(gen) !== this.microEditGen || this._applyingMicroEdit) return;
+    this._applyingMicroEdit = true;
+    try {
+      const model = loadScoreRecord(this.data.songId);
+      if (model.revision !== this.microRevision) throw new Error('Stale review view');
+      const result = applyMicroEdit(model, this.microSidecar, id, { type, delta: Number(delta), choice, bpm: Number(bpm) });
+      const index = this.microIndex;
+      this.commitMicroEdit(result);
+      if (result.remainingCount) this.openMicroEdit(index % result.remainingCount);
+    } catch (error) {
+      this.handleMicroEditFailure(error);
+    } finally {
+      this._applyingMicroEdit = false;
+    }
+  },
+
+  handleQuickConfirmDraft() {
+    if (!this.data.isDraft || this._applyingMicroEdit) return;
+    this._applyingMicroEdit = true;
+    try {
+      const model = loadScoreRecord(this.data.songId);
+      const sidecar = getOmr(model.id, model.revision);
+      const result = sidecar.stale ? null : applyQuickConfirmMapping(model, sidecar.data);
+      if (result?.ok) this.commitMicroEdit(result);
+      else this.handleReviewDraft();
+    } catch (error) {
+      this.handleMicroEditFailure(error);
+    } finally {
+      this._applyingMicroEdit = false;
+    }
+  },
+
+  prepareMicroEditView(model, isDraft) {
+    const { songId, partScope, solfegeMode } = this.data;
+    const options = { partScope, allowDraft: isDraft, allowUnmappedDraft: true, solfegeMode };
+    const scoreData = buildScoreData(songId, options, model);
+    const fullSource = buildFullScoreSource(songId, options, model);
+    const practiceParts = scoreData.roles.filter((part) => part.notes.length).map(({ role, label }) => ({ role, label }));
+    const practicePartIndex = Math.max(0, practiceParts.findIndex((part) => part.role === this.highlightRole));
+    const highlightRole = practiceParts[practicePartIndex]?.role || '';
+    const legacy = this.layoutLegacyView(scoreData, highlightRole);
+    const full = this.layoutFullView(fullSource, highlightRole);
+    return { scoreData, fullSource, practiceParts, practicePartIndex, highlightRole, legacy, full };
+  },
+
+  commitMicroEdit(result) {
+    const prepared = this.prepareMicroEditView(result.model, !result.unlockedExport);
+    putSong(result.model, result.sidecar);
+    this.refreshAfterMicroEdit(result, prepared);
+  },
+
+  handleMicroEditFailure(error) {
+    if (error.code === 'SONG_ROLLBACK_FAILED') {
+      this.handleCloseMicroEdit();
+      this.clearSelectedNote();
+      this.stopReference();
+      try {
+        const model = loadScoreRecord(this.data.songId);
+        const unlockedExport = model.meta?.reviewStatus === 'confirmed' && !isUnconfirmedUnisonDraft(model);
+        const remainingCount = unresolvedItemsOf(model, getOmr(model.id, model.revision).data).length;
+        this.refreshAfterMicroEdit({ model, unlockedExport, remainingCount }, this.prepareMicroEditView(model, !unlockedExport));
+      } catch (_) {
+        this.pdfViewVersion++;
+        this.scoreData = this.fullSource = this.fullLayout = this.legacyLayout = null;
+        this.setData({ isDraft: true, fallback: true, fallbackSystems: [], choirReady: false,
+          canQuickConfirm: false, exportedPdfPath: '', layoutNotice: this.data.ui.scoreUnavailable });
+        this.refreshNotice();
+      }
+    }
+    this.setData({ microNotice: this.data.ui.microFailed });
+  },
+
+  refreshAfterMicroEdit(result, prepared) {
+    this.handleCloseMicroEdit();
+    this.clearSelectedNote();
+    this.stopReference();
+    this.unisonDraft = isUnconfirmedUnisonDraft(result.model);
+    const isDraft = !result.unlockedExport;
+    const { ui } = this.data;
+    this.setData({ isDraft, exportedPdfPath: '', exportNotice: '' });
+    this.lastExportedPdfPath = '';
+    this.updateMicroReview(result.model);
+    this.setData({ microNotice: result.unlockedExport ? ui.microUnlocked
+      : result.remainingCount ? '' : this.data.canQuickConfirm ? ui.microDone : ui.microNeedsMapping });
+    try {
+      this.scoreData = prepared.scoreData;
+      this.fullSource = prepared.fullSource;
+      const { practiceParts, practicePartIndex } = prepared;
+      this.highlightRole = prepared.highlightRole;
+      this.setData({ practiceParts, practicePartIndex, choirReady: this.scoreData.choirReady,
+        partScope: this.fullSource.partScope, hasExtraParts: this.fullSource.hasExtraParts, hasPiano: this.fullSource.hasPiano });
+      this.relayout(prepared);
+    } catch (_) {
+      this.pdfViewVersion++;
+      this.scoreData = this.fullSource = this.fullLayout = this.legacyLayout = null;
+      this.setData({ fallback: true, fallbackSystems: [], choirReady: false, layoutNotice: ui.scoreUnavailable });
+      this.refreshNotice();
+    }
   },
 
   ensureAudioPlayer() {
@@ -888,6 +1122,7 @@ Page({
 
   onHide() {
     this.pageHidden = true;
+    this.handleCloseMicroEdit();
     this.handleCloseNote();
     this.stopReference();
     this.referenceEngine?.pause();
@@ -899,6 +1134,7 @@ Page({
 
   onUnload() {
     this.pageHidden = true;
+    this.handleCloseMicroEdit();
     this.clearSelectedNote();
     this.pdfViewVersion++;
     this.stopReference();
@@ -907,13 +1143,17 @@ Page({
 
   blockDraftPdf() {
     const ui = this.data.ui || ZH_UI;
-    if (this.data.isDraft || this.fullSource?.isDraft || this.fullSource?.choirReady === false) {
+    if (this.data.isDraft !== false || this.fullSource?.isDraft || this.fullSource?.choirReady === false) {
       this.setData({ exportNotice: ui.draftExportBlocked });
       return true;
     }
     try {
       const model = loadScoreRecord(this.data.songId);
       assertConfirmedScoreModel(model);
+      const sidecar = getOmr(model.id, model.revision);
+      if (sidecar.stale || sidecar.data?.hasAmbiguity || unresolvedItemsOf(model, sidecar.data).length) {
+        throw new Error(ui.draftExportBlocked);
+      }
       if (this.fullSource && (model.revision !== this.fullSource.revision ||
           JSON.stringify(model.mapping) !== JSON.stringify(this.fullSource.mapping))) {
         throw new Error(ui.pendingMapping);

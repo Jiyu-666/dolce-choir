@@ -538,39 +538,65 @@ function readContentStreamText(bytes, objMap, entry) {
   return '';
 }
 
-function extractImageCtm(bytes, objMap, pageDict, xobjName, fallbackW, fallbackH) {
+function extractImageCtm(bytes, objMap, pageDict, xobjName, fallbackW, fallbackH, verify = false) {
   const defaultCtm = [fallbackW, 0, 0, fallbackH, 0, 0];
-  if (!xobjName) return defaultCtm;
+  if (!xobjName) return verify ? null : defaultCtm;
   const refs = [];
   const single = pageDict.match(/\/Contents\s+(\d+)\s+\d+\s+R\b/);
   if (single) refs.push(Number(single[1]));
   else refs.push(...parseRefsInArray(pageDict, 'Contents'));
-  if (!refs.length) return defaultCtm;
+  if (!refs.length) return verify ? null : defaultCtm;
 
   let ctm = [1, 0, 0, 1, 0, 0];
   const stack = [];
-  const tokRe = /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+cm\b|\/([A-Za-z0-9_.\-+]+)\s+Do\b|\bq\b|\bQ\b/g;
+  const tokenPattern = /%[^\r\n]*|<<|>>|\(|<[\s\S]*?(?:>|$)|\/?[^\s\x00()<>[\]{}/%]+|[^\s\x00]/g;
+  const numberPattern = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+  const operands = [];
+  let drawn = null;
 
   for (const ref of refs) {
     const entry = objMap.get(ref);
     const content = readContentStreamText(bytes, objMap, entry);
+    if (verify && !content) return null;
     if (!content) continue;
-    tokRe.lastIndex = 0;
-    let m;
-    while ((m = tokRe.exec(content)) !== null) {
-      if (m[0] === 'q') {
-        stack.push(ctm);
-      } else if (m[0] === 'Q') {
-        ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
-      } else if (m[7]) {
-        if (m[7] === xobjName) return ctm;
-      } else {
-        const mat = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])];
-        ctm = matMul(ctm, mat);
+    tokenPattern.lastIndex = 0;
+    let match;
+    while ((match = tokenPattern.exec(content)) !== null) {
+      const token = match[0];
+      if (token[0] === '%') continue;
+      if (token === '(') {
+        let depth = 1;
+        while (tokenPattern.lastIndex < content.length && depth) {
+          const character = content[tokenPattern.lastIndex++];
+          if (character === '\\') tokenPattern.lastIndex++;
+          else if (character === '(') depth++;
+          else if (character === ')') depth--;
+        }
       }
+      if (token === 'BI') {
+        if (verify) return null;
+        break;
+      }
+      if (token === 'q') {
+        stack.push(ctm);
+      } else if (token === 'Q') {
+        ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      } else if (token === 'Do' && operands.length === 1 && operands[0][0] === '/') {
+        const name = operands[0].slice(1);
+        if (verify) {
+          if (drawn || name !== xobjName) return null;
+          drawn = ctm;
+        } else if (name === xobjName) return ctm;
+      } else if (token === 'cm' && operands.length === 6 && operands.every((value) => numberPattern.test(value))) {
+        ctm = matMul(ctm, operands.map(Number));
+      } else if (numberPattern.test(token) || token[0] === '/') {
+        if (operands.length < 7) operands.push(token);
+        continue;
+      }
+      operands.length = 0;
     }
   }
-  return defaultCtm;
+  return verify ? drawn : defaultCtm;
 }
 
 function findRootCatalogNum(text, objMap) {
@@ -929,7 +955,7 @@ function inspectPdfPageTree(bytes) {
  * @param {Uint8Array} bytes
  * @returns {{ pageCount: number, pages: Array<object>, skipped: Array<{reason:string, pageNumber?:number}> }}
  */
-function inspectPdfPages(bytes, { allImages = false } = {}) {
+function inspectPdfPages(bytes, { allImages = false, verifyTransform = false } = {}) {
   const { buf, text, objMap, masks } = preparePdfContext(bytes);
   const leaves = resolvePageTree(text, objMap);
   const pages = [];
@@ -955,7 +981,7 @@ function inspectPdfPages(bytes, { allImages = false } = {}) {
       if (!best) return;
       const geometry = pageGeometry(leaf);
       for (const hit of allImages ? hits : [best]) {
-        const ctm = extractImageCtm(buf, objMap, leaf.dict, hit.name, geometry.pageWidth, geometry.pageHeight);
+        const ctm = extractImageCtm(buf, objMap, leaf.dict, hit.name, geometry.pageWidth, geometry.pageHeight, verifyTransform);
         const pageIndex = allImages ? leafIdx : pages.length;
         pages.push({
           index: pageIndex,
@@ -1136,6 +1162,22 @@ function extractPageImage(bytes, pageOrIndex) {
   };
 }
 
+function extractVerifiedCropPage(bytes, pageNumber, width, height) {
+  if (!Number.isInteger(pageNumber) || pageNumber < 1 || !(width > 0) || !(height > 0)) return null;
+  const { pages, skipped } = inspectPdfPages(bytes, { allImages: true, verifyTransform: true });
+  const imagesOnPage = pages.filter((page) => page.pageNumber === pageNumber);
+  if (imagesOnPage.length !== 1 || skipped.some((page) => page.pageNumber === pageNumber)) return null;
+  const [page] = imagesOnPage;
+  if (!page.pageObjNum || page.rotate || !page.ctm?.every(Number.isFinite) ||
+      Math.abs(page.width / width - 1) > 0.02 || Math.abs(page.height / height - 1) > 0.02) return null;
+  const [a, b, c, d, x, y] = page.ctm;
+  const [left, bottom, right, top] = page.view;
+  if (a <= 0 || d <= 0 || Math.abs(b) > 1e-6 || Math.abs(c) > 1e-6 ||
+      Math.abs(x - left) > page.pageWidth * 0.02 || Math.abs(y - bottom) > page.pageHeight * 0.02 ||
+      Math.abs(x + a - right) > page.pageWidth * 0.02 || Math.abs(y + d - top) > page.pageHeight * 0.02) return null;
+  return extractPageImage(bytes, page);
+}
+
 /**
  * 提取 PDF 中的全部内嵌图片（向后兼容接口）。
  * @param {Uint8Array} bytes PDF 文件字节
@@ -1178,5 +1220,6 @@ module.exports = {
   decodePagePixels,
   extractPageRaw: decodePagePixels,
   extractPageImage,
+  extractVerifiedCropPage,
   encodePagePng,
 };

@@ -1,18 +1,19 @@
 /**
  * 五线谱 OMR 旁路溯源与失效管理（omr:<songId>）：
  * - 存储源页几何、noteBoxes / markBoxes、声部指派、歧义状态与确认标记；
- * - 超过 SPILL_LIMIT（256 KB）自动溢出到 wx.env.USER_DATA_PATH/omr/<songId>.json；
+ * - 溯源内容先按修订暂存，再更新活动指针；大记录暂存于 USER_DATA_PATH/omr/。
  * - 严格按 revision = sha256(xml) 校验一致性，XML 变更后自动判定过期并使旧记录失效；
  * - 提供待识别 PDF 临时句柄与单页预览图临时文件清理。
  */
 
-const { sha256Text } = require('./sha256.js');
+const { sha256Text, sha256Bytes } = require('./sha256.js');
 
 const INDEX_KEY = 'omr:index';
 const OMR_PREFIX = 'omr:';
 const PENDING_PDF_PREFIX = 'omr:pendingPdf:';
 const SPILL_LIMIT = 256 * 1024;
 const trackedTempFiles = new Map(); // sessionId -> Set<path>
+let stageSequence = 0;
 
 function hasWxStorage() {
   return typeof wx !== 'undefined' && typeof wx.getStorageSync === 'function' && typeof wx.setStorageSync === 'function';
@@ -57,6 +58,35 @@ function safeSpillFileName(songId) {
   return safe === raw ? safe : safe + '_' + sha256Text(raw).slice(0, 8);
 }
 
+function localPdfPath(path) {
+  const root = typeof wx !== 'undefined' && wx.env?.USER_DATA_PATH;
+  const prefix = root && root + '/omr-pdfs/';
+  return prefix && typeof path === 'string' && path.startsWith(prefix)
+    && /^[\w-]+\.pdf$/.test(path.slice(prefix.length)) ? path : '';
+}
+
+function cacheSourcePdf(file, songId) {
+  const root = typeof wx !== 'undefined' && wx.env?.USER_DATA_PATH;
+  if (!root || typeof wx.getFileSystemManager !== 'function' || !file?.path) return '';
+  const dir = root + '/omr-pdfs';
+  let path;
+  try {
+    const fs = wx.getFileSystemManager();
+    const size = fs.statSync ? fs.statSync(file.path).size : file.size;
+    if (!Number.isFinite(size) || size <= 0 || size > 15 * 1024 * 1024) return '';
+    const bytes = new Uint8Array(fs.readFileSync(file.path));
+    if (bytes.length !== size) return '';
+    path = dir + '/' + safeSpillFileName(songId) + '-' + sha256Bytes(bytes).slice(0, 16) + '.pdf';
+    try { fs.accessSync(path); return path; } catch (_) { /* 尚未缓存 */ }
+    ensureDir(dir);
+    fs.copyFileSync(file.path, path);
+    return path;
+  } catch (_) {
+    unlinkSafe(path);
+    return '';
+  }
+}
+
 function utf8ByteLength(str) {
   if (typeof Buffer !== 'undefined' && typeof Buffer.byteLength === 'function') {
     return Buffer.byteLength(str, 'utf8');
@@ -83,7 +113,7 @@ function utf8ByteLength(str) {
   return bytes;
 }
 
-function putOmr(record) {
+function stageOmr(record, { initialStandaloneWrite = false } = {}) {
   if (!record || !record.songId) throw new Error('OMR 溯源记录缺少 songId');
   const revision = record.revision || (record.xml ? sha256Text(record.xml) : '');
   if (!revision) throw new Error('OMR 溯源记录缺少 revision');
@@ -93,7 +123,12 @@ function putOmr(record) {
     songId: record.songId,
     revision,
     mode: record.mode || 'raster',
+    engine: record.engine,
     pages: Array.isArray(record.pages) ? record.pages : [],
+    pageCount: record.pageCount || 0,
+    pageMetas: record.pageMetas || [],
+    pianoPartIds: record.pianoPartIds || [],
+    sourcePdfPath: localPdfPath(record.sourcePdfPath),
     noteBoxes: record.noteBoxes || {},
     markBoxes: record.markBoxes || {},
     assignment: Array.isArray(record.assignment) ? record.assignment : [],
@@ -105,56 +140,53 @@ function putOmr(record) {
     updatedAt: new Date().toISOString(),
   };
 
-  if (!hasWxStorage()) return payload;
+  if (!hasWxStorage()) return { payload, commit() {}, discard() {} };
 
   const prev = wx.getStorageSync(OMR_PREFIX + record.songId);
+  const previousPdf = localPdfPath(prev?.sourcePdfPath || readRawRecord(record.songId)?.sourcePdfPath);
   const json = JSON.stringify(payload);
   const byteLength = utf8ByteLength(json);
   const ids = readIndex().filter((x) => x !== record.songId);
   ids.push(record.songId);
 
-  if (byteLength <= SPILL_LIMIT || typeof wx.getFileSystemManager !== 'function' || !wx.env || !wx.env.USER_DATA_PATH) {
-    wx.setStorageSync(OMR_PREFIX + record.songId, {
-      fileBacked: false,
-      revision,
-      data: payload,
-    });
-    writeIndex(ids);
-    if (prev && prev.fileBacked && prev.path) {
-      unlinkSafe(prev.path);
+  const stageId = safeSpillFileName(record.songId) + '-' + safeSpillFileName(revision) + '-' + Date.now() + '-' + (++stageSequence);
+  const fileBacked = byteLength > SPILL_LIMIT && typeof wx.getFileSystemManager === 'function' && wx.env?.USER_DATA_PATH;
+  const tempKey = OMR_PREFIX + 'stage:' + stageId;
+  const pointer = { fileBacked: !!fileBacked, revision, sourcePdfPath: payload.sourcePdfPath };
+  const discard = () => {
+    if (pointer.path) unlinkSafe(pointer.path);
+    else {
+      try { wx.removeStorageSync(tempKey); } catch (_) { /* 暂存记录不可达 */ }
     }
-  } else {
-    const fs = wx.getFileSystemManager();
-    const dir = wx.env.USER_DATA_PATH + '/omr';
-    ensureDir(dir);
-    const filePath = dir + '/' + safeSpillFileName(record.songId) + '.json';
-    let prevSamePathContent = null;
-    if (prev && prev.fileBacked && prev.path === filePath) {
-      try { prevSamePathContent = fs.readFileSync(filePath, 'utf8'); } catch (err) { prevSamePathContent = null; }
-    }
-    fs.writeFileSync(filePath, json, 'utf8');
-    try {
-      wx.setStorageSync(OMR_PREFIX + record.songId, {
-        fileBacked: true,
-        revision,
-        path: filePath,
-      });
-    } catch (err) {
-      if (prev && prev.fileBacked && prev.path === filePath) {
-        if (prevSamePathContent !== null) {
-          try { fs.writeFileSync(filePath, prevSamePathContent, 'utf8'); } catch (restoreErr) { /* 忽略恢复异常 */ }
-        }
-      } else {
-        unlinkSafe(filePath);
-      }
-      throw err;
-    }
-    writeIndex(ids);
-    if (prev && prev.fileBacked && prev.path && prev.path !== filePath) {
-      unlinkSafe(prev.path);
-    }
+  };
+  try {
+    if (fileBacked) {
+      const dir = wx.env.USER_DATA_PATH + '/omr';
+      ensureDir(dir);
+      const fileName = initialStandaloneWrite && !prev ? safeSpillFileName(record.songId) : stageId;
+      pointer.path = dir + '/' + fileName + '.json';
+      wx.getFileSystemManager().writeFileSync(pointer.path, json, 'utf8');
+    } else wx.setStorageSync(tempKey, payload);
+  } catch (error) {
+    discard();
+    throw error;
   }
-  return payload;
+  return { payload, discard, commit() {
+    wx.setStorageSync(OMR_PREFIX + record.songId, fileBacked ? pointer : { ...pointer, data: payload });
+    if (!fileBacked) discard();
+    writeIndex(ids);
+    if (prev?.fileBacked && prev.path !== pointer.path) unlinkSafe(prev.path);
+    if (previousPdf && previousPdf !== payload.sourcePdfPath) unlinkSafe(previousPdf);
+  } };
+}
+
+function putOmr(record) {
+  const staged = stageOmr(record, { initialStandaloneWrite: true });
+  try { staged.commit(); } catch (error) {
+    staged.discard();
+    throw error;
+  }
+  return staged.payload;
 }
 
 function readRawRecord(songId) {
@@ -195,6 +227,8 @@ function removeOmr(songId) {
   if (!songId || !hasWxStorage()) return;
   try {
     const raw = wx.getStorageSync(OMR_PREFIX + songId);
+    const path = localPdfPath(raw?.sourcePdfPath || readRawRecord(songId)?.sourcePdfPath);
+    if (path) unlinkSafe(path);
     if (raw && raw.fileBacked && raw.path) unlinkSafe(raw.path);
     if (typeof wx.removeStorageSync === 'function') wx.removeStorageSync(OMR_PREFIX + songId);
   } catch (err) { /* 忽略 */ }
@@ -299,7 +333,11 @@ function cleanupPageTempImages(sessionId) {
 
 module.exports = {
   SPILL_LIMIT,
+  cacheSourcePdf,
+  removeSourcePdf: (path) => unlinkSafe(localPdfPath(path)),
+  utf8ByteLength,
   putOmr,
+  stageOmr,
   getOmr,
   removeOmr,
   invalidateIfRevisionChanged,

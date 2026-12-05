@@ -494,6 +494,7 @@ Page({
                         ...oldOmr.data,
                         songId: newModel.id,
                         revision: newModel.revision,
+                        sourcePdfPath: oldModel.id === newModel.id ? oldOmr.data.sourcePdfPath : '',
                         confirmed: true,
                         hasAmbiguity: false,
                         mappingConfirmed: false,
@@ -586,12 +587,12 @@ Page({
             const confirmed = confirmMapping(this.model, bindings);
             if (cloudDraft) {
                 try {
-                    omrstore.putOmr({
+                    confirmed.meta = { ...confirmed.meta, reviewStatus: 'confirmed' };
+                    putSong(confirmed, {
+                        ...omrCheck.data,
                         songId: confirmed.id, revision: confirmed.revision, mode: confirmed.meta.omrEngine,
                         confirmed: true, mappingConfirmed: true,
                     });
-                    confirmed.meta = { ...confirmed.meta, reviewStatus: 'confirmed' };
-                    putSong(confirmed);
                 } catch (_) {
                     this.setData({ errorText: i18n.cloudSaveFailed });
                     return;

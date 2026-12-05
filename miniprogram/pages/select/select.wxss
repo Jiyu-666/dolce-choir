@@ -127,3 +127,13 @@ button.import-btn {
 .score-btn {
     margin-top: 20rpx;
 }
+
+.cloud-library { margin: 20rpx 0; padding: 20rpx 24rpx; }
+.cloud-heading, .cloud-row { display: flex; align-items: center; gap: 12rpx; }
+.cloud-heading { justify-content: space-between; flex-wrap: wrap; }
+.cloud-subheading { display: block; margin-top: 18rpx; font-size: 27rpx; font-weight: 600; }
+.cloud-heading.cloud-subheading { display: flex; }
+.cloud-row { padding: 14rpx 0; border-bottom: 1rpx solid #eadfd8; }
+.cloud-backup { flex-wrap: wrap; }
+.cloud-backup .option-title { flex: 1 0 100%; }
+.cloud-btn { margin: 0; flex-shrink: 0; }
