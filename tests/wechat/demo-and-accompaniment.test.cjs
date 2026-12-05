@@ -19,14 +19,16 @@ const { createWxHost } = require('./e2e/helpers/wx-runtime.cjs');
 
 const DEMOS = [
   ['demo-satb-warmup', 'demo', 4, 4],
-  ['demo-ave-verum', 'ave-verum', 18, 5, 2, 66],
   ['demo-jasmine-flower', 'jasmine-flower', 16, 5, -1, 84],
 ];
 const ROLES = ['S', 'A', 'T', 'B'];
 const nearly = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, actual + ' != ' + expected);
 
-test('all three catalog scores preserve XML, have confirmed role bindings and lay out both views', () => {
-  assert.deepEqual(SONGS.map((s) => s.id), DEMOS.map(([id]) => id));
+test('the listed demo and explicit legacy fixture preserve XML, have confirmed role bindings and lay out both views', () => {
+  assert.deepEqual(SONGS.map((s) => s.id), ['demo-jasmine-flower']);
+  assert.equal(getDemoSongById('demo-ave-verum'), null);
+  assert.equal(getDemoSong().id, 'demo-jasmine-flower');
+  assert.equal(getDemoSongById('demo-jasmine-flower'), getDemoSong());
   assert.equal(getDemoSongById(), getDemoSong());
   assert.equal(getDemoSongById('demo'), getDemoSong());
   assert.equal(getDemoSongById('unknown'), null);
@@ -37,7 +39,7 @@ test('all three catalog scores preserve XML, have confirmed role bindings and la
     const { songId, roles } = buildScoreData(id);
     assert.equal(songId, id);
     assert.deepEqual(roles.map((r) => r.role), ROLES);
-    assert.equal(doc.songs[0].parts.length, parts);
+    assert.deepEqual(doc.songs[0].parts.map(({ id }) => id), parts === 5 ? [...ROLES, 'Pno'] : ROLES);
     assert.ok(doc.songs[0].parts.every((p) => p.measures.length === bars));
     const projection = projectChoir(doc, model.mapping, model.revision);
     assert.ok(projection.doc);
@@ -53,8 +55,7 @@ test('all three catalog scores preserve XML, have confirmed role bindings and la
         .every((part) => part.measures.slice(0, 2).every((m) => m.elements.every((el) => el.rest))));
       const lyrics = doc.songs[0].parts[0].measures.flatMap((m) => m.elements)
         .flatMap((el) => el.lyrics || []).map((lyric) => lyric.text + (lyric.trailingPunctuation || '')).join('');
-      if (file === 'jasmine-flower') assert.match(lyrics, /好一朵美丽的茉莉花，芬芳美丽满枝桠，又香又白人人夸/);
-      else assert.match(lyrics, /^Ave,aveverumcorpus/);
+      assert.match(lyrics, /好一朵美丽的茉莉花，芬芳美丽满枝桠，又香又白人人夸/);
     }
     for (const partScope of ['source', 'choir']) {
       const source = buildFullScoreSource(id, { partScope });
@@ -68,7 +69,7 @@ test('all three catalog scores preserve XML, have confirmed role bindings and la
 });
 
 test('piano timing matches the voice clock at both speeds, on both staves and through the introduction', () => {
-  assert.equal(buildAccompanimentPlan(getDemoSong(), 1), null);
+  assert.equal(buildAccompanimentPlan(getDemoSongById('demo-satb-warmup'), 1), null);
   for (const [, file, bars, , , bpm] of DEMOS.slice(1)) {
     const model = getDemoSongById('demo-' + file);
     const doc = loadScoreDoc(model.xml);
@@ -96,7 +97,7 @@ test('piano timing matches the voice clock at both speeds, on both staves and th
 });
 
 test('identical pitches on two piano staves only tie within their own lane', () => {
-  const model = getDemoSongById('demo-ave-verum');
+  const model = getDemoSongById('demo-jasmine-flower');
   const doc = loadScoreDoc(model.xml);
   const piano = doc.songs[0].parts.find((p) => p.id === 'Pno');
   const [top, bottom] = [1, 2].map((staff) => piano.measures[0].elements.find((el) => el.staff === staff));
@@ -106,14 +107,17 @@ test('identical pitches on two piano staves only tie within their own lane', () 
   // Give the other stave an adjacent equal-pitch note before the next top-staff attack.
   bottom.duration.divisions = top.duration.divisions;
   const elements = piano.measures[0].elements;
+  const nextBottom = elements.find((el) => el.staff === 2 && el !== bottom);
+  nextBottom.onset = 4;
+  bottom.onset = 0;
   elements.splice(elements.indexOf(bottom), 1);
   elements.splice(elements.indexOf(top) + 1, 0, bottom);
   nextTop.onset = top.duration.divisions;
   const notes = compileAccompanimentPlan(doc, model.revision, ['Pno']).notes.filter((n) => n.pitch === 60);
   const tied = notes.find((n) => n.staff === 1);
   const independent = notes.find((n) => n.staff === 2);
-  nearly(tied.endSeconds, 3 * 60 / 66);
-  nearly(independent.endSeconds, 60 / 66);
+  nearly(tied.endSeconds, 60 / 84);
+  nearly(independent.endSeconds, 0.5 * 60 / 84);
 });
 
 test('a real cross-staff tie sounds once, while other voices and untied notes attack independently', () => {
@@ -151,22 +155,22 @@ test('same-beat tie stops keep the explicit upper tie and the legacy lower tie o
 });
 
 test('source-only measure length, a repeat and mid-score tempo changes stay in lockstep', () => {
-  const model = getDemoSongById('demo-ave-verum');
+  const model = getDemoSongById('demo-jasmine-flower');
   const doc = loadScoreDoc(model.xml);
   const [soprano, , , , piano] = doc.songs[0].parts;
   piano.measures[0].duration = 20;
   soprano.measures[1].barlines = [{ location: 'left', repeat: 'forward' }];
   soprano.measures[2].barlines = [{ location: 'right', repeat: 'backward' }];
-  soprano.measures[2].directions = [{ type: 'sound', onset: 0, sound: { tempo: 132 } }];
+  soprano.measures[2].directions = [{ type: 'sound', onset: 0, sound: { tempo: 168 } }];
   const projection = projectChoir(doc, model.mapping, model.revision);
   assert.deepEqual(projection.issues, []);
   const speed = 1.25;
   const voice = compilePerformance(projection.doc, model.revision, { role: 'S', speed }, doc);
   const accompaniment = compileAccompanimentPlan(doc, model.revision, ['Pno'], { speed });
   assert.deepEqual(voice.measures.slice(0, 6).map((measure) => measure.measure), [0, 1, 2, 1, 2, 3]);
-  nearly(voice.measures[1].startSeconds, 5 * 60 / 66 / speed);
-  nearly(voice.measures[2].endSeconds - voice.measures[2].startSeconds, 4 * 60 / 132 / speed);
-  nearly(voice.measures[3].endSeconds - voice.measures[3].startSeconds, 4 * 60 / 66 / speed);
+  nearly(voice.measures[1].startSeconds, 5 * 60 / 84 / speed);
+  nearly(voice.measures[2].endSeconds - voice.measures[2].startSeconds, 4 * 60 / 168 / speed);
+  nearly(voice.measures[3].endSeconds - voice.measures[3].startSeconds, 4 * 60 / 84 / speed);
   nearly(voice.durationSeconds, accompaniment.durationSeconds);
   for (const measure of voice.measures) {
     assert.ok(accompaniment.notes.some((note) => Math.abs(note.startSeconds - measure.startSeconds) < 1e-8));
@@ -174,7 +178,7 @@ test('source-only measure length, a repeat and mid-score tempo changes stay in l
 });
 
 function saveDraft(extra = {}) {
-  const base = getDemoSongById('demo-ave-verum');
+  const base = getDemoSongById('demo-jasmine-flower');
   const id = 'imp-' + base.revision.slice(0, 12);
   const draft = {
     ...base, id, source: 'omr', hasAmbiguity: true,
@@ -221,7 +225,7 @@ test('saved draft is previewable in select and all three scoreview PDF actions a
     const draft = saveDraft();
     const select = host.loadPage('pages/select/select.js', { query: { songId: draft.id } });
     select.onShow();
-    assert.equal(select.data.songs.length, 3);
+    assert.deepEqual(select.data.songs.map(({ id }) => id), ['demo-jasmine-flower']);
     assert.equal(select.data.importedSongs[0].isDraft, true);
     select.handleScore();
     assert.equal(host.queryOf().get('draft'), '1');
@@ -260,7 +264,7 @@ test('a single-lane cloud draft previews one source staff and redirects practice
   const host = createWxHost();
   try {
     host.bootApp();
-    const xml = getDemoSongById('demo-ave-verum').xml.replace(/<part id="(?:A|T|B|Pno)">[\s\S]*?<\/part>/g, '');
+    const xml = getDemoSongById('demo-jasmine-flower').xml.replace(/<part id="(?:A|T|B|Pno)">[\s\S]*?<\/part>/g, '');
     const model = songFromMusicXml(xml, { source: 'omr' });
     const bindings = ROLES.map((role) => ({ role, name: role, partId: 'S', staff: 1, voice: 1, confirmed: false, allowUnison: true }));
     const draft = { ...model, mapping: { version: 1, revision: model.revision, bindings },
@@ -306,7 +310,7 @@ test('a piano-only draft opens the original score and plays both staves without 
   const host = createWxHost();
   try {
     host.bootApp();
-    const xml = getDemoSongById('demo-ave-verum').xml.replace(/<part id="[SATB]">[\s\S]*?<\/part>/g, '');
+    const xml = getDemoSongById('demo-jasmine-flower').xml.replace(/<part id="[SATB]">[\s\S]*?<\/part>/g, '');
     const model = songFromMusicXml(xml, { source: 'omr' });
     const draft = { ...model, mapping: { version: 1, revision: model.revision, bindings: [] },
       meta: { ...model.meta, reviewStatus: 'draft' } };
@@ -347,7 +351,7 @@ test('opening and sharing a cached PDF fails closed if songstore cannot reread t
   const host = createWxHost();
   try {
     host.bootApp();
-    const demo = getDemoSongById('demo-ave-verum');
+    const demo = getDemoSongById('demo-jasmine-flower');
     const confirmed = { ...demo, id: 'imp-confirmed' };
     putSong(confirmed);
     const page = host.loadPage('pages/scoreview/scoreview.js', { query: { songId: confirmed.id } });
@@ -401,7 +405,7 @@ test('reference audio renders SATB and piano and stops all voices on hide', asyn
   const host = createWxHost();
   try {
     host.bootApp();
-    const id = 'demo-ave-verum';
+    const id = 'demo-jasmine-flower';
     const page = host.loadPage('pages/scoreview/scoreview.js', { query: { songId: id } });
     await page.handleReference();
     assert.equal(page.data.previewing, true);
@@ -409,7 +413,7 @@ test('reference audio renders SATB and piano and stops all voices on hide', asyn
     const piano = buildAccompanimentPlan(getDemoSongById(id));
     assert.equal(host.audio.buffers.length, voiceCount + piano.notes.length);
     const firstPiano = host.audio.buffers[voiceCount];
-    nearly(host.audio.buffers[0].at - firstPiano.at, 480 / 66);
+    nearly(host.audio.buffers[0].at - firstPiano.at, 480 / 84);
     page.hide();
     assert.equal(page.data.previewing, false);
     assert.ok(host.audio.buffers.every((buffer) => buffer.stopped));
@@ -438,11 +442,11 @@ test('piano guide feeds the accompaniment at plan zero during the vocal rest int
   }
 });
 
-test('changing BPM from 66 to 132 during sample preparation invalidates the audition', async () => {
+test('changing BPM from 84 to 168 during sample preparation invalidates the audition', async () => {
   const host = createWxHost();
   try {
     host.bootApp();
-    const page = host.loadPage('pages/practice/practice.js', { query: { songId: 'demo-ave-verum', bpm: '66' } });
+    const page = host.loadPage('pages/practice/practice.js', { query: { songId: 'demo-jasmine-flower', bpm: '84' } });
     page.togglePiano();
     const vocals = [], accompaniment = [];
     let finishDecode;
@@ -456,8 +460,8 @@ test('changing BPM from 66 to 132 during sample preparation invalidates the audi
     const oldPreview = page.handlePreview();
     await new Promise(setImmediate);
     assert.equal(typeof finishDecode, 'function');
-    page.handleBpmInput({ detail: { value: '132' } });
-    assert.equal(page.bpm, 132);
+    page.handleBpmInput({ detail: { value: '168' } });
+    assert.equal(page.bpm, 168);
     finishDecode();
     await oldPreview;
     assert.deepEqual(vocals, []);
@@ -470,7 +474,7 @@ test('changing BPM from 66 to 132 during sample preparation invalidates the audi
     await preview;
     assert.deepEqual(vocals, buildImportedPlan(page.model, page.role, 2).notes);
     assert.deepEqual(accompaniment, buildAccompanimentPlan(page.model, 2).notes);
-    nearly(vocals[0].startSeconds, 480 / 132);
+    nearly(vocals[0].startSeconds, 480 / 168);
     page.unload();
   } finally {
     host.cleanup();

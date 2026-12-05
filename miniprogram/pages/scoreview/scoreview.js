@@ -18,11 +18,11 @@ const defaultBranding = require('../../config/branding.js');
 const { RELEASE } = require('../../utils/piano-schedule.js');
 const { speedForBpm, clampPracticeBpm } = require('../../utils/metronome.js');
 const {
-  ROLES,
   layoutScore,
   getScoreCoreSync,
   loadScoreCore,
   layoutFullScore,
+  choirFocusPartIndices,
 } = require('../../utils/scorelayout.js');
 const { renderVisible, renderVisibleFull, findHitNoteTarget, findHitMeasureTarget } = require('../../utils/scorerender.js');
 const { putSong } = require('../../utils/songstore.js');
@@ -313,14 +313,8 @@ Page({
   },
 
   scoreViewOptions(fullSource = this.fullSource, highlightRole = this.highlightRole) {
-    let focusPartIndices;
-    if (this.data.displayScope === 'single' && fullSource?.partScope === 'choir') {
-      const selected = ROLES.indexOf(highlightRole);
-      focusPartIndices = [selected < 0 ? 0 : selected];
-      fullSource.doc.songs[0].parts.forEach((part, index) => {
-        if (fullSource.pianoPartIds.includes(part.id)) focusPartIndices.push(index);
-      });
-    }
+    const focusPartIndices = this.data.displayScope === 'single'
+      ? choirFocusPartIndices(fullSource, highlightRole) : undefined;
     return {
       view: this.data.view,
       fontSize: this.data.fontSize,
@@ -1269,7 +1263,10 @@ Page({
       this.setData({ audioNotice: this.data.ui.playbackRangeUnavailable });
       return;
     }
-    let url = '/pages/practice/practice?songId=' + this.scoreData.songId + '&role=' + part.role;
+    let url = '/pages/practice/practice?songId=' + this.scoreData.songId + '&role=' + part.role
+      + '&solfegeMode=' + this.data.solfegeMode
+      + '&displayScope=' + this.data.displayScope
+      + '&includePiano=' + (this.data.hasPiano && this.data.showPiano ? '1' : '0');
     if (this.bpm !== null) {
       url += '&bpm=' + encodeURIComponent(String(this.bpm));
     }

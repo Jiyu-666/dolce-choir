@@ -10,15 +10,33 @@ const { findHitNoteTarget } = require('../../miniprogram/utils/scorerender.js');
 const { exportScorePdf, getPdfLibSync } = require('../../miniprogram/utils/scorepdf.js');
 const { chooseSampleKey, playbackRateFor } = require('../../miniprogram/utils/piano-schedule.js');
 const { SAMPLE_KEYS } = require('../../miniprogram/utils/piano.js');
+const { songFromMusicXml, confirmMapping } = require('../../miniprogram/utils/songmodel.js');
 const { putSong } = require('../../miniprogram/utils/songstore.js');
 
-const songId = 'demo-ave-verum';
+const songId = 'demo-jasmine-flower';
 const satb = ['choir-S', 'choir-A', 'choir-T', 'choir-B'];
 const setMode = (page, mode) => page.handleSolfegeChange({ currentTarget: { dataset: { mode } } });
 
 function openScore(host, query = {}) {
   host.bootApp();
   return host.loadPage('pages/scoreview/scoreview.js', { query: { songId, role: 'S', ...query } });
+}
+
+function saveDMajorFixture() {
+  const parts = [['S', 'F', 1, 4], ['A', 'D', 0, 4], ['T', 'C', 1, 4], ['B', 'D', 0, 3], ['Pno', 'D', 0, 4]];
+  const xml = '<score-partwise><part-list>' + parts.map(([id]) =>
+    `<score-part id="${id}"><part-name>${id === 'Pno' ? 'Piano' : id}</part-name></score-part>`).join('')
+    + '</part-list>' + parts.map(([id, step, alter, octave]) =>
+      `<part id="${id}"><measure number="1"><attributes><divisions>1</divisions><key><fifths>2</fifths></key></attributes>`
+      + [0, 1].map((i) => `<note><pitch><step>${step}</step><alter>${alter}</alter><octave>${octave}</octave></pitch>`
+        + '<duration>2</duration><type>half</type>'
+        + (id === 'Pno' ? `<notations><slur type="${i ? 'stop' : 'start'}"/></notations>` : '') + '</note>').join('')
+      + '</measure></part>').join('') + '</score-partwise>';
+  const model = songFromMusicXml(xml);
+  model.meta.pianoPartIds = ['Pno'];
+  putSong(confirmMapping(model, parts.slice(0, 4).map(([role]) =>
+    ({ role, partId: role, voice: 1, staff: 1, name: role, confirmed: true }))));
+  return model.id;
 }
 
 function assertLayout(layout, parts, pianoHeads) {
@@ -49,7 +67,7 @@ function boxCenter(target, jianpu = false) {
     : { xPx: xPt + wPt / 2, yPx: yPt + hPt / 2 };
 }
 
-test('Ave verum switches both solfege modes on screen and in actual offline PDF content', async () => {
+test('Jasmine Flower switches both solfege modes on screen and in actual offline PDF content', async () => {
   const host = createWxHost();
   try {
     const page = openScore(host);
@@ -71,8 +89,8 @@ test('Ave verum switches both solfege modes on screen and in actual offline PDF 
     for (const mode of modes) {
       setMode(page, mode);
       assert.equal(page.fullLayout.solfegeMode, mode);
-      assertLayout(page.fullLayout, [...satb, 'Pno'], 136);
-      assert.equal(page.fullLayout.noteHitTargets.flat().length, 285);
+      assertLayout(page.fullLayout, [...satb, 'Pno'], 162);
+      assert.equal(page.fullLayout.noteHitTargets.flat().length, 430);
       const pdf = await page.handleExportPdf();
       assert.equal(pdf.solfegeMode, mode);
       assert.equal(pdf.overlaps.length, 0);
@@ -80,9 +98,11 @@ test('Ave verum switches both solfege modes on screen and in actual offline PDF 
       const content = await pdfText(pdf);
       assert.ok(content.includes('Pno. · Piano'));
       for (const label of ['S', 'A', 'T', 'B']) assert.ok(content.includes(label));
-      assert.equal(content.includes('1=C [D]'), mode === 'fixed');
-      assert.equal(content.join('|').includes('1|=|D'), mode === 'movable');
-      assert.ok(content.join('|').includes(mode === 'fixed' ? ',|6|2|4|-' : ',|5|1|3|-'));
+      assert.equal(content.includes('1=C [F]'), mode === 'fixed');
+      assert.equal(content.join('|').includes('1|=|F'), mode === 'movable');
+      const digits = content.filter((text) => /^[0-7]$/.test(text)).join('');
+      // Soprano's first phrase in bar 3 is A4 A4 C5 D5 F5 F5 D5.
+      assert.ok(digits.includes(mode === 'fixed' ? '6612442' : '3356116'));
     }
     page.unload();
   } finally {
@@ -100,7 +120,7 @@ test('vocal focus and piano visibility compose in canvas and offline PDF', async
     page.handleDisplayScopeToggle();
     assert.equal(page.data.displayScope, 'single');
     assertLayout(page.fullLayout, ['choir-S'], 0);
-    assert.equal(page.fullLayout.noteHitTargets.flat().length, 44);
+    assert.equal(page.fullLayout.noteHitTargets.flat().length, 67);
     assert.ok(page.data.fallbackSystems.every((sys) => sys.rows.length === 1 && sys.rows[0].role === 'S'));
 
     const solo = await page.handleExportPdf();
@@ -110,36 +130,36 @@ test('vocal focus and piano visibility compose in canvas and offline PDF', async
     page.handlePianoToggle();
     assert.equal(page.data.showPiano, true);
     assert.equal(page.data.exportedPdfPath, '');
-    assertLayout(page.fullLayout, ['choir-S', 'Pno'], 136);
+    assertLayout(page.fullLayout, ['choir-S', 'Pno'], 162);
     const withPiano = await page.handleExportPdf();
     const withPianoText = await pdfText(withPiano);
     assert.ok(withPianoText.includes('Pno. · Piano'));
     assert.equal(withPianoText.includes('T'), false);
 
     page.handleRoleChange({ detail: { value: 1 } });
-    assertLayout(page.fullLayout, ['choir-A', 'Pno'], 136);
+    assertLayout(page.fullLayout, ['choir-A', 'Pno'], 162);
     page.handleDisplayScopeToggle();
-    assertLayout(page.fullLayout, [...satb, 'Pno'], 136);
+    assertLayout(page.fullLayout, [...satb, 'Pno'], 162);
     page.handlePartScopeToggle();
     assert.equal(page.fullSource.partScope, 'source');
-    assertLayout(page.fullLayout, ['S', 'A', 'T', 'B', 'Pno'], 136);
+    assertLayout(page.fullLayout, ['S', 'A', 'T', 'B', 'Pno'], 162);
     page.handleDisplayScopeToggle();
     assert.equal(page.fullSource.partScope, 'choir');
-    assertLayout(page.fullLayout, ['choir-A', 'Pno'], 136);
+    assertLayout(page.fullLayout, ['choir-A', 'Pno'], 162);
     page.unload();
   } finally {
     host.cleanup();
   }
 });
 
-test('tap staff or jianpu for the same F-sharp, play samples, and cancel in-flight playback on hide', async () => {
+test('tap staff or jianpu for the same A4, play samples, and cancel in-flight playback on hide', async () => {
   const host = createWxHost();
   try {
     const page = openScore(host);
     const layout = page.fullLayout;
-    const target = layout.noteHitTargets[0].find((t) => t.partId === 'choir-S' && t.midi === 66 && t.jpWPt);
+    const target = layout.noteHitTargets[0].find((t) => t.partId === 'choir-S' && t.midi === 69 && t.jpWPt);
     assert.ok(target);
-    const scrollTop = 80;
+    const scrollTop = Math.max(0, Math.floor(target.yPt - 50));
     page.handleScroll({ detail: { scrollTop } });
     for (const jianpu of [false, true]) {
       const { xPx, yPx } = boxCenter(target, jianpu);
@@ -151,18 +171,18 @@ test('tap staff or jianpu for the same F-sharp, play samples, and cancel in-flig
     const drawStart = host.canvasCalls.length;
     await page.handleScoreTap({ detail: { xPx: head.xPx, yPx: head.yPx - scrollTop } });
     assert.equal(page.selectedNote, target);
-    assert.equal(page.data.selectedNote.pitchName, 'F♯4');
+    assert.equal(page.data.selectedNote.pitchName, 'A4');
     assert.equal(page.data.selectedNote.movableLabel, '3 (Mi)');
-    assert.equal(page.data.selectedNote.fixedLabel, '♯4 (♯Fa)');
+    assert.equal(page.data.selectedNote.fixedLabel, '6 (La)');
     assert.equal(page.data.selectedNote.measureNumber, '3');
     assert.equal(page.data.selectedNote.partLabel, 'S');
     assert.equal(host.canvasCalls.slice(drawStart).filter(({ m }) => m === 'quadraticCurveTo').length, 8);
     const [first] = host.audio.buffers;
     assert.equal(host.audio.buffers.length, 1);
     assert.ok(first.buffer.length > 0 && first.duration > 0);
-    assert.equal(first.rate, playbackRateFor(66, chooseSampleKey(66, SAMPLE_KEYS)));
+    assert.equal(first.rate, playbackRateFor(69, chooseSampleKey(69, SAMPLE_KEYS)));
 
-    const next = layout.noteHitTargets[0].find((t) => t.partId === 'choir-S' && t.midi !== 66 && t.jpYPt > scrollTop);
+    const next = layout.noteHitTargets[0].find((t) => t.partId === 'choir-S' && t.midi !== 69 && t.jpYPt > scrollTop);
     const digit = boxCenter(next, true);
     const rect = { left: 17, top: 120, width: 330, height: page.data.viewportHeight };
     host.stub.createSelectorQuery = () => {
@@ -224,18 +244,53 @@ test('paged hit coordinates use the selected page and scaled viewport', () => {
   }
 });
 
-test('fixed-do compact data and WXML fallback preserve F-sharp spelling', () => {
+test('fixed-do compact data and WXML fallback preserve B-flat spelling', () => {
   const host = createWxHost({ hasCanvas2d: false });
   try {
     const page = openScore(host);
     assert.equal(page.data.fallback, true);
-    const movable = buildScoreData(songId).roles[0].notes.find((note) => note.pitch === 66);
-    const fixed = buildScoreData(songId, { solfegeMode: 'fixed' }).roles[0].notes.filter((note) => note.pitch === 66);
-    assert.deepEqual([movable.digit, movable.accidental], ['3', '']);
+    const movable = buildScoreData(songId).roles[3].notes.find((note) => note.pitch === 46);
+    const fixed = buildScoreData(songId, { solfegeMode: 'fixed' }).roles[3].notes.filter((note) => note.pitch === 46);
+    assert.deepEqual([movable.digit, movable.accidental], ['4', '']);
     assert.ok(fixed.length > 1);
+    assert.ok(fixed.every((note) => note.digit === '7' && note.accidental === '♭'));
+    setMode(page, 'fixed');
+    assert.ok(page.data.fallbackSystems.some((sys) => sys.rows[3].cells.some((cell) => cell.text === '♭7')));
+    page.unload();
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('D-major F-sharp retains exact movable and fixed labels on staff, Jianpu, fallback and PDF', async () => {
+  const host = createWxHost({ hasCanvas2d: false });
+  try {
+    host.bootApp();
+    const fixtureId = saveDMajorFixture();
+    const page = openScore(host, { songId: fixtureId });
+    assert.equal(page.data.fallback, true);
+    const layout = page.fullLayout;
+    const target = layout.noteHitTargets[0].find((hit) => hit.partId === 'choir-S' && hit.midi === 66);
+    assert.ok(target);
+    assert.equal(target.pitchName, 'F♯4');
+    assert.equal(target.movableLabel, '3 (Mi)');
+    assert.equal(target.fixedLabel, '♯4 (♯Fa)');
+    for (const jianpu of [false, true]) {
+      assert.equal(findHitNoteTarget(layout, boxCenter(target, jianpu)), target);
+    }
+    const movable = buildScoreData(fixtureId).roles[0].notes.find((note) => note.pitch === 66);
+    const fixed = buildScoreData(fixtureId, { solfegeMode: 'fixed' }).roles[0].notes.filter((note) => note.pitch === 66);
+    assert.deepEqual([movable.digit, movable.accidental], ['3', '']);
+    assert.equal(fixed.length, 2);
     assert.ok(fixed.every((note) => note.digit === '4' && note.accidental === '♯'));
+    const sourcePianoSlur = page.fullSource.sourceDoc.songs[0].marks.find(({ type }) => type === 'slur');
+    const pianoIds = new Map(page.fullSource.doc.songs[0].parts[4].measures[0].elements.map((el) => [el.srcId, el.id]));
+    assert.ok(sourcePianoSlur);
+    assert.ok(page.fullSource.doc.songs[0].marks.some(({ type, start, end }) =>
+      type === 'slur' && start === pianoIds.get(sourcePianoSlur.start) && end === pianoIds.get(sourcePianoSlur.end)));
     setMode(page, 'fixed');
     assert.ok(page.data.fallbackSystems.some((sys) => sys.rows[0].cells.some((cell) => cell.text === '♯4')));
+    assert.ok((await pdfText(await page.handleExportPdf())).includes('1=C [D]'));
     page.unload();
   } finally {
     host.cleanup();
@@ -446,7 +501,9 @@ test('Canvas keeps scaled jianpu below 6 px aligned with its note target', () =>
     const { renderPageToCanvas } = require('../../miniprogram/utils/scorerender.js');
     const layout = page.fullLayout;
     const laid = layout.pages[0];
-    const system = laid.root.children.find((item) => item.classes.has('staff-system'));
+    const system = laid.root.children.find((item) => item.classes.has('staff-system')
+      && item.children.some((measure) => measure.children.some((row) => row.classes.has('jianpu-row')
+        && row.children.some((col) => col.classes.has('jianpu-column') && col.data.src?.pitch))));
     const columns = system.children.flatMap((m) => m.children).filter((item) => item.classes.has('jianpu-row'))
       .flatMap((row) => row.children).filter((item) => item.classes.has('jianpu-column'));
     const col = columns.find((item) => item.data.src?.pitch);

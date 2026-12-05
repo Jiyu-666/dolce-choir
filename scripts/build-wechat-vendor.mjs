@@ -75,7 +75,6 @@ export async function buildWechatVendor({ mainOnly = false, genSmufl = false } =
   };
 
   const catalogSources = {
-    "demo-ave-verum": "public/choir/ave-verum.musicxml",
     "demo-jasmine-flower": "public/choir/jasmine-flower.musicxml",
   };
   const catalog = Object.fromEntries(Object.entries(catalogSources).map(([id, source]) => [

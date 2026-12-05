@@ -169,7 +169,7 @@ test('MusicXML 导入 → 映射 → 选曲 → 练唱 → 混排总谱：全链
   score.handleRoleChange({ detail: { value: '1' } });
   score.handlePractice();
   const fromScore = Object.fromEntries(queryOf(lastUrl(host.nav, 'navigate', '/pages/practice/practice')));
-  assert.deepEqual(fromScore, { songId: id, role: 'A' });
+  assert.deepEqual(fromScore, { songId: id, role: 'A', solfegeMode: 'movable', displayScope: 'all', includePiano: '0' });
   const alto = loadPage('practice');
   alto.onLoad(fromScore);
   assert.equal(alto.plan.firstPitch, 69, '从总谱进入时跟唱选择的女低音');

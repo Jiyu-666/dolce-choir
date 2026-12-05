@@ -46,7 +46,7 @@ function loadPracticePage(wxStub) {
 
 test('缺少录音接口时 onLoad 不抛异常，且页面数据完整', () => {
   const { page } = loadPracticePage({});
-  assert.doesNotThrow(() => page.onLoad({ songId: 'demo', role: 'S' }));
+  assert.doesNotThrow(() => page.onLoad({ songId: 'demo-satb-warmup', role: 'S' }));
 
   assert.ok(page.data.branding, 'branding 必须落地，否则整页 wx:if 渲染为空');
   assert.equal(page.data.songTitle.length > 0, true);
@@ -58,7 +58,7 @@ test('缺少录音接口时 onLoad 不抛异常，且页面数据完整', () => 
 
 test('缺少录音接口时页面不创建录音器，也不阻塞看谱', () => {
   const { page } = loadPracticePage({});
-  page.onLoad({ songId: 'demo', role: 'B' });
+  page.onLoad({ songId: 'demo-satb-warmup', role: 'B' });
   assert.equal(page.recorder, null, '录音器必须懒创建');
   assert.equal(page.role, 'B');
   // 低音声部首音低于 C4，应带下点
@@ -69,7 +69,7 @@ test('缺少录音接口时页面不创建录音器，也不阻塞看谱', () =>
 test('无录音接口时点击开始进入跟谱演示：走时间线但不采集、不评分', async () => {
   const redirects = [];
   const { page } = loadPracticePage({ redirectTo: ({ url }) => redirects.push(url) });
-  page.onLoad({ songId: 'demo', role: 'S' });
+  page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
   await page.handleStart();
 
   assert.equal(page.data.phase, 'leadin');
@@ -104,7 +104,7 @@ test('宿主提供录音接口时进入预备态并调度起音', async () => {
     redirectTo: ({ url }) => redirects.push(url),
   };
   const { page } = loadPracticePage(wxStub);
-  page.onLoad({ songId: 'demo', role: 'S' });
+  page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
   assert.equal(page.data.micSupported, true);
 
   await page.handleStart();
@@ -197,7 +197,7 @@ test('BPM 联动重建计划、两个开关独立、开始后设置冻结', asyn
     redirectTo: () => {},
     openSetting: () => {},
   });
-  page.onLoad({ songId: 'demo', role: 'S' });
+  page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
   const baseDuration = page.plan.durationSeconds;
   const baseClicks = page.clicks.length;
 
@@ -233,7 +233,7 @@ test('练唱页「四声部总谱」入口带上当前曲目与声部', () => {
   page.onLoad({ songId: 'demo', role: 'T' });
   page.handleScore();
   assert.equal(urls.length, 1);
-  assert.ok(urls[0].indexOf('/pages/scoreview/scoreview?songId=demo') === 0);
+  assert.equal(new URLSearchParams(urls[0].split('?')[1]).get('songId'), 'demo-jasmine-flower');
   assert.ok(urls[0].indexOf('role=T') > 0, '应高亮当前声部');
 });
 
@@ -253,7 +253,7 @@ test('录音器 onError 回调降级为权限提示', () => {
     setNavigationBarTitle: () => {},
     openSetting: () => {},
   });
-  page.onLoad({ songId: 'demo', role: 'S' });
+  page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
   page.ensureRecorder();
   handlers.error({ errMsg: 'operateRecorder:fail auth denied' });
   assert.equal(page.data.phase, 'denied');
@@ -376,7 +376,7 @@ test('RELEASE 修复回归：planStartClock 有限、预备拍正数 1..count、
     redirectTo: () => {},
     openSetting: () => {},
   });
-  page.onLoad({ songId: 'demo', role: 'S' });
+  page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
   page.engine = {
     available: true,
     canDecodeSamples: false,
@@ -598,7 +598,7 @@ test('BPM 跨页回环与结果页 1 起小节号映射：practice ↔ scoreview
   };
 
   const { page: practice } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxBase, sharedApp);
-  practice.onLoad({ songId: 'demo', role: 'T', bpm: '135' });
+  practice.onLoad({ songId: 'demo-satb-warmup', role: 'T', bpm: '135' });
   assert.equal(practice.data.bpm, 135);
   assert.ok(Math.abs(practice.plan.durationSeconds - 12 / 1.5) < 1e-6);
 
@@ -699,7 +699,7 @@ test('歧义/过期/未确认映射/无效声部/缺失曲目在 select 与 prac
   assert.ok(redirectUrls[0].startsWith('/pages/mapping/mapping?id=' + staleModel.id));
 
   const { page: pBadRole } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxStub);
-  assert.doesNotThrow(() => pBadRole.onLoad({ songId: 'demo', role: 'X' }));
+  assert.doesNotThrow(() => pBadRole.onLoad({ songId: 'demo-satb-warmup', role: 'X' }));
   assert.equal(pBadRole.data.phase, 'unsupported');
   assert.ok(pBadRole.data.notice.length > 0);
 
@@ -769,7 +769,7 @@ test('离线隐私与异常清理：零网络调用，handleMicFailure 停止录
     uploadFile: () => networkCalls.push('uploadFile'),
     setNavigationBarTitle: () => {},
   }, sharedApp);
-  page.onLoad({ songId: 'demo', role: 'S' });
+  page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
   page.recorder = { stop: () => { stopped += 1; } };
   page.comparison = { dummy: true };
   page.setData({ pianoOn: true });
@@ -819,7 +819,7 @@ test('英文 locale（en）：select / practice / result 渲染英文文案且�
   assert.equal(hasCjk(sel.data.parts[0].name), false);
 
   const { page: prac } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxEn, sharedApp);
-  prac.onLoad({ songId: 'demo', role: 'S' });
+  prac.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
   for (const k of ['title', 'cueButton', 'startButton', 'settingsTitle', 'bpmLabel', 'measureLabel', 'restIndicator']) {
     assert.equal(hasCjk(prac.data.branding.practice[k]), false, `practice.${k} 不得含中文`);
   }
@@ -937,7 +937,7 @@ test('微信 en_US / en_GB locale 在 select / practice / result 均命中英文
     assert.equal(sel.data.branding.select.title, 'Select Song & Part', `${lang} select 应为英文`);
 
     const { page: prac } = loadPageModule(path.join('pages', 'practice', 'practice.js'), wxLocale, sharedApp);
-    prac.onLoad({ songId: 'demo', role: 'S' });
+    prac.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     assert.equal(prac.data.branding.practice.title, 'Practice', `${lang} practice 应为英文`);
     assert.equal(prac.data.roleName, 'Soprano S');
 
@@ -950,13 +950,13 @@ test('微信 en_US / en_GB locale 在 select / practice / result 均命中英文
 test('BPM 清空或非正数输入与非法 options.bpm 不得静默夹紧到 40', () => {
   for (const badOpt of ['0', '-10', '', 'abc']) {
     const { page } = loadPracticePage({ setNavigationBarTitle: () => {} });
-    page.onLoad({ songId: 'demo', role: 'S', bpm: badOpt });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S', bpm: badOpt });
     assert.equal(page.bpm, 90, `options.bpm=${JSON.stringify(badOpt)} 应回退到 bpmDefault=90`);
     assert.equal(page.data.bpm, 90);
   }
 
   const { page, calls } = loadPracticePage({ setNavigationBarTitle: () => {} });
-  page.onLoad({ songId: 'demo', role: 'S' });
+  page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
   page.handleBpmInput({ detail: { value: '120' } });
   assert.equal(page.bpm, 120);
   assert.equal(page.data.bpm, 120);

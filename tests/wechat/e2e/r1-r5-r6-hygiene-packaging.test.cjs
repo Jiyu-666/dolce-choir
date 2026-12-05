@@ -407,6 +407,12 @@ test('T1-F12-01: build-wechat-vendor.mjs rebuilds all vendor bundles + manifest.
     const demoPath = path.join(sandbox, 'miniprogram', 'data', 'demo-xml.js');
     assert.ok(fs.existsSync(demoPath), 'miniprogram/data/demo-xml.js missing');
     assert.equal(sha256File(demoPath), manifest.demo.sha256, 'sha256 mismatch for demo-xml.js');
+    assert.deepEqual(manifest.demoCatalog.sources, {
+      'demo-jasmine-flower': 'public/choir/jasmine-flower.musicxml',
+    });
+    const catalogPath = path.join(sandbox, manifest.demoCatalog.output);
+    assert.equal(sha256File(catalogPath), manifest.demoCatalog.sha256);
+    assert.deepEqual(Object.keys(require(catalogPath)), ['demo-jasmine-flower']);
   } finally {
     cleanupDir(sandbox);
   }

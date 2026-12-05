@@ -32,9 +32,10 @@ test('内置曲：打开混排总谱并带上曲目 id', () => {
   const page = loadSelectPage({ navigateTo: ({ url }) => urls.push(url) });
   page.onLoad();
   page.onShow();
+  assert.equal(page.data.selectedSongId, 'demo-jasmine-flower');
   page.handleScore();
   assert.equal(urls.length, 1);
-  assert.equal(urls[0], '/pages/scoreview/scoreview?songId=demo-satb-warmup');
+  assert.equal(urls[0], '/pages/scoreview/scoreview?songId=demo-jasmine-flower');
 });
 
 test('导入曲未确认声部：先去映射页，不打开不完整的总谱', () => {

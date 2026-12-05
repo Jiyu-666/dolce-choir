@@ -3,14 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { deflateSync } = require('node:zlib');
-const { getDemoSong } = require('../../miniprogram/data/songs.js');
+const { getDemoSongById } = require('../../miniprogram/data/songs.js');
 const { getSong } = require('../../miniprogram/utils/songstore.js');
 const {
   CLOUD_ENV_ID, isCloudOmrAvailable, runCloudPdfOmr, unpackCloudResult,
 } = require('../../miniprogram/utils/cloud-omr.js');
 const { createWxHost } = require('./e2e/helpers/wx-runtime.cjs');
 
-const demo = getDemoSong();
+const demo = getDemoSongById('demo-satb-warmup');
 const FILE_ROOT = 'cloud://' + CLOUD_ENV_ID + '.bucket/';
 const source = {
   xml: demo.xml,

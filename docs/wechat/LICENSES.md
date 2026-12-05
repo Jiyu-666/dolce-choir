@@ -9,8 +9,7 @@
 | 音分/音准统计逻辑 | src/choir/comparison.ts 移植 | 同上游 MIT | 同上 |
 | 纯本地离线扫描五线谱识别分包 | `src/rasteromr/` + `src/omr/wechat_bridge.ts`（内置字形模板，无网络/无 ONNX）→ `miniprogram/subpackages/omr/rasteromr.js` | 同上游 MIT（Dolce） | 仓库根 LICENSE 全文保留；关于页列名说明 |
 | MPM 基频检测算法 | 按 pitchy 4.1.0（Ian Cleary，0BSD）算法重写，MPM 论文 McLeod & Wyvill | 0BSD | 关于页列名与链接；重写代码保留来源注记 |
-| 示例曲《四声部练习曲》 | 本仓库自制（public/choir/demo.musicxml 同内容） | CC0 | 关于页说明 |
-| 示例曲《圣体颂》K.618 | 莫扎特 1791 年作品第 1–18 小节。SATB 转录对照 Robert Garrigós 制谱，本仓库重新编配钢琴排练伴奏，设为 4/4、♩=66。 | 原作公版，参考制谱 CC BY 4.0，排练伴奏 CC0 1.0 | MusicXML 内嵌署名与说明。[参考制谱](https://github.com/robertgarrigos/lilypond-scores/blob/main/Mozart/Ave-verum-k618.ly) |
+| 旧版测试曲《四声部练习曲》 | 本仓库自制（public/choir/demo.musicxml 同内容） | CC0 | 显式 ID 回归测试 |
 | 示例曲《茉莉花》 | 江苏传统民歌，本仓库原创 SATB 和声与双谱表钢琴伴奏。 | 传统词曲公版，编配 CC0 1.0 | MusicXML 内嵌出处与许可。[传统旋律谱例](https://en.wikipedia.org/wiki/Mo_Li_Hua#Melody) |
 | 裁剪版 FluidR3 GM 三角钢琴采样 | `public/redist/soundfont/acoustic_grand_piano-mp3.js` 原样再分发、未改编码；由 `scripts/trim-soundfont.mjs` 裁成 23 键（E2–C6，步长 2 半音，742 KiB）→ `miniprogram/piano/samples.js` | **CC BY 3.0**，Frank Wen（FluidR3_GM.sf2），midi-js-soundfonts（Benjamin Gleitzman）转制 | `miniprogram/piano/LICENSE.txt` 收录署名原文并随包分发；关于页列名、许可与来源链接；采样文件头注明来源与 sha256 |
 | 起音 / 预备拍合成音 | WebAudio 振荡器合成的短音，未分发采样 | 自制 | 无需署名；采样不可用时「试听旋律」明确标注使用合成音，不冒充钢琴音色 |

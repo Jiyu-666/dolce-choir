@@ -383,6 +383,13 @@ function choirLayoutForFontSize(fontSize) {
   };
 }
 
+function choirFocusPartIndices(source, role) {
+  if (source?.partScope !== 'choir') return undefined;
+  const parts = source.doc.songs[0].parts;
+  return [Math.max(0, ROLES.indexOf(role)), ...parts.flatMap((part, index) =>
+    source.pianoPartIds.includes(part.id) ? [index] : [])];
+}
+
 function layoutFullScoreWithCore(core, sourceOrDoc, options) {
   const opts = options || {};
   const doc = resolveDocArg(sourceOrDoc);
@@ -468,6 +475,7 @@ module.exports = {
   getScoreCoreSync,
   loadScoreCore,
   layoutFullScore,
+  choirFocusPartIndices,
   layoutFullScoreAsync,
   layoutFullScoreWithCore,
   checkPageOverlaps,

@@ -16,6 +16,18 @@ import { checkJianpuOverlaps, createWechatMetaData, layoutChoirPages } from "../
 
 const score = (name: string) => loadScoreDoc(readFileSync(name, "utf8"));
 const publicScore = (name: string) => score(`public/choir/${name}.musicxml`);
+const dMajor = () => {
+  const parts = [
+    ["S", "F", 1, 4], ["A", "D", 0, 4], ["T", "C", 1, 4], ["B", "D", 0, 3], ["Pno", "D", 0, 4],
+  ] as const;
+  return loadScoreDoc("<score-partwise><part-list>" + parts.map(([id]) =>
+    `<score-part id="${id}"><part-name>${id === "Pno" ? "Piano" : id}</part-name></score-part>`).join("")
+    + "</part-list>" + parts.map(([id, step, alter, octave]) =>
+      `<part id="${id}"><measure number="1"><attributes><divisions>1</divisions><key><fifths>2</fifths></key></attributes>`
+      + `<note><pitch><step>${step}</step><alter>${alter}</alter><octave>${octave}</octave></pitch>`
+      + "<duration>4</duration><type>whole</type></note></measure></part>").join("") + "</score-partwise>");
+};
+const regressionScore = (name: string) => name === "D-major fixture" ? dMajor() : publicScore(name);
 const chords = (part: Part): Chord[] => part.measures.flatMap((m) => m.elements.filter((e): e is Chord => e.kind === "chord"));
 const pitched = (part: Part): (Note & { pitch: Pitch })[] =>
   chords(part).flatMap((c) => c.notes).filter((n): n is Note & { pitch: Pitch } => !!n.pitch);
@@ -29,12 +41,12 @@ function progression(keys: (number | null)[], pitches: [Pitch["step"], number][]
 
 describe("fixed and movable do", () => {
   it.each([
-    ["ave-verum", 2, "F", 1, 3, 4, "sharp"],
-    ["ave-verum", 2, "C", 1, 7, 1, "sharp"],
+    ["D-major fixture", 2, "F", 1, 3, 4, "sharp"],
+    ["D-major fixture", 2, "C", 1, 7, 1, "sharp"],
     ["jasmine-flower", -1, "B", -1, 4, 7, "flat"],
     ["demo", 0, "C", 0, 1, 1, undefined],
   ] as const)("spells %s (%s fifths), %s/%s", (name, fifths, step, alter, relative, absolute, accidental) => {
-    const doc = publicScore(name);
+    const doc = regressionScore(name);
     const before = JSON.stringify(doc);
     expect(doc.songs[0]!.parts[0]!.measures[0]!.attrs!.key!.fifths).toBe(fifths);
     const find = (parts: Part[]) => parts.flatMap(pitched).find((n) => n.pitch.step === step && n.pitch.alter === alter)!;
@@ -79,7 +91,6 @@ describe("fixed and movable do", () => {
 
 const fixtures = [
   "public/choir/demo.musicxml",
-  "public/choir/ave-verum.musicxml",
   "public/choir/jasmine-flower.musicxml",
   "testdata/choir/雨后轻风有香.musicxml",
 ];
@@ -95,6 +106,13 @@ for (const path of fixtures) {
     });
   });
 }
+
+it.each<SolfegeMode>(["movable", "fixed"])("lays out D-major SATB and piano without collisions in %s do", (solfegeMode) => {
+  const result = layoutChoirPages({ doc: dMajor(), view: "mixed", widthPt: 375, solfegeMode });
+  expect(result.overlaps).toEqual([]);
+  expect(result.jianpuOverlaps).toEqual([]);
+  expect(checkJianpuOverlaps(result.pages, 0.25)).toEqual([]);
+});
 
 it.each<SolfegeMode>(["movable", "fixed"])("aligns the opening Jasmine Flower vocal rests in %s do at 375 pt", (solfegeMode) => {
   const layout = layoutChoirPages({ doc: publicScore("jasmine-flower"), view: "mixed", widthPt: 375, solfegeMode });
@@ -151,8 +169,8 @@ it.each<SolfegeMode>(["movable", "fixed"])("aligns the opening Jasmine Flower vo
   expect(Math.abs(sopranoGapPt - altoGapPt)).toBeLessThan(2);
 });
 
-it.each(["ave-verum", "jasmine-flower"])("exports every pitched note and overlays only SATB in %s", (name) => {
-  const doc = publicScore(name);
+it.each(["D-major fixture", "jasmine-flower"])("exports every pitched note and overlays only SATB in %s", (name) => {
+  const doc = regressionScore(name);
   const result = layoutChoirPages({ doc, widthPt: 375, heightPt: 530, solfegeMode: "fixed" });
   const targets = result.noteHitTargets.flat();
   expect(targets).toHaveLength(doc.songs[0]!.parts.flatMap(pitched).length);
@@ -199,14 +217,14 @@ it.each(["ave-verum", "jasmine-flower"])("exports every pitched note and overlay
       }
     }
   }
-  const [pitchName, midi, movableLabel, fixedLabel] = name === "ave-verum"
+  const [pitchName, midi, movableLabel, fixedLabel] = name === "D-major fixture"
     ? ["F♯4", 66, "3 (Mi)", "♯4 (♯Fa)"]
     : ["B♭4", 70, "4 (Fa)", "♭7 (♭Si)"];
   expect(targets).toContainEqual(expect.objectContaining({ pitchName, midi, movableLabel, fixedLabel }));
 });
 
 it("keeps the original part index after focusing and excludes piano even in an explicit overlay list", () => {
-  const doc = publicScore("ave-verum");
+  const doc = publicScore("jasmine-flower");
   const piano = layoutChoirPages({ doc, jianpuParts: [4], widthPt: 375 });
   expect(piano.noteHitTargets.flat().filter((hit) => hit.jpXPt !== undefined)).toHaveLength(0);
   const focused = layoutChoirPages({ doc, focusPartIndices: [2, 4], showPiano: false, widthPt: 375 });

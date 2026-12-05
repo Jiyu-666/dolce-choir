@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { getDemoSong } = require('../../miniprogram/data/songs.js');
+const { getDemoSongById } = require('../../miniprogram/data/songs.js');
 const { buildImportedPlan } = require('../../miniprogram/utils/songplan.js');
 const {
   frequencyOfMidi, pitchCents, centsStatus, liveComparison, PracticeComparison,
@@ -35,7 +35,7 @@ test('音分与状态：±50 音分、严格八度', () => {
 });
 
 test('实时判定：唱准/高八度/静音/休止区', () => {
-  const plan = buildImportedPlan(getDemoSong(), 'S');
+  const plan = buildImportedPlan(getDemoSongById('demo-satb-warmup'), 'S');
   const first = plan.notes[0]; // C5 = 72
   const mid = (first.startSeconds + first.endSeconds) / 2;
   assert.equal(liveComparison(plan, pitchedFrame(frequencyOfMidi(72), 0), mid, SR).state, 'correct');
@@ -46,7 +46,7 @@ test('实时判定：唱准/高八度/静音/休止区', () => {
 });
 
 test('统计：全程唱准 → 覆盖率与音准均接近 100%，无问题小节', () => {
-  const plan = buildImportedPlan(getDemoSong(), 'S');
+  const plan = buildImportedPlan(getDemoSongById('demo-satb-warmup'), 'S');
   const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
   for (let t = 0; t < plan.durationSeconds; t += FRAME) {
     const note = plan.notes.find((n) => n.startSeconds <= t && n.endSeconds > t);
@@ -60,7 +60,7 @@ test('统计：全程唱准 → 覆盖率与音准均接近 100%，无问题小�
 });
 
 test('统计：整体高八度 → 音准 0%，且明确区分于唱准', () => {
-  const plan = buildImportedPlan(getDemoSong(), 'A');
+  const plan = buildImportedPlan(getDemoSongById('demo-satb-warmup'), 'A');
   const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
   for (let t = 0; t < plan.durationSeconds; t += FRAME) {
     const note = plan.notes.find((n) => n.startSeconds <= t && n.endSeconds > t);
@@ -72,7 +72,7 @@ test('统计：整体高八度 → 音准 0%，且明确区分于唱准', () => 
 });
 
 test('统计：只唱第一小节 → 覆盖率不足 50% 不给整段结论', () => {
-  const plan = buildImportedPlan(getDemoSong(), 'T');
+  const plan = buildImportedPlan(getDemoSongById('demo-satb-warmup'), 'T');
   const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
   const firstMeasureEnd = plan.measures[0].endSeconds;
   for (let t = 0; t < plan.durationSeconds; t += FRAME) {
@@ -87,7 +87,7 @@ test('统计：只唱第一小节 → 覆盖率不足 50% 不给整段结论', (
 });
 
 test('统计：全程静音 → 覆盖率 0、无结论', () => {
-  const plan = buildImportedPlan(getDemoSong(), 'B');
+  const plan = buildImportedPlan(getDemoSongById('demo-satb-warmup'), 'B');
   const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
   for (let t = 0; t < plan.durationSeconds; t += FRAME) cmp.add(silentFrame(t), t, true);
   const r = cmp.result();
@@ -96,7 +96,7 @@ test('统计：全程静音 → 覆盖率 0、无结论', () => {
 });
 
 test('统计：唱错一个音 → 对应小节进入问题小节', () => {
-  const plan = buildImportedPlan(getDemoSong(), 'S');
+  const plan = buildImportedPlan(getDemoSongById('demo-satb-warmup'), 'S');
   const cmp = new PracticeComparison(plan, 'demo', 1, SR, { seconds: 0, calibrated: false });
   for (let t = 0; t < plan.durationSeconds; t += FRAME) {
     const note = plan.notes.find((n) => n.startSeconds <= t && n.endSeconds > t);
@@ -114,7 +114,7 @@ test('节奏容差：变速倍率 speed=0.5 与 speed=1.5 下不重复乘以 pla
   const { enumerateLanes } = require('../../miniprogram/vendor/performance.js');
 
   // 1) demo.musicxml (m1-m2 90 BPM, m3-m4 72 BPM) at speed = 0.5 -> effective 45 / 36 BPM
-  const planSlow = buildImportedPlan(getDemoSong(), 'S', 0.5);
+  const planSlow = buildImportedPlan(getDemoSongById('demo-satb-warmup'), 'S', 0.5);
   const cmpSlow = new PracticeComparison(planSlow, 'demo-slow', 1, SR, { seconds: 0, calibrated: false });
   const slowRes0 = cmpSlow.result();
   assert.ok(Math.abs(slowRes0.notes[0].onsetToleranceSeconds - (0.2 * 60 / 45)) < 1e-6);
@@ -171,7 +171,7 @@ test('节奏容差：变速倍率 speed=0.5 与 speed=1.5 下不重复乘以 pla
   assert.equal(fast60Res.notes[1].onsetWithinTolerance, false, '0.14s > 0.1333s must fail');
 
   // 3) demo.musicxml at speed = 1.5 (effective 135 / 108 BPM) hits 0.12s floor cleanly
-  const planFastDemo = buildImportedPlan(getDemoSong(), 'S', 1.5);
+  const planFastDemo = buildImportedPlan(getDemoSongById('demo-satb-warmup'), 'S', 1.5);
   const fastDemoRes = new PracticeComparison(planFastDemo, 'demo-fast', 1, SR, { seconds: 0, calibrated: false }).result();
   assert.equal(fastDemoRes.notes[0].onsetToleranceSeconds, 0.12);
   assert.equal(fastDemoRes.notes[8].onsetToleranceSeconds, 0.12);

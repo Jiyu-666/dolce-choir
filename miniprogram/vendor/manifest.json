@@ -1,6 +1,6 @@
 {
-  "builtAt": "2026-12-05T06:43:51.967Z",
-  "commit": "f51fb10b",
+  "builtAt": "2026-12-05T07:32:55.864Z",
+  "commit": "51a0080f",
   "bundles": {
     "score": {
       "entry": "src/wechat/entries/score.ts",
@@ -25,11 +25,10 @@
   },
   "demoCatalog": {
     "sources": {
-      "demo-ave-verum": "public/choir/ave-verum.musicxml",
       "demo-jasmine-flower": "public/choir/jasmine-flower.musicxml"
     },
     "output": "miniprogram/data/demo-catalog.js",
-    "bytes": 154549,
-    "sha256": "b93957fb99cbb89a94c6cd0167145bf9889abbc1dc319527b7503846f52e69e9"
+    "bytes": 91447,
+    "sha256": "7d33995c4204c540b2c2176a5738932ec218f18aeda0a093a7d927ec3d62a37d"
   }
 }

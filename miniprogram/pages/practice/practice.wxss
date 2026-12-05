@@ -1,12 +1,18 @@
+.container {
+    padding: 16rpx 20rpx 32rpx;
+}
+
 .header {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    margin: 8rpx 0 20rpx;
+    align-items: center;
+    gap: 12rpx;
+    margin-bottom: 10rpx;
 }
 
 .song-title {
-    font-size: 38rpx;
+    min-width: 0;
+    flex: 1;
+    font-size: 34rpx;
     font-weight: 700;
     color: #7b241c;
 }
@@ -37,9 +43,9 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 12rpx;
-    padding: 10rpx 16rpx;
-    margin-bottom: 12rpx;
+    gap: 4rpx 12rpx;
+    padding: 4rpx 12rpx;
+    margin-bottom: 4rpx;
     background: #fdf6f2;
     border-radius: 12rpx;
     font-size: 24rpx;
@@ -128,8 +134,59 @@ button.reset-measure-btn {
     border-radius: 10rpx;
 }
 
+.score-options {
+    gap: 6rpx 14rpx;
+}
+
+.score-option-group {
+    display: flex;
+    gap: 4rpx;
+}
+
+.mixed-score {
+    position: relative;
+    overflow: hidden;
+    background: #fff;
+    border-radius: 20rpx;
+    margin-bottom: 12rpx;
+}
+
+.mixed-score-surface,
+.mixed-scroll {
+    width: 100%;
+}
+
+.mixed-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    pointer-events: none;
+}
+
+button.mixed-note-hint {
+    position: absolute;
+    right: 12rpx;
+    bottom: 12rpx;
+    width: auto;
+    max-width: calc(100% - 24rpx);
+    padding: 4rpx 16rpx;
+    border-radius: 20rpx;
+    background: #f3e5de;
+    color: #71362b;
+    font-size: 24rpx;
+    line-height: 1.5;
+}
+
+.mixed-fallback {
+    color: #8a5a2b;
+    font-size: 24rpx;
+    margin-bottom: 6rpx;
+}
+
 .score {
     max-height: 44vh;
+    margin-bottom: 12rpx;
 }
 
 .measure-row {
@@ -280,7 +337,9 @@ button.reset-measure-btn {
 
 /* 反馈区 */
 .feedback {
-    min-height: 220rpx;
+    min-height: 84rpx;
+    padding: 12rpx 20rpx;
+    margin-bottom: 12rpx;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -465,22 +524,20 @@ button.bpm-btn {
 .controls {
     display: flex;
     flex-wrap: wrap;
-    gap: 20rpx;
-    margin-top: 8rpx;
+    gap: 8rpx;
+    margin-bottom: 12rpx;
 }
 
 button.control-btn {
     width: auto;
-    flex: 1;
-}
-
-button.preview-btn {
-    flex: 0 0 100%;
-    width: 100%;
-}
-
-.score-link {
+    flex: 1 1 auto;
+    padding: 10rpx 12rpx;
     font-size: 26rpx;
-    padding: 10rpx 0;
-    margin-bottom: 16rpx;
+}
+
+button.score-link {
+    width: auto;
+    flex-shrink: 0;
+    padding: 4rpx 16rpx;
+    font-size: 24rpx;
 }

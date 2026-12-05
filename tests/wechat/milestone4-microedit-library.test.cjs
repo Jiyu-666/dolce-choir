@@ -350,6 +350,7 @@ test('select is offline at launch, then supports curated practice, authenticated
     const page = host.loadPage('select', { autoLoad: true });
     page.show();
     assert.equal(page.data.cloudOpen, false);
+    assert.equal(page.data.selectedSongId, 'demo-jasmine-flower');
     assert.deepEqual(init, []);
     assert.deepEqual(calls, []);
     await page.handleToggleCloudPanel();

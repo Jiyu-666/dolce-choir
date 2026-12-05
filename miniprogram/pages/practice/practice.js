@@ -10,7 +10,9 @@ const {
     TempoClock,
 } = require('../../utils/songplan.js');
 const { getSong, putSong } = require('../../utils/songstore.js');
-const { isUnconfirmedUnisonDraft } = require('../../utils/scoredata.js');
+const { buildFullScoreSource, isUnconfirmedUnisonDraft } = require('../../utils/scoredata.js');
+const { choirFocusPartIndices, getScoreCoreSync, loadScoreCore, layoutFullScore } = require('../../utils/scorelayout.js');
+const { renderVisibleFull, findHitMeasureTarget, findHitNoteTarget } = require('../../utils/scorerender.js');
 const { WindowedPitchAnalyzer } = require('../../utils/pitch.js');
 const { liveComparison, PracticeComparison } = require('../../utils/comparison.js');
 const { createAudioEngine } = require('../../utils/audio.js');
@@ -46,9 +48,9 @@ const DEFAULT_PRACTICE_ZH = {
     ...defaultBranding.practice,
     measureSuffix: ' 小节',
     title: '练唱',
-    cueButton: '听起音',
+    cueButton: '给标准音',
     startButton: '开始练唱',
-    stopButton: '结束练习',
+    stopButton: '停止',
     listening: '正在聆听…',
     micDenied: '需要麦克风权限才能练唱。请在系统设置中允许录音权限后重试。',
     micPreparing: '正在准备麦克风…',
@@ -67,7 +69,7 @@ const DEFAULT_PRACTICE_ZH = {
     statusTransition: '换音中',
     statusRest: '请保持安静',
     cueDoneWait: '起音结束，准备唱',
-    readyHint: '先点「听起音」找到音高，再点「开始练唱」；练习中会按谱面逐音给出反馈。',
+    readyHint: '先点「给标准音」找到音高，再点「开始练唱」；练习中会按谱面逐音给出反馈。',
     leadinLabel: '预备',
     settingsTitle: '练习设置',
     bpmLabel: '速度',
@@ -75,7 +77,7 @@ const DEFAULT_PRACTICE_ZH = {
     bpmAssumedHint: '谱面未标速度，按 90 BPM 假定',
     metronomeLabel: '持续节拍器',
     pianoLabel: '钢琴跟唱',
-    previewButton: '试听这条旋律',
+    previewButton: '试听',
     previewing: '试听中…',
     previewWithSamples: '正在用钢琴采样试听',
     previewFallback: '当前环境不支持采样解码，试听使用合成音（非钢琴音色）',
@@ -84,7 +86,7 @@ const DEFAULT_PRACTICE_ZH = {
     emptyRole: '这个声部在本谱里没有可唱的音符（全为休止），请回选曲页换一个声部。',
     settingsLockedHint: '结束本次练习后可调整设置',
     feedbackLabel: '音准反馈',
-    scoreEntry: '四声部总谱',
+    scoreEntry: '总谱',
     measureLabel: '第',
     measureUnit: '小节',
     beatLabel: '拍',
@@ -144,7 +146,7 @@ const DEFAULT_PRACTICE_EN = {
     emptyRole: 'This part has only rests in this score. Choose another part on the selection page.',
     settingsLockedHint: 'End this session to change these settings',
     feedbackLabel: 'Pitch feedback',
-    scoreEntry: 'Full SATB score',
+    scoreEntry: 'Full score',
     measureLabel: 'M.',
     measureUnit: '',
     beatLabel: 'Beat',
@@ -385,6 +387,15 @@ Page({
         songTitle: '',
         roleName: '',
         scoreRows: [],
+        scoreViewMode: 'mixed',
+        solfegeMode: 'movable',
+        displayScope: 'single',
+        includePiano: false,
+        mixedViewportHeight: 380,
+        mixedContentHeight: 0,
+        mixedScrollTopPx: 0,
+        mixedFallback: false,
+        tappedNoteHint: '',
         phase: 'ready', // ready | leadin | practicing | finished | denied | unsupported
         phaseText: '',
         currentNoteKey: '',
@@ -437,6 +448,9 @@ Page({
         this._unloaded = false;
         this._pageHidden = false;
         this._starting = false;
+        this.mixedScrollTop = 0;
+        this._mixedLayoutRevision = 0;
+        this._lastCanvasKey = '';
         // 页面渲染所需数据必须最先落地：任何能力探测、数据缺失或提前跳转
         // 都不能导致整页白屏（首版与 M-A5 联调各发现一次同类缺陷）。
         const branding = resolveBranding();
@@ -600,6 +614,12 @@ Page({
         if (!this.plan.notes.length) notices.push(practiceText.emptyRole || '');
         if (options?.mixMode === 'piano' && !hasPiano) notices.push(practiceText.pianoUnavailable);
         const notice = notices.filter(Boolean).join(' ');
+        let windowInfo;
+        try { windowInfo = wx.getWindowInfo?.() || wx.getSystemInfoSync?.(); } catch (_) { /* 默认尺寸 */ }
+        const windowWidth = windowInfo?.windowWidth || 360;
+        this.mixedViewportWidth = windowWidth * (710 / 750);
+        this.mixedPixelRatio = Math.min(3, Math.max(1, windowInfo?.pixelRatio || 1));
+        const mixedViewportHeight = Math.min(400, Math.max(320, Math.round((windowInfo?.windowHeight || 680) - 300)));
 
         this.setData({
             branding,
@@ -607,6 +627,10 @@ Page({
             isDraft: allowDraft,
             roleName,
             scoreRows: buildScoreRows(this.plan),
+            mixedViewportHeight,
+            solfegeMode: options?.solfegeMode === 'fixed' ? 'fixed' : 'movable',
+            displayScope: options?.displayScope === 'all' ? 'all' : 'single',
+            includePiano: hasPiano && options?.includePiano === '1',
             measureCount: this.measureCount,
             countinBeats: Array.from({ length: countInfoStart.count }, (v, k) => k + 1),
             audioAvailable: this.engine.available,
@@ -638,11 +662,253 @@ Page({
             inRest,
             activeRestKey: '',
         });
+        this.relayoutMixedScore();
         try {
             wx.setNavigationBarTitle({ title: songTitle + ' · ' + roleName });
         } catch (err) {
             /* 部分宿主不支持动态标题，沿用 app.json 默认标题 */
         }
+    },
+
+    onReady() {
+        this._mixedViewReady = true;
+        this.initMixedCanvas();
+    },
+
+    relayoutMixedScore() {
+        if (!this.model || this.data.scoreViewMode !== 'mixed' || this._unloaded) return;
+        const { solfegeMode, displayScope, includePiano, mixedViewportHeight } = this.data;
+        try {
+            if (!this.fullSource) {
+                this.fullSource = buildFullScoreSource(this.songId, {
+                    solfegeMode, ...this.planOptions,
+                }, this.model);
+            } else if (this.fullSource.solfegeMode !== solfegeMode) {
+                this.fullSource = { ...this.fullSource, solfegeMode };
+            }
+            if (!getScoreCoreSync()) {
+                this.setMixedFallback();
+                if (!this._mixedCoreLoad) {
+                    this._mixedCoreLoad = loadScoreCore().then(() => {
+                        this._mixedCoreLoad = null;
+                        this.relayoutMixedScore();
+                    }).catch(() => { this._mixedCoreLoad = null; });
+                }
+                return;
+            }
+            const layout = layoutFullScore(this.fullSource, {
+                view: 'mixed',
+                pageMode: 'scroll',
+                viewportWidth: this.mixedViewportWidth,
+                solfegeMode,
+                showPiano: includePiano,
+                focusPartIndices: displayScope === 'single'
+                    ? choirFocusPartIndices(this.fullSource, this.role) : undefined,
+            });
+            const page = layout.pages[0];
+            if (!page?.widthPt || !Number.isFinite(layout.contentHeight)) throw new Error('Invalid score layout');
+            this.fullLayout = layout;
+            this._mixedLayoutRevision++;
+            const mixedContentHeight = Math.max(mixedViewportHeight,
+                Math.ceil(layout.contentHeight * this.mixedViewportWidth / page.widthPt));
+            this.setData({ mixedContentHeight, mixedFallback: false }, () => this.initMixedCanvas());
+            const maxScrollTop = mixedContentHeight - mixedViewportHeight;
+            if (this.mixedScrollTop > maxScrollTop) this.scrollMixedScoreTo(maxScrollTop);
+            this.syncMixedScore(true);
+        } catch (_) {
+            this.setMixedFallback();
+        }
+    },
+
+    initMixedCanvas() {
+        if (!this._mixedViewReady || this.data.scoreViewMode !== 'mixed' || this.data.mixedFallback
+            || !this.fullLayout || this._pageHidden || this._unloaded || this.mixedCtx) return;
+        const token = (this._mixedCanvasToken || 0) + 1;
+        this._mixedCanvasToken = token;
+        try {
+            wx.createSelectorQuery().in(this).select('#practice-score-canvas')
+                .fields({ node: true, size: true }).exec((res) => {
+                    if (token !== this._mixedCanvasToken || this._pageHidden || this._unloaded) return;
+                    try {
+                        const item = res?.[0];
+                        const ctx = item?.node?.getContext('2d');
+                        if (!ctx || typeof ctx.scale !== 'function' || !(item.width > 0)) {
+                            this.setMixedFallback();
+                            return;
+                        }
+                        const widthChanged = this.mixedViewportWidth !== item.width;
+                        this.mixedViewportWidth = item.width;
+                        item.node.width = Math.round(item.width * this.mixedPixelRatio);
+                        item.node.height = Math.round(this.data.mixedViewportHeight * this.mixedPixelRatio);
+                        ctx.scale(this.mixedPixelRatio, this.mixedPixelRatio);
+                        this.mixedCtx = ctx;
+                        this._lastCanvasKey = '';
+                        if (widthChanged) this.relayoutMixedScore();
+                        else this.drawMixedScore();
+                    } catch (_) {
+                        this.setMixedFallback();
+                    }
+                });
+        } catch (_) {
+            this.setMixedFallback();
+        }
+    },
+
+    setMixedFallback() {
+        this._mixedCanvasToken = (this._mixedCanvasToken || 0) + 1;
+        this.mixedCtx = null;
+        this.fullLayout = null;
+        this.setData({ mixedFallback: true });
+    },
+
+    syncMixedScore(forceFollow = false) {
+        if (!this.fullLayout || this.data.scoreViewMode !== 'mixed') return;
+        const { activeMeasureIndex, mixedViewportHeight, mixedContentHeight } = this.data;
+        if (forceFollow || this._mixedFollowMeasure !== activeMeasureIndex) {
+            // A repeated printed bar has its own index for each playback occurrence.
+            const printedIndex = this.plan.measures[activeMeasureIndex]?.measure - 1;
+            this._mixedFollowMeasure = activeMeasureIndex;
+            const target = this.fullLayout.measureHitTargets[0]?.find((hit) => hit.measureIndex === printedIndex);
+            if (target) {
+                const y = target.yPt * this.mixedViewportWidth / this.fullLayout.pages[0].widthPt;
+                const top = this.mixedScrollTop;
+                if (y < top + 24 || y > top + mixedViewportHeight - 90) {
+                    const next = Math.max(0, Math.min(mixedContentHeight - mixedViewportHeight, Math.round(y - 24)));
+                    if (next !== top) this.scrollMixedScoreTo(next);
+                }
+            }
+        }
+        this.drawMixedScore();
+    },
+
+    scrollMixedScoreTo(next) {
+        const previous = this.mixedScrollTop;
+        if (!this.mixedCtx) this.mixedScrollTop = next;
+        // Draw each visible position from native scroll events during the animation.
+        // Manual scrolling changes the observed position without echoing scroll-top.
+        if (this.data.mixedScrollTopPx !== next) {
+            this.setData({ mixedScrollTopPx: next });
+        } else if (previous !== next) {
+            this.setData({ mixedScrollTopPx: previous }, () => {
+                if (this.data.scoreViewMode === 'mixed' && this.data.mixedScrollTopPx === previous) {
+                    this.setData({ mixedScrollTopPx: next });
+                }
+            });
+        }
+    },
+
+    drawMixedScore() {
+        if (!this.mixedCtx || !this.fullLayout || this._pageHidden || this.data.scoreViewMode !== 'mixed') return;
+        const { activeMeasureIndex, loopEnabled, loopStartIndex, loopEndIndex, mixedViewportHeight } = this.data;
+        const key = [this._mixedLayoutRevision, activeMeasureIndex, loopEnabled,
+            loopStartIndex, loopEndIndex, this.mixedScrollTop].join(':');
+        if (key === this._lastCanvasKey) return;
+        const measures = this.plan.measures;
+        try {
+            renderVisibleFull(this.mixedCtx, this.fullLayout, this.mixedScrollTop, mixedViewportHeight, {
+                width: this.mixedViewportWidth,
+                highlightRole: this.role,
+                playingMeasureIndex: measures[activeMeasureIndex]?.measure - 1,
+                loopRange: {
+                    enabled: loopEnabled,
+                    startIndex: measures[loopStartIndex]?.measure - 1,
+                    endIndex: measures[loopEndIndex]?.measure - 1,
+                    measureIndices: loopEnabled
+                        ? new Set(measures.slice(loopStartIndex, loopEndIndex + 1).map((m) => m.measure - 1))
+                        : undefined,
+                },
+            });
+            this._lastCanvasKey = key;
+        } catch (_) {
+            this.setMixedFallback();
+        }
+    },
+
+    handleMixedScroll(event) {
+        if (this.data.scoreViewMode !== 'mixed' || this.data.mixedFallback) return;
+        this.mixedScrollTop = Math.max(0, Math.round(Number(event?.detail?.scrollTop) || 0));
+        this.drawMixedScore();
+    },
+
+    handleScoreViewMode(event) {
+        const mode = event?.currentTarget?.dataset?.mode;
+        if (this.data.settingsLocked || !['mixed', 'jianpu'].includes(mode) || mode === this.data.scoreViewMode) return;
+        this.clearTappedNoteHint();
+        this._mixedCanvasToken = (this._mixedCanvasToken || 0) + 1;
+        this.mixedCtx = null;
+        this.mixedScrollTop = 0;
+        this.setData({ scoreViewMode: mode, mixedScrollTopPx: 0 });
+        if (mode === 'mixed') this.relayoutMixedScore();
+    },
+
+    handleMixedSolfege(event) {
+        const mode = event?.currentTarget?.dataset?.mode;
+        if (this.data.settingsLocked || this.data.scoreViewMode !== 'mixed'
+            || !['movable', 'fixed'].includes(mode) || mode === this.data.solfegeMode) return;
+        this.setData({ solfegeMode: mode });
+        this.relayoutMixedScore();
+    },
+
+    handleMixedScope(event) {
+        const scope = event?.currentTarget?.dataset?.scope;
+        if (this.data.settingsLocked || this.data.scoreViewMode !== 'mixed'
+            || !['single', 'all'].includes(scope) || scope === this.data.displayScope) return;
+        this.setData({ displayScope: scope });
+        this.relayoutMixedScore();
+    },
+
+    handleMixedPiano() {
+        if (this.data.settingsLocked || this.data.scoreViewMode !== 'mixed' || !this.data.hasPiano) return;
+        this.setData({ includePiano: !this.data.includePiano });
+        this.relayoutMixedScore();
+    },
+
+    clearTappedNoteHint() {
+        this._mixedTapToken = (this._mixedTapToken || 0) + 1;
+        if (this._mixedHintTimer) clearTimeout(this._mixedHintTimer);
+        this._mixedHintTimer = null;
+        if (this.data.tappedNoteHint) this.setData({ tappedNoteHint: '' });
+    },
+
+    async handleMixedScoreTap(event) {
+        const layout = this.fullLayout;
+        if (!layout || this.data.scoreViewMode !== 'mixed' || this.data.settingsLocked || this._pageHidden) return;
+        this.clearTappedNoteHint();
+        const token = this._mixedTapToken;
+        const touch = event?.changedTouches?.[0];
+        const x = touch?.clientX ?? event?.detail?.x;
+        const y = touch?.clientY ?? event?.detail?.y;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        try {
+            const rect = await new Promise((resolve) => {
+                wx.createSelectorQuery().in(this).select('#practice-score-canvas')
+                    .fields({ rect: true, size: true }).exec((res) => resolve(res?.[0]));
+            });
+            if (token !== this._mixedTapToken || layout !== this.fullLayout || this.data.settingsLocked
+                || !rect?.width || !rect.height) return;
+            const point = {
+                xPx: (x - rect.left) * this.mixedViewportWidth / rect.width,
+                yPx: (y - rect.top) * this.data.mixedViewportHeight / rect.height,
+            };
+            if (point.yPx < 0 || point.yPx > this.data.mixedViewportHeight) return;
+            const view = { pageMode: 'scroll', viewportWidth: this.mixedViewportWidth, scrollTop: this.mixedScrollTop };
+            const measure = findHitMeasureTarget(layout, point, view);
+            const note = findHitNoteTarget(layout, point, { ...view, exactOnly: true });
+            const printedIndex = measure?.measureIndex ?? note?.measureIndex;
+            const index = this.plan.measures.findIndex((m) => m.measure === printedIndex + 1);
+            if (index >= 0) this.setStartMeasure(index);
+            if (!Number.isFinite(note?.midi)) return;
+            const { movableDo, fixedDo } = this.data.branding.practice;
+            this.setData({ tappedNoteHint: note.pitchName + ' · ' + movableDo + ' ' + note.movableLabel
+                + ' / ' + fixedDo + ' ' + note.fixedLabel });
+            this._mixedHintTimer = setTimeout(() => this.clearTappedNoteHint(), 2400);
+            const engine = this.engine;
+            if (engine?.available && this.data.audioAvailable && !this.data.previewing && !this._starting) {
+                const ready = await engine.ensureReady?.();
+                if (ready !== false && token === this._mixedTapToken && !this.data.settingsLocked
+                    && !this.data.previewing && !this._starting && engine === this.engine) engine.playTone(note.midi, 0.25);
+            }
+        } catch (_) { /* 查询或音频不可用时保留当前谱面 */ }
     },
 
     /** 首次开始练唱时才向系统申请录音器实例（并失败可见，而非静默白屏）。 */
@@ -673,16 +939,22 @@ Page({
         const patch = { audioAvailable, pianoAvailable };
         if (!pianoAvailable && this.data.pianoOn) patch.pianoOn = false;
         this.setData(patch);
+        this.initMixedCanvas();
+        this.drawMixedScore();
     },
 
     releaseResources(isHide) {
         this._pageHidden = true;
+        this.clearTappedNoteHint();
+        this._mixedCanvasToken = (this._mixedCanvasToken || 0) + 1;
+        if (!isHide) this.mixedCtx = null;
         this._sessionGen = (this._sessionGen || 0) + 1;
         this._previewGen = (this._previewGen || 0) + 1;
         this._startToken = 0;
         this._starting = false;
         if (!isHide) this._unloaded = true;
         this.clearTimers();
+        this._synthPreview = false;
         if (this.recorder) this.recorder.stop();
         if (this.piano) this.piano.stopAll();
         if (this.engine) {
@@ -714,6 +986,7 @@ Page({
         if (this.timer) { clearInterval(this.timer); this.timer = null; }
         if (this.feedTimer) { clearInterval(this.feedTimer); this.feedTimer = null; }
         if (this.previewTimer) { clearTimeout(this.previewTimer); this.previewTimer = null; }
+        this.stopPreviewFollow();
         if (this.loopTimer) { clearTimeout(this.loopTimer); this.loopTimer = null; }
     },
 
@@ -753,7 +1026,9 @@ Page({
         if (this.data.settingsLocked || !this.plan || !this.plan.measures.length) return;
         const idx = Math.max(0, Math.min(Math.trunc(Number(index) || 0), this.plan.measures.length - 1));
         const m = this.plan.measures[idx];
-        if (this.data.previewing && idx !== this.data.startMeasureIndex) this.stopPreview();
+        if (this.data.previewing && (idx !== this.data.startMeasureIndex || idx !== this.data.activeMeasureIndex)) {
+            this.stopPreview();
+        }
         const count = countInInfo(this.plan, m.startSeconds);
         this.setData({
             startMeasureIndex: idx,
@@ -766,6 +1041,7 @@ Page({
             countinBeats: Array.from({ length: count.count }, (v, k) => k + 1),
             inRest: !this.plan.notes.length || !!findRestAtSeconds(this.plan.rests, m.startSeconds),
         });
+        this.syncMixedScore();
     },
 
     handleMeasureTap(e) {
@@ -802,6 +1078,7 @@ Page({
             loopEndMeasure: end == null ? null : measures[range.endIndex].measure,
             loopCount: 0,
         });
+        this.syncMixedScore();
     },
 
     handleSetLoopA() {
@@ -885,13 +1162,34 @@ Page({
         this.setData({ pianoOn: !this.data.pianoOn });
     },
 
+    stopPreviewFollow() {
+        if (this.previewFollowTimer != null) clearInterval(this.previewFollowTimer);
+        this.previewFollowTimer = null;
+    },
+
+    followPreview(at, window) {
+        this.stopPreviewFollow();
+        this.previewFollowTimer = setInterval(() => {
+            const elapsed = this.engine.now() - at;
+            if (elapsed < 0) return;
+            const offset = window.looping ? elapsed % window.windowDurationSeconds : elapsed;
+            if (offset < window.windowDurationSeconds) this.updateScorePosition(window.windowStartSeconds + offset);
+        }, 100);
+    },
+
     stopPreview() {
+        this.stopPreviewFollow();
         this._previewGen = (this._previewGen || 0) + 1;
         if (this.previewTimer) {
             clearTimeout(this.previewTimer);
             this.previewTimer = null;
         }
         if (this.piano) this.piano.stopAll();
+        if (this._synthPreview) {
+            this._synthPreview = false;
+            this.engine.pause?.();
+            if (this.engine.available === false && !this._pageHidden && !this._unloaded) this.onShow();
+        }
         if (this.data.previewing) {
             const patch = { previewing: false };
             if (this.data.phase === 'ready' && this.data.phaseText) patch.phaseText = '';
@@ -918,7 +1216,7 @@ Page({
         const piano = this.piano;
         const plan = this.plan;
         const speed = plan.speed;
-        this.setData({ previewing: true });
+        this.setData({ previewing: true, progress: 0 });
         try {
             const ready = this.engine.ensureReady?.();
             if (ready && await ready === false) {
@@ -949,6 +1247,7 @@ Page({
                 const at = this.engine.now() + 0.1;
                 const count = piano.scheduleMixEvents(mix.events, at - window.windowStartSeconds);
                 if (!count) throw new Error(text.noPlayableNotes);
+                this.followPreview(at, window);
                 this.setData({ phaseText: text.previewWithSamples || '', notice: '' });
                 if (window.looping) {
                     const loop = createMixLoop(this.engine, piano, mix, at);
@@ -1001,6 +1300,7 @@ Page({
                     if (piano.scheduleAccompaniment(note, at)) count += 1;
                 }
                 if (!count) throw new Error(text.noPlayableNotes || '没有可播放的音符');
+                this.followPreview(at, resolvePlaybackWindow(plan.measures, { durationSeconds: plan.durationSeconds }));
                 this.setData({ phaseText: text.previewWithSamples || '', notice: '' });
                 if (this.previewTimer) { clearTimeout(this.previewTimer); this.previewTimer = null; }
                 // 结束后释放试听状态
@@ -1015,12 +1315,12 @@ Page({
                         this.data.phase !== 'ready' ||
                         piano !== this.piano
                     ) return;
-                    if (typeof piano.stopAll === 'function') piano.stopAll();
-                    this.setData({ previewing: false, phaseText: '' });
+                    this.stopPreview();
                 }, (Math.max(plan.durationSeconds, accPlan?.durationSeconds ?? 0) + RELEASE + 0.3) * 1000);
             } else {
                 // 降级：合成音只作时间线参考，明确提示不是钢琴采样
                 const at = this.engine.now() + 0.1;
+                this._synthPreview = true;
                 for (const note of plan.notes) {
                     this.engine.playTone(
                         note.pitch,
@@ -1028,10 +1328,11 @@ Page({
                         at + note.startSeconds,
                     );
                 }
-                this.setData({
-                    notice: text.previewFallback || '',
-                    previewing: false,
-                });
+                this.followPreview(at, resolvePlaybackWindow(plan.measures, { durationSeconds: plan.durationSeconds }));
+                this.previewTimer = setTimeout(() => {
+                    if (previewToken === this._previewGen) this.stopPreview();
+                }, (plan.durationSeconds + 0.1) * 1000);
+                this.setData({ notice: text.previewFallback || '' });
             }
         } catch (err) {
             if (
@@ -1045,11 +1346,8 @@ Page({
             ) {
                 return;
             }
-            if (this.previewTimer) { clearTimeout(this.previewTimer); this.previewTimer = null; }
-            if (piano && typeof piano.stopAll === 'function') piano.stopAll();
+            this.stopPreview();
             this.setData({
-                previewing: false,
-                phaseText: '',
                 notice: (text.pianoFailed || '') + (err && err.message ? '（' + err.message + '）' : ''),
             });
         }
@@ -1298,6 +1596,7 @@ Page({
             currentBpm: Math.round(effectiveBpmAt(plan.tempos, startM ? startM.startBeat : 0)),
             loopCount: 0,
         });
+        this.syncMixedScore();
         this.timer = setInterval(() => this.tick(), 100);
         this.feedTimer = setInterval(() => this.feedAudio(), FEED_INTERVAL_MS);
         this.armLoopTimer();
@@ -1480,6 +1779,10 @@ Page({
             return;
         }
 
+        this.updateScorePosition(seconds);
+    },
+
+    updateScorePosition(seconds) {
         const note = findNoteAtSeconds(this.plan.notes, seconds);
         const rest = note ? null : findRestAtSeconds(this.plan.rests, seconds);
         const mFound = findMeasureAtSeconds(this.plan.measures, seconds);
@@ -1503,6 +1806,7 @@ Page({
             activeRestKey = restToken ? restToken.key : ('rest-' + activeMeasureIndex + '-0');
         }
 
+        const measureChanged = activeMeasureIndex !== this.data.activeMeasureIndex;
         this.setData({
             currentNoteKey: note ? note.key : '',
             activeRestKey,
@@ -1514,6 +1818,7 @@ Page({
             inRest: !note && !!rest,
             progress: Math.min(100, Math.max(0, (seconds / this.plan.durationSeconds) * 100)),
         });
+        if (measureChanged) this.syncMixedScore();
     },
 
     handleBlock(block, firstFrame) {

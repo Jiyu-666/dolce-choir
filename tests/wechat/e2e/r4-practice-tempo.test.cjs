@@ -117,7 +117,7 @@ test('T1-F09-02: practice -> scoreview -> return to practice preserves songId, r
   try {
     host.bootApp();
     const p1 = host.loadPage('pages/practice/practice.js');
-    p1.onLoad({ songId: 'demo-satb-warmup', role: 'A' });
+    p1.onLoad({ role: 'A' });
     p1.handleBpmInput({ detail: { value: '108' } });
     assert.equal(p1.data.bpm, 108);
 
@@ -125,7 +125,7 @@ test('T1-F09-02: practice -> scoreview -> return to practice preserves songId, r
     const toScore = host.lastNav();
     assert.ok(toScore && toScore.url.startsWith('/pages/scoreview/scoreview'));
     const qs = host.queryOf(toScore.url);
-    assert.equal(qs.get('songId'), 'demo-satb-warmup');
+    assert.equal(qs.get('songId'), 'demo-jasmine-flower');
     assert.equal(qs.get('role'), 'A');
     assert.equal(qs.get('bpm'), '108');
 
@@ -137,7 +137,7 @@ test('T1-F09-02: practice -> scoreview -> return to practice preserves songId, r
     const toPractice = host.lastNav();
     assert.ok(toPractice && toPractice.url.startsWith('/pages/practice/practice'));
     const qp = host.queryOf(toPractice.url);
-    assert.equal(qp.get('songId'), 'demo-satb-warmup');
+    assert.equal(qp.get('songId'), 'demo-jasmine-flower');
     assert.equal(qp.get('role'), 'A');
     assert.equal(
       qp.get('bpm'),
@@ -344,12 +344,12 @@ test('T2-F09-04: Invalid/unknown role query param in scoreview or practice handl
   try {
     host.bootApp();
     const pr = host.loadPage('pages/practice/practice.js');
-    assert.doesNotThrow(() => pr.onLoad({ songId: 'demo', role: 'X' }));
+    assert.doesNotThrow(() => pr.onLoad({ songId: 'demo-satb-warmup', role: 'X' }));
     assert.equal(pr.data.phase, 'unsupported');
     assert.ok(/声部|invalid/i.test(pr.data.notice));
 
     const sv = host.loadPage('pages/scoreview/scoreview.js');
-    assert.doesNotThrow(() => sv.onLoad({ songId: 'demo', role: 'X' }));
+    assert.doesNotThrow(() => sv.onLoad({ songId: 'demo-satb-warmup', role: 'X' }));
     assert.ok(sv.data.practicePartIndex >= 0);
   } finally {
     host.cleanup();
@@ -361,15 +361,15 @@ test('T2-F09-05: Changing BPM in scoreview or returning from practice keeps BPM 
   try {
     host.bootApp();
     const pHigh = host.loadPage('pages/practice/practice.js');
-    pHigh.onLoad({ songId: 'demo', role: 'S', bpm: '999' });
+    pHigh.onLoad({ songId: 'demo-satb-warmup', role: 'S', bpm: '999' });
     assert.equal(pHigh.data.bpm, 208);
 
     const pLow = host.loadPage('pages/practice/practice.js');
-    pLow.onLoad({ songId: 'demo', role: 'S', bpm: '10' });
+    pLow.onLoad({ songId: 'demo-satb-warmup', role: 'S', bpm: '10' });
     assert.equal(pLow.data.bpm, 40);
 
     const pRound = host.loadPage('pages/practice/practice.js');
-    pRound.onLoad({ songId: 'demo', role: 'S' });
+    pRound.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     pRound.handleBpmInput({ detail: { value: '140' } });
     pRound.handleScore();
 
@@ -416,7 +416,7 @@ test('T1-F10-02: BPM change on mid-song tempo score scales all clicks, notes, an
     host.bootApp();
     const { TempoClock } = loadCoreModel();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     assert.ok(Math.abs(page.plan.durationSeconds - 12.0) < 1e-9);
 
     // Slowdown: 90 -> 45 (speed = 0.5) => duration doubles to 24.0s
@@ -502,7 +502,7 @@ test('T1-F10-05: Piano schedule & cursor (tick) stay synchronized across mid-son
   try {
     host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     page.toggleMetronome();
     page.togglePiano();
     await page.handleStart();
@@ -549,7 +549,7 @@ test('T2-F10-01: BPM input boundary clamping ([40, 208], NaN, negative, float)',
     assert.equal(clampPracticeBpm(90, -20), 40);
 
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
 
     page.handleBpmInput({ detail: { value: '10' } });
     assert.equal(page.data.bpm, 40);
@@ -602,7 +602,7 @@ test('T2-F10-04: Settings locked (settingsLocked: true) freezes BPM, metronome, 
   try {
     host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     const bpmBefore = page.data.bpm;
     const metroBefore = page.data.metronomeOn;
     const pianoBefore = page.data.pianoOn;
@@ -708,7 +708,7 @@ test('T1-F11-02: Recorder lazy-created only after user clicks Start practice wit
   try {
     host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     assert.equal(page.recorder, null);
     assert.equal(host.recorder.startOptions.length, 0);
 
@@ -740,7 +740,7 @@ test('T1-F11-03: Toggling pitch feedback off runs follow-along without mic permi
       if (o && o.success) o.success();
     };
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     page.toggleFeedback({ detail: { value: false } });
     assert.equal(page.data.demoMode, true);
 
@@ -763,7 +763,7 @@ test('T1-F11-04: Practice result is session-only and cleared on read/unload', as
   try {
     const app = host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     await page.handleStart();
 
     // Advance into practicing phase and feed voiced C5 frames so comparison produces a valid result
@@ -782,7 +782,7 @@ test('T1-F11-04: Practice result is session-only and cleared on read/unload', as
 
     // Unload on practice also clears comparison and lastPractice
     const page2 = host.loadPage('pages/practice/practice.js');
-    page2.onLoad({ songId: 'demo', role: 'S' });
+    page2.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     await page2.handleStart();
     assert.ok(page2.comparison !== null);
     page2.unload();
@@ -798,7 +798,7 @@ test('T1-F11-05: Audio & recorder clean up on onHide and onUnload (no background
   try {
     host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     await page.handleStart();
     page.hide();
     assert.ok(host.recorder.stopped >= 1);
@@ -822,7 +822,7 @@ test('T2-F11-01: Missing wx.getRecorderManager degrades to follow-along demo mod
   try {
     host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     assert.equal(page.data.micSupported, false);
     assert.equal(page.data.demoMode, true);
     assert.ok(page.data.notice.length > 0);
@@ -844,7 +844,7 @@ test('T2-F11-02: Mic permission denied (wx.authorize fails) enters denied phase'
   try {
     host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     await page.handleStart();
     assert.equal(page.data.phase, 'denied');
     assert.equal(page.data.phaseText, branding.practice.micDenied);
@@ -859,7 +859,7 @@ test('T2-F11-03: Missing wx.createWebAudioContext degrades cleanly without crash
   try {
     host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    assert.doesNotThrow(() => page.onLoad({ songId: 'demo', role: 'S' }));
+    assert.doesNotThrow(() => page.onLoad({ songId: 'demo-satb-warmup', role: 'S' }));
     assert.equal(page.data.audioAvailable, false);
     assert.ok(page.data.notice.includes(branding.practice.audioUnsupported));
     assert.doesNotThrow(() => page.handleCue());
@@ -879,7 +879,7 @@ test('T2-F11-04: Missing piano sample decoding (base64ToArrayBuffer absent) cann
   try {
     host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     page.togglePiano();
     assert.equal(page.data.pianoOn, false);
     assert.ok(page.data.notice.includes(branding.practice.pianoUnsupported));
@@ -896,7 +896,7 @@ test('T2-F11-05: System audio interruption (onInterruptionBegin) stops recorder 
   try {
     host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     await page.handleStart();
     assert.equal(page.data.settingsLocked, true);
 
@@ -1072,7 +1072,7 @@ test('T3-11: Mid-song tempo change + BPM scaling + missing-mic demo mode', async
   try {
     host.bootApp();
     const page = host.loadPage('pages/practice/practice.js');
-    page.onLoad({ songId: 'demo', role: 'S' });
+    page.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     assert.equal(page.data.demoMode, true);
 
     // Scale 90 -> 60 BPM (speed = 2/3): m1-m2 (8 beats) takes 8 * 60 / 60 = 8.0s

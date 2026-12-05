@@ -4,7 +4,7 @@
 
 ## 精选合集 `curated_scores`
 
-文档使用 `_id`、`slug`、`title`、`titleEn`、`composer`、`voicing`、`license`、`status`、`updatedAt`。索引为 `{ status: 1, updatedAt: -1 }` 和唯一索引 `{ slug: 1 }`。管理员核验版权和谱面后才能设置 `status: 'published'`。空集合和未创建集合使用内置曲目，《圣体颂》和《茉莉花》沿用小程序内的选段与署名，《欢乐颂》为公有领域主题的八小节 SATB 加钢琴 CC0 编配。
+文档使用 `_id`、`slug`、`title`、`titleEn`、`composer`、`voicing`、`license`、`status`、`updatedAt`。索引为 `{ status: 1, updatedAt: -1 }` 和唯一索引 `{ slug: 1 }`。管理员核验版权和谱面后才能设置 `status: 'published'`。空集合和未创建集合使用内置曲目，《茉莉花》沿用小程序内的选段与署名，《欢乐颂》为公有领域主题的八小节 SATB 加钢琴 CC0 编配。
 
 下载时校验 `xmlInline` 或 `xmlFileID` 对应的实际字节。MusicXML 根元素必须是 `score-partwise` 或 `score-timewise`，解析结果至少包含一个声部和一个小节。发布记录必须明确提供 `revision = SHA-256(xml)`、`mapping.revision = revision` 及四个确认的 SATB 绑定。草稿、有歧义、低置信计数大于零或含未解决项的记录无法下载。内置曲目用实际分发的乐谱计算修订号并带有已确认的复核状态。
 

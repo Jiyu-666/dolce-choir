@@ -36,8 +36,6 @@ const xmlInline = '<?xml version="1.0" encoding="UTF-8"?>' +
   }).join('') + '</part>').join('') + '</score-partwise>';
 
 const BUILTIN_CURATED_SEED = [
-  { slug: 'ave-verum-corpus', title: '圣体颂', titleEn: 'Ave Verum Corpus K.618', composer: 'W. A. Mozart',
-    voicing: 'SATB + Piano', license: 'Public domain', demoSongId: 'demo-ave-verum' },
   { slug: 'jasmine-flower', title: '茉莉花', titleEn: 'Jasmine Flower', composer: 'Jiangsu folk song',
     voicing: 'SATB + Piano', license: 'CC0 arrangement of a traditional melody', demoSongId: 'demo-jasmine-flower' },
   { slug: 'ode-to-joy', title: '欢乐颂', titleEn: 'Ode to Joy', composer: 'Ludwig van Beethoven',

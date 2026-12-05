@@ -378,12 +378,12 @@ test('T4-03: Mid-song tempo-changing choir score practice under BPM slowdown/spe
 
     // 1) Test demo.musicxml (90 -> 72) at 45 BPM and 135 BPM via scoreview <-> practice round-trip
     const prDemo = host.loadPage('pages/practice/practice.js');
-    prDemo.onLoad({ songId: 'demo', role: 'S' });
+    prDemo.onLoad({ songId: 'demo-satb-warmup', role: 'S' });
     prDemo.handleBpmInput({ detail: { value: '45' } });
     assert.ok(Math.abs(prDemo.plan.durationSeconds - 24.0) < 1e-9);
     prDemo.handleScore();
     const svDemo = host.loadPage('pages/scoreview/scoreview.js');
-    svDemo.onLoad({ songId: 'demo', role: 'S', bpm: host.queryOf().get('bpm') });
+    svDemo.onLoad({ songId: 'demo-satb-warmup', role: 'S', bpm: host.queryOf().get('bpm') });
     svDemo.handlePractice();
     assert.equal(
       host.queryOf().get('bpm'),

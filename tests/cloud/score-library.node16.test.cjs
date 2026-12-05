@@ -89,7 +89,11 @@ async function run() {
   await host.db.createCollection('curated_scores');
   const empty = await call(host, 'listCurated');
   assert.equal(empty.source, 'seed');
-  assert.ok(empty.items.length >= 3);
+  assert.deepEqual(empty.items.map(({ slug }) => slug), ['jasmine-flower', 'ode-to-joy']);
+  assert.equal((await call(host, 'getCurated', { slug: 'ave-verum-corpus' })).ok, false);
+  const jasmine = await call(host, 'getCurated', { slug: 'jasmine-flower' });
+  assert.equal(jasmine.ok, true);
+  assert.equal(jasmine.demoSongId, 'demo-jasmine-flower');
   assert.ok(empty.items.every((item) => !('xmlInline' in item) && !('xmlFileID' in item)));
   const download = await call(host, 'getCurated', { slug: seed.slug });
   assert.equal(download.ok, true);

@@ -1,20 +1,10 @@
-const demoXml = require('./demo-xml.js');
 const catalog = require('./demo-catalog.js');
 const { songFromMusicXml, confirmMapping } = require('../utils/songmodel.js');
 
-const DEMO_SONG = {
-    id: 'demo-satb-warmup',
-    title: '四声部练习曲',
-    subtitle: 'SATB warm-up · CC0 自制示例',
-};
-
-const SONGS = [
-    DEMO_SONG,
-    { id: 'demo-ave-verum', title: '圣体颂', titleEn: 'Ave Verum Corpus',
-        subtitle: '莫扎特 · K.618 开篇', subtitleEn: 'Mozart · K.618 opening', hasPiano: true },
-    { id: 'demo-jasmine-flower', title: '茉莉花', titleEn: 'Jasmine Flower',
-        subtitle: '江苏民歌 · CC0 混声编配', subtitleEn: 'Jiangsu folk song · CC0 arrangement', hasPiano: true },
-];
+const DEMO_SONG = { id: 'demo-jasmine-flower', title: '茉莉花', titleEn: 'Jasmine Flower',
+    subtitle: '江苏民歌 · CC0 混声编配', subtitleEn: 'Jiangsu folk song · CC0 arrangement', hasPiano: true };
+const SONGS = [DEMO_SONG];
+const LEGACY_DEMO_ID = 'demo-satb-warmup';
 const models = new Map();
 
 function getDemoSong() {
@@ -23,15 +13,16 @@ function getDemoSong() {
 
 function getDemoSongById(songId) {
     const id = !songId || songId === 'demo' ? DEMO_SONG.id : songId;
-    const song = SONGS.find((item) => item.id === id);
-    if (!song) return null;
+    const legacy = id === LEGACY_DEMO_ID;
+    if (!legacy && id !== DEMO_SONG.id) return null;
     if (!models.has(id)) {
-        const model = songFromMusicXml(id === DEMO_SONG.id ? demoXml : catalog[id]);
+        const xml = legacy ? require('./demo-xml.js') : catalog[id];
+        const model = songFromMusicXml(xml);
         const bindings = ['S', 'A', 'T', 'B'].map((role) => ({
             role, partId: role, staff: 1, voice: 1, name: role, confirmed: true,
         }));
-        if (song.hasPiano) model.meta.pianoPartIds = ['Pno'];
-        models.set(id, confirmMapping({ ...model, id, title: song.title }, bindings));
+        if (!legacy) model.meta.pianoPartIds = ['Pno'];
+        models.set(id, confirmMapping({ ...model, id, title: legacy ? '四声部练习曲' : DEMO_SONG.title }, bindings));
     }
     return models.get(id);
 }

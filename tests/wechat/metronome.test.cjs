@@ -13,12 +13,12 @@ const {
   countInInfo, speedForBpm, clampBpm, effectiveBpmRange, clampPracticeBpm, ClickFeed,
   LOOKAHEAD_SECONDS, BPM_MIN, BPM_MAX, isCompound,
 } = require(path.join(MP, 'utils', 'metronome.js'));
-const { getDemoSong } = require(path.join(MP, 'data', 'songs.js'));
+const { getDemoSongById } = require(path.join(MP, 'data', 'songs.js'));
 const { songFromMusicXml, confirmMapping } = require(path.join(MP, 'utils', 'songmodel.js'));
 const { buildImportedPlan } = require(path.join(MP, 'utils', 'songplan.js'));
 const { TempoClock } = require(path.join(MP, 'vendor', 'performance.js'));
 
-const DEMO = getDemoSong();
+const DEMO = getDemoSongById('demo-satb-warmup');
 
 test('4/4 90BPM 预备拍：4 拍、每拍 2/3 秒（与 transport.countIn 一致）', () => {
   const plan = buildImportedPlan(DEMO, 'S');

@@ -21,7 +21,6 @@ const { layoutFullScore } = require('../../miniprogram/utils/scorelayout.js');
 const { findHitMeasureTarget, findHitNoteTarget, renderVisibleFull } = require('../../miniprogram/utils/scorerender.js');
 
 const roles = ['S', 'A', 'T', 'B'];
-const ave = 'demo-ave-verum';
 const jasmine = 'demo-jasmine-flower';
 const warmup = 'demo-satb-warmup';
 const expectedGains = {
@@ -42,38 +41,36 @@ function mixInputs(model, speed = 1, activeRole = 'A') {
     totalDurationSeconds: Math.max(rolePlans[0].durationSeconds, accompanimentPlan?.durationSeconds ?? 0) };
 }
 
-for (const song of [ave, jasmine]) {
-  test(`${song} mixes exactly the canonical SATB and piano notes at each requested gain`, () => {
-    const inputs = mixInputs(getDemoSongById(song));
-    assert.deepEqual(MIX_MODES, ['solo', 'lead', 'full', 'piano']);
-    assert.deepEqual(MIX_GAINS, expectedGains);
-    for (const mode of MIX_MODES) {
-      const result = buildMixSchedule({ ...inputs, mixMode: mode });
-      assert.equal(result.mixMode, mode);
-      assert.equal(result.hasPiano, true);
-      assert.equal(result.pianoUnavailable, false);
-      assert.equal(result.hasPlayableNotes, true);
-      for (const plan of [...inputs.rolePlans, inputs.accompanimentPlan]) {
-        const role = plan.role || null;
-        const channel = role === 'A' ? 'lead' : role ? 'voice' : 'piano';
-        const gain = expectedGains[mode][channel];
-        const events = result.events.filter((event) => event.role === role);
-        assert.deepEqual(new Set(events.map((event) => event.note)), new Set(gain ? plan.notes : []), mode);
-        assert.equal(events.length, gain ? plan.notes.length : 0);
-        for (const event of events) {
-          assert.equal(event.channel, channel);
-          assert.equal(event.gain, gain);
-          assert.equal(event.fromSeconds, event.note.startSeconds);
-          assert.equal(event.maxEndSeconds, event.note.endSeconds + RELEASE);
-        }
+test('Jasmine Flower mixes exactly the canonical SATB and piano notes at each requested gain', () => {
+  const inputs = mixInputs(getDemoSongById(jasmine));
+  assert.deepEqual(MIX_MODES, ['solo', 'lead', 'full', 'piano']);
+  assert.deepEqual(MIX_GAINS, expectedGains);
+  for (const mode of MIX_MODES) {
+    const result = buildMixSchedule({ ...inputs, mixMode: mode });
+    assert.equal(result.mixMode, mode);
+    assert.equal(result.hasPiano, true);
+    assert.equal(result.pianoUnavailable, false);
+    assert.equal(result.hasPlayableNotes, true);
+    for (const plan of [...inputs.rolePlans, inputs.accompanimentPlan]) {
+      const role = plan.role || null;
+      const channel = role === 'A' ? 'lead' : role ? 'voice' : 'piano';
+      const gain = expectedGains[mode][channel];
+      const events = result.events.filter((event) => event.role === role);
+      assert.deepEqual(new Set(events.map((event) => event.note)), new Set(gain ? plan.notes : []), mode);
+      assert.equal(events.length, gain ? plan.notes.length : 0);
+      for (const event of events) {
+        assert.equal(event.channel, channel);
+        assert.equal(event.gain, gain);
+        assert.equal(event.fromSeconds, event.note.startSeconds);
+        assert.equal(event.maxEndSeconds, event.note.endSeconds + RELEASE);
       }
-      const channels = ['lead', 'voice', 'piano'];
-      const sorted = result.events.slice().sort((a, b) => a.fromSeconds - b.fromSeconds ||
-        channels.indexOf(a.channel) - channels.indexOf(b.channel) || a.note.pitch - b.note.pitch);
-      assert.deepEqual(result.events, sorted);
     }
-  });
-}
+    const channels = ['lead', 'voice', 'piano'];
+    const sorted = result.events.slice().sort((a, b) => a.fromSeconds - b.fromSeconds ||
+      channels.indexOf(a.channel) - channels.indexOf(b.channel) || a.note.pitch - b.note.pitch);
+    assert.deepEqual(result.events, sorted);
+  }
+});
 
 test('unavailable piano, invalid modes, reversed ranges and empty scores have explicit results', () => {
   const inputs = mixInputs(getDemoSongById(warmup));
@@ -161,26 +158,24 @@ test('held notes are offset at A and end exactly at B across a tempo change', as
 });
 
 test('full layout hit targets cover every printed measure, including Jasmine’s rest introduction', () => {
-  for (const song of [ave, jasmine]) {
-    const source = buildFullScoreSource(song);
-    for (const view of ['staff', 'mixed']) {
-      const layout = layoutFullScore(source, { view, viewportWidth: 375, pageMode: 'paged', pageHeightPt: 680 });
-      const measures = source.doc.songs[0].parts[0].measures;
-      assert.equal(layout.measureHitTargets.length, layout.pages.length);
-      assert.deepEqual(layout.measureHitTargets.flat().map((target) => target.measureIndex), measures.map((_, i) => i));
-      for (const [pageIndex, page] of layout.pages.entries()) {
-        for (const target of layout.measureHitTargets[pageIndex]) {
-          assert.equal(target.pageNo, page.pageNo);
-          assert.equal(target.measureNumber, measures[target.measureIndex].number);
-          assert.ok(target.wPt > 0 && target.hPt > 0);
-          assert.ok(target.xPt >= 0 && target.xPt + target.wPt <= page.widthPt + 1e-6);
-          assert.ok(target.yPt >= 0 && target.yPt + target.hPt <= page.heightPt + 1e-6);
-          assert.equal(findHitMeasureTarget(layout, center(target), { pageIndex }), target);
-        }
-        for (const target of layout.noteHitTargets[pageIndex]) {
-          assert.ok(layout.measureHitTargets[pageIndex].some((m) => m.measureIndex === target.measureIndex));
-          assert.equal(target.measureNumber, source.doc.songs[0].parts[target.partIndex].measures[target.measureIndex].number);
-        }
+  const source = buildFullScoreSource(jasmine);
+  for (const view of ['staff', 'mixed']) {
+    const layout = layoutFullScore(source, { view, viewportWidth: 375, pageMode: 'paged', pageHeightPt: 680 });
+    const measures = source.doc.songs[0].parts[0].measures;
+    assert.equal(layout.measureHitTargets.length, layout.pages.length);
+    assert.deepEqual(layout.measureHitTargets.flat().map((target) => target.measureIndex), measures.map((_, i) => i));
+    for (const [pageIndex, page] of layout.pages.entries()) {
+      for (const target of layout.measureHitTargets[pageIndex]) {
+        assert.equal(target.pageNo, page.pageNo);
+        assert.equal(target.measureNumber, measures[target.measureIndex].number);
+        assert.ok(target.wPt > 0 && target.hPt > 0);
+        assert.ok(target.xPt >= 0 && target.xPt + target.wPt <= page.widthPt + 1e-6);
+        assert.ok(target.yPt >= 0 && target.yPt + target.hPt <= page.heightPt + 1e-6);
+        assert.equal(findHitMeasureTarget(layout, center(target), { pageIndex }), target);
+      }
+      for (const target of layout.noteHitTargets[pageIndex]) {
+        assert.ok(layout.measureHitTargets[pageIndex].some((m) => m.measureIndex === target.measureIndex));
+        assert.equal(target.measureNumber, source.doc.songs[0].parts[target.partIndex].measures[target.measureIndex].number);
       }
     }
   }
@@ -280,9 +275,9 @@ test('scoreview rest and note popups control playback, loop across a page break 
 test('scoreview switches all four mixes and active roles without leaving old nodes scheduled', async () => {
   const host = createWxHost({ language: 'en_US' });
   host.bootApp();
-  const page = host.loadPage('pages/scoreview/scoreview.js', { query: { songId: ave, role: 'A' } });
+  const page = host.loadPage('pages/scoreview/scoreview.js', { query: { songId: jasmine, role: 'A' } });
   try {
-    const inputs = mixInputs(getDemoSongById(ave));
+    const inputs = mixInputs(getDemoSongById(jasmine));
     assert.equal(page.data.ui.playFromMeasure, 'Play from here');
     for (const mode of MIX_MODES) {
       const before = host.audio.buffers.length;
@@ -378,12 +373,12 @@ test('source-only draft previews the written polyphony without projecting four c
 test('practice previews and rehearses each mixer mode with its own gains and legacy solo routing', async () => {
   const host = createWxHost({ hasRecorder: false });
   host.bootApp();
-  const page = host.loadPage('pages/practice/practice.js', { query: { songId: ave, role: 'A' } });
+  const page = host.loadPage('pages/practice/practice.js', { query: { songId: jasmine, role: 'A' } });
   try {
     assert.equal(page.data.pianoOn, false);
     assert.equal(page.data.metronomeOn, false);
     assert.equal(page.data.mixMode, 'solo');
-    const inputs = mixInputs(getDemoSongById(ave));
+    const inputs = mixInputs(getDemoSongById(jasmine));
     for (const mode of MIX_MODES) {
       page.handleMixChange(modeEvent(mode));
       const planned = buildMixSchedule({ ...inputs, mixMode: mode });
@@ -534,7 +529,7 @@ test('practice query loop wraps the running attempt, requeues audio and clicks, 
 test('practice supports one-bar solo loops and cancels an active attempt on hide', async () => {
   const host = createWxHost();
   host.bootApp();
-  const page = host.loadPage('pages/practice/practice.js', { query: { songId: ave, role: 'S' } });
+  const page = host.loadPage('pages/practice/practice.js', { query: { songId: jasmine, role: 'S' } });
   try {
     page.handleMeasureTap(measureEvent(3));
     page.handleSetLoopA();
@@ -619,7 +614,7 @@ test('practice queues both audio channels before three seams and stays on the or
   const host = createWxHost();
   host.bootApp();
   const page = host.loadPage('pages/practice/practice.js', {
-    query: { songId: ave, role: 'S', mixMode: 'full', loopA: '3', loopB: '3' },
+    query: { songId: jasmine, role: 'S', mixMode: 'full', loopA: '3', loopB: '3' },
   });
   try {
     page.togglePiano();
@@ -884,10 +879,10 @@ test('piano-only practice skips the cue in an all-rest bar and prepares and fall
   } finally { page.unload(); host.cleanup(); }
 });
 
-test('Solo preview includes enabled 0.25 accompaniment from bar 2 and in AB windows', async () => {
+test('Solo preview includes enabled 0.25 accompaniment from bar 3 and in AB windows', async () => {
   const host = createWxHost();
   host.bootApp();
-  const page = host.loadPage('pages/practice/practice.js', { query: { songId: ave, role: 'S', startMeasure: '2' } });
+  const page = host.loadPage('pages/practice/practice.js', { query: { songId: jasmine, role: 'S', startMeasure: '3' } });
   try {
     const accompaniment = buildAccompanimentPlan(page.model, page.plan.speed);
     const { scheduleMixEvents } = page.piano;
@@ -898,9 +893,9 @@ test('Solo preview includes enabled 0.25 accompaniment from bar 2 and in AB wind
     };
     page.togglePiano();
     for (const looping of [false, true]) {
-      if (looping) page.updateLoop(1, 1, true);
-      const start = page.plan.measures[1].startSeconds;
-      const end = looping ? page.plan.measures[1].endSeconds : Infinity;
+      if (looping) page.updateLoop(2, 2, true);
+      const start = page.plan.measures[2].startSeconds;
+      const end = looping ? page.plan.measures[2].endSeconds : Infinity;
       const vocalCount = page.plan.notes.filter((note) => note.endSeconds > start && note.startSeconds < end).length;
       const pianoNotes = accompaniment.notes.filter((note) => note.endSeconds > start && note.startSeconds < end);
       assert.ok(pianoNotes.length > 0);
@@ -918,7 +913,7 @@ test('Solo preview includes enabled 0.25 accompaniment from bar 2 and in AB wind
     page.togglePiano();
     const before = host.audio.buffers.length;
     await page.handlePreview();
-    const measure = page.plan.measures[1];
+    const measure = page.plan.measures[2];
     assert.equal(host.audio.buffers.length - before,
       page.plan.notes.filter((note) => note.endSeconds > measure.startSeconds && note.startSeconds < measure.endSeconds).length);
   } finally { page.unload(); host.cleanup(); }
@@ -988,7 +983,7 @@ test('B1: clicks within 60 ms of B decay and stop at B without truncating the ne
   const host = createWxHost();
   host.bootApp();
   const page = host.loadPage('pages/practice/practice.js', {
-    query: { songId: ave, role: 'S', loopA: '3', loopB: '3' },
+    query: { songId: jasmine, role: 'S', loopA: '3', loopB: '3' },
   });
   try {
     const bar = page.plan.measures[2];
@@ -1179,7 +1174,7 @@ test('M5: a delayed Stop ack from a hidden page leaves the next AB attempt on th
   const stop = manager.stop;
   manager.stop = () => { host.recorder.stopped += 1; };
   const pagePath = 'pages/practice/practice.js';
-  const query = { songId: ave, role: 'S', loopA: '3', loopB: '3' };
+  const query = { songId: jasmine, role: 'S', loopA: '3', loopB: '3' };
   const first = host.loadPage(pagePath, { query });
   let second;
   try {
